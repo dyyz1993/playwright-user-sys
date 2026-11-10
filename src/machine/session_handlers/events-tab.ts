@@ -16,20 +16,8 @@ export async function handleTabAction(
 
   if (tabAction === 'list') {
     try {
-      const browser = browserService.getSessionBrowser(sessionId);
-      if (browser) {
-        const pages = await browser.pages();
-        const currentPage = await browserService.getSessionPage(sessionId);
-        const tabs = await Promise.all(
-          pages
-            .filter((p: Page) => !p.isClosed() && !p.url().startsWith('devtools://'))
-            .map(async (p: Page) => ({
-              id: p.url(),
-              url: p.url(),
-              title: await p.title().catch(() => ''),
-              active: p === currentPage,
-            }))
-        );
+      const tabs = await browserService.listBrowserTabs(sessionId);
+      if (tabs.length > 0) {
         safeSendWithCallback(ws, JSON.stringify({ type: 'tabList', tabs }), {}, (err) => {
           if (err) logger.error('Failed to send tabList:', err);
         });
@@ -45,11 +33,15 @@ export async function handleTabAction(
       if (browser) {
         const pages = await browser.pages();
         const target = pages.find(
-          (p: Page) => !p.isClosed() && (p.url() === targetUrl || p.target().url() === targetUrl)
+          (p: Page) =>
+            !p.isClosed() &&
+            ((p.target() as unknown as { _targetId?: string })._targetId === targetUrl ||
+              p.url() === targetUrl ||
+              p.target().url() === targetUrl)
         );
         if (target) {
           await target.bringToFront();
-          browserService.emit('tabSwitched', sessionId, target);
+          await browserService.setActivePage(sessionId, target);
           sendResponse(ws, 'tab', { success: true });
         } else {
           sendResponse(ws, 'tab', { success: false, error: 'Target tab not found' });
@@ -67,7 +59,11 @@ export async function handleTabAction(
       if (browser) {
         const pages = await browser.pages();
         const target = pages.find(
-          (p: Page) => !p.isClosed() && (p.url() === targetUrl || p.target().url() === targetUrl)
+          (p: Page) =>
+            !p.isClosed() &&
+            ((p.target() as unknown as { _targetId?: string })._targetId === targetUrl ||
+              p.url() === targetUrl ||
+              p.target().url() === targetUrl)
         );
         if (target && pages.length > 1) {
           await target.close();
@@ -79,6 +75,17 @@ export async function handleTabAction(
     } catch (closeTabError: unknown) {
       logger.error(`Failed to close tab for session ${sessionId}:`, closeTabError);
       sendResponse(ws, 'tab', { success: false, error: (closeTabError as Error).message });
+    }
+  } else if (tabAction === 'create') {
+    try {
+      const browser = browserService.getSessionBrowser(sessionId);
+      if (!browser) throw new Error('Browser unavailable');
+      const page = await browser.newPage();
+      const success = await browserService.setActivePage(sessionId, page);
+      sendResponse(ws, 'tab', { success, tabId: (page.target() as unknown as { _targetId?: string })._targetId });
+    } catch (createError: unknown) {
+      logger.error(`Failed to create tab for session ${sessionId}:`, createError);
+      sendResponse(ws, 'tab', { success: false, error: (createError as Error).message });
     }
   }
 }

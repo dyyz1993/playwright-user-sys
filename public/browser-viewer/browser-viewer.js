@@ -24,6 +24,9 @@ class BrowserViewer {
     this.sessionId = options.sessionId;
     this.wsHost = options.wsHost || location.host;
     this.token = options.token || '';
+    this.showLocalCursor = options.showLocalCursor !== false;
+    this.remoteCursorEnabled = false;
+    this.remoteCursorCalibrating = false;
     this.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
 
     this.streamWs = null;
@@ -46,6 +49,10 @@ class BrowserViewer {
     this._cursorX = 0;
     this._cursorY = 0;
     this._cursorInitialized = false;
+    this._pendingFrameBlob = null;
+    this._frameRenderScheduled = false;
+    this._lastMouseMove = null;
+    this._mouseMoveTimer = null;
     this._frameCount = 0;
     this._reconnectAttempts = 0;
     this._maxReconnectAttempts = 3;
@@ -153,6 +160,7 @@ class BrowserViewer {
     this.img.style.webkitUserSelect = 'none';
     this.img.style.webkitTouchCallout = 'none';
     this.img.style.touchAction = 'none';
+    this.img.style.cursor = this.showLocalCursor ? 'none' : 'auto';
     var imgEl = this.img;
     imgEl.addEventListener('dragstart', function(e) { e.preventDefault(); });
     imgEl.addEventListener('selectstart', function(e) { e.preventDefault(); });
@@ -167,10 +175,8 @@ class BrowserViewer {
     this.kbBtn.textContent = '\u2328';
     var self = this;
     this.kbBtn.addEventListener('click', function() {
-      // PC 端：直接 focus hidden input
       if (self.cursorOffset === 0) {
-        self.hiddenInput.focus();
-        setTimeout(function() { self.hiddenInput.focus(); }, 100);
+        self._toggleRemoteKeyboard();
       } else {
         // 移动端：如果输入框已显示就隐藏，否则显示
         if (self._inputBar && self._inputBar.style.display !== 'none') {
@@ -314,6 +320,34 @@ class BrowserViewer {
       this.container.appendChild(this.copyBtn);
     }
 
+    this.cursorBtn = document.createElement('div');
+    this.cursorBtn.style.cssText = 'position:absolute;bottom:204px;right:10px;width:44px;height:28px;border-radius:14px;background:rgba(0,0,0,0.6);color:white;display:flex;align-items:center;justify-content:center;font-size:11px;cursor:pointer;z-index:9999;user-select:none;box-shadow:0 2px 8px rgba(0,0,0,0.3);';
+    this.cursorBtn.textContent = '光标';
+    this.cursorBtn.title = '校准并开启远端光标';
+    this.cursorBtn.addEventListener('click', function(e) {
+      e.stopPropagation();
+      self._startRemoteCursorCalibration();
+    });
+    if (this.container) {
+      this.container.appendChild(this.cursorBtn);
+    }
+
+    this._cursorCalibrationBar = document.createElement('div');
+    this._cursorCalibrationBar.style.cssText = 'position:absolute;left:10px;right:10px;bottom:10px;display:none;align-items:center;gap:8px;background:rgba(15,23,42,0.95);color:white;padding:10px 12px;border-radius:10px;z-index:10001;font:12px/1.4 system-ui,-apple-system,sans-serif;';
+    this._cursorCalibrationBar.innerHTML =
+      '<span id="bv-cursor-calibration-text" style="flex:1">校准：服务端正在验证光标映射...</span>' +
+      '<button data-action="cancel" style="border:0;border-radius:6px;padding:6px 10px;background:#dc2626;color:#fff;cursor:pointer;">取消</button>';
+    this._cursorCalibrationBar.addEventListener('click', function(e) {
+      e.stopPropagation();
+      var action = e.target.getAttribute('data-action');
+      if (action === 'cancel') self._finishRemoteCursorCalibration(false);
+    });
+    if (this.container) {
+      this.container.appendChild(this._cursorCalibrationBar);
+    }
+
+    this._createRemoteKeyboard();
+
     this.tabBar = document.createElement('div');
     this.tabBar.style.cssText = 'position:absolute;top:0;left:0;right:0;background:rgba(0,0,0,0.85);display:flex;align-items:center;overflow-x:auto;z-index:9998;padding:0 4px;height:32px;gap:2px;backdrop-filter:blur(4px);';
     this.tabBar.id = 'bv-tab-bar';
@@ -386,7 +420,7 @@ class BrowserViewer {
       if (self.eventsWs && self.eventsWs.readyState === 1) {
         self.send({ type: 'tab', action: 'list' });
       }
-    }, 5000);
+    }, 2000);
 
     var isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth < 768;
     if (isMobile && this.container) {
@@ -516,12 +550,20 @@ class BrowserViewer {
       };
       self.pasteMbBtn = pasteMbBtn;
 
+      var keyMbBtn = document.createElement('button');
+      keyMbBtn.textContent = '\u2328';
+      keyMbBtn.title = '远程键盘';
+      keyMbBtn.style.cssText = 'width:36px;height:36px;border:none;border-radius:8px;background:rgba(0,122,255,0.7);color:white;font-size:18px;cursor:pointer;display:flex;align-items:center;justify-content:center;';
+      keyMbBtn.onclick = function() { self._toggleRemoteKeyboard(); };
+      self.keyMbBtn = keyMbBtn;
+
       mobileBar.appendChild(backBtn);
       mobileBar.appendChild(fwdBtn);
       mobileBar.appendChild(homeBtn);
       mobileBar.appendChild(uploadMbBtn);
       mobileBar.appendChild(copyMbBtn);
       mobileBar.appendChild(pasteMbBtn);
+      mobileBar.appendChild(keyMbBtn);
       mobileBar.appendChild(navigateForm);
       document.body.appendChild(mobileBar);
 
@@ -1201,13 +1243,10 @@ class BrowserViewer {
           // WebP magic: RIFF....WEBP
           else if (arr[0] === 0x52 && arr[1] === 0x49 && arr[2] === 0x46 && arr[3] === 0x46) mime = 'image/webp';
         }
-        var blob = new Blob([e.data], { type: mime });
-        var url = URL.createObjectURL(blob);
-        if (self.lastBlobUrl) URL.revokeObjectURL(self.lastBlobUrl);
-        self.lastBlobUrl = url;
-        self.img.src = url;
+        self._pendingFrameBlob = new Blob([e.data], { type: mime });
+        self._scheduleFrameRender();
         // Recalculate cursor position on each frame (img may resize after navigation)
-        if (self.cursorOffset > 0 && self._cursorLayer) {
+        if (self.showLocalCursor && self._cursorLayer) {
           var vpW = self._viewport.offsetWidth;
           var vpH = self._viewport.offsetHeight;
           if (vpW > 0 && vpH > 0) {
@@ -1282,6 +1321,109 @@ class BrowserViewer {
     };
   }
 
+  _scheduleFrameRender() {
+    if (this._frameRenderScheduled) return;
+    this._frameRenderScheduled = true;
+    var self = this;
+    requestAnimationFrame(function() {
+      self._frameRenderScheduled = false;
+      if (!self._pendingFrameBlob) return;
+
+      var url = URL.createObjectURL(self._pendingFrameBlob);
+      self._pendingFrameBlob = null;
+      if (self.lastBlobUrl) URL.revokeObjectURL(self.lastBlobUrl);
+      self.lastBlobUrl = url;
+      self.img.src = url;
+    });
+  }
+
+  _startRemoteCursorCalibration() {
+    if (this.remoteCursorEnabled) {
+      this.send({
+        type: 'updateConfig',
+        data: { remoteCursor: false, remoteCursorPreview: false, remoteCursorCalibrated: false }
+      });
+      this.cursorBtn.style.background = 'rgba(0,0,0,0.6)';
+      this.cursorBtn.textContent = '光标';
+      return;
+    }
+
+    if (this.remoteCursorCalibrating) return;
+    this.remoteCursorCalibrating = true;
+    this._cursorCalibrationBar.style.display = 'flex';
+    this._setCursorCalibrationText('校准：等待服务端验证点位...');
+    this.cursorBtn.style.background = 'rgba(37,99,235,0.85)';
+    this.cursorBtn.textContent = '校准中';
+    this.send({ type: 'calibrateRemoteCursor', action: 'start' });
+
+    var self = this;
+    this._cursorCalibrationTimer = setTimeout(function() {
+      self._finishRemoteCursorCalibration(false);
+    }, 10000);
+  }
+
+  _finishRemoteCursorCalibration(passed, notifyServer = true) {
+    if (!this.remoteCursorCalibrating) return;
+    this.remoteCursorCalibrating = false;
+    clearTimeout(this._cursorCalibrationTimer);
+    this._cursorCalibrationBar.style.display = 'none';
+
+    if (!passed) {
+      if (notifyServer) this.send({ type: 'calibrateRemoteCursor', action: 'cancel' });
+      this.cursorBtn.style.background = 'rgba(0,0,0,0.6)';
+      this.cursorBtn.textContent = '光标';
+    } else {
+      this._addNotification('远端光标服务端校准通过');
+    }
+  }
+
+  _handleCursorCalibrationChallenge(data) {
+    var self = this;
+    this.remoteCursorCalibrating = true;
+    this._cursorCalibrationBar.style.display = 'flex';
+    this.cursorBtn.style.background = 'rgba(37,99,235,0.85)';
+    this.cursorBtn.textContent = '校准中';
+    this._setCursorCalibrationText(
+      '校准：服务端验证第 ' + ((data.index || 0) + 1) + '/' + (data.total || 3) + ' 个点位...'
+    );
+    clearTimeout(this._cursorCalibrationTimer);
+    this._cursorCalibrationTimer = setTimeout(function() {
+      self._finishRemoteCursorCalibration(false, false);
+    }, Math.max(100, data.timeoutMs || 10000));
+    this._moveLocalCursorToRemote(data.x, data.y);
+  }
+
+  _abortRemoteCursorCalibration() {
+    if (this.remoteCursorCalibrating) {
+      this._finishRemoteCursorCalibration(false, false);
+    }
+  }
+
+  _setCursorCalibrationText(text) {
+    var label = this._cursorCalibrationBar.querySelector('#bv-cursor-calibration-text');
+    if (label) label.textContent = text;
+  }
+
+  _moveLocalCursorToRemote(remoteX, remoteY) {
+    var imageRect = this.img.getBoundingClientRect();
+    var naturalWidth = this.img.naturalWidth || 1;
+    var naturalHeight = this.img.naturalHeight || 1;
+    var scale = Math.min(imageRect.width / naturalWidth, imageRect.height / naturalHeight);
+    var renderedWidth = naturalWidth * scale;
+    var renderedHeight = naturalHeight * scale;
+    var offsetX = imageRect.left + (imageRect.width - renderedWidth) / 2;
+    var offsetY = imageRect.top + (imageRect.height - renderedHeight) / 2;
+    var viewportRect = this._viewport.getBoundingClientRect();
+
+    this._cursorX = offsetX + remoteX * scale - viewportRect.left;
+    this._cursorY = offsetY + remoteY * scale - viewportRect.top;
+    this._cursorInitialized = true;
+    this.cursor.style.left = this._cursorX + 'px';
+    this.cursor.style.top = this._cursorY + 'px';
+    this.cursor.style.display = 'block';
+    this.send({ type: 'event', event: { type: 'mousemove', data: { x: remoteX, y: remoteY } } });
+  }
+
   connect() {
     if (!this.container) this.mount();
 
@@ -1308,7 +1450,25 @@ class BrowserViewer {
         if (msg.type === 'navigate') {
           console.log('[BV] navigate:', msg.data?.url);
         } else if (msg.type === 'configSync') {
-          console.log('[V] configSync:', msg.data);
+          var config = msg.config || msg.data || {};
+          console.log('[V] configSync:', config);
+          self.remoteCursorEnabled = config.remoteCursor === true;
+          if (!self.remoteCursorEnabled && config.remoteCursorPreview !== true) {
+            self._abortRemoteCursorCalibration();
+          }
+          if (self.cursorBtn) {
+            self.cursorBtn.style.background = self.remoteCursorEnabled ? 'rgba(22,163,74,0.85)' : 'rgba(0,0,0,0.6)';
+            self.cursorBtn.textContent = self.remoteCursorEnabled ? '已校准' : '光标';
+          }
+        } else if (msg.type === 'cursorCalibrationChallenge') {
+          self._handleCursorCalibrationChallenge(msg.event || msg.data);
+        } else if (msg.type === 'cursorCalibrationCompleted') {
+          self.remoteCursorEnabled = true;
+          self._finishRemoteCursorCalibration(true, false);
+          self.cursorBtn.style.background = 'rgba(22,163,74,0.85)';
+          self.cursorBtn.textContent = '已校准';
+        } else if (msg.type === 'cursorCalibrationFailed') {
+          self._abortRemoteCursorCalibration();
         } else if (msg.type === 'tabList') {
           if (msg.tabs && msg.tabs.length > 0) {
             self._updateTabs(msg.tabs);
@@ -1415,26 +1575,59 @@ class BrowserViewer {
     this._bindMouseEvents();
   }
 
+  _queueMouseMove(coords) {
+    this._lastMouseMove = coords;
+    if (this._mouseMoveTimer) return;
+
+    var self = this;
+    this._mouseMoveTimer = setTimeout(function() {
+      self._mouseMoveTimer = null;
+      if (!self._lastMouseMove) return;
+      self.send({ type: 'event', event: { type: 'mousemove', data: self._lastMouseMove } });
+      self._lastMouseMove = null;
+    }, 16);
+  }
+
   _bindMouseEvents() {
     var self = this;
     var img = this.img;
 
-    function getCoords(e) {
-      var vpr = self._viewport.getBoundingClientRect();
+    function getRemoteCoords(clientX, clientY) {
+      var rect = self.img.getBoundingClientRect();
+      var naturalWidth = self.img.naturalWidth || 1;
+      var naturalHeight = self.img.naturalHeight || 1;
+      var scale = Math.min(rect.width / naturalWidth, rect.height / naturalHeight);
+      var renderedWidth = naturalWidth * scale;
+      var renderedHeight = naturalHeight * scale;
+      var offsetX = rect.left + (rect.width - renderedWidth) / 2;
+      var offsetY = rect.top + (rect.height - renderedHeight) / 2;
       return {
-        x: Math.round((e.clientX - vpr.left) / vpr.width * self.img.naturalWidth),
-        y: Math.round((e.clientY - vpr.top) / vpr.height * self.img.naturalHeight)
+        x: Math.max(0, Math.min(naturalWidth - 1, Math.round((clientX - offsetX) / renderedWidth * naturalWidth))),
+        y: Math.max(0, Math.min(naturalHeight - 1, Math.round((clientY - offsetY) / renderedHeight * naturalHeight)))
       };
     }
 
+    function getCoords(e) {
+      return getRemoteCoords(e.clientX, e.clientY);
+    }
+
     function getCoordsFromCursor(self) {
-      var vp = self._viewport;
-      var vpW = vp ? vp.offsetWidth : 1;
-      var vpH = vp ? vp.offsetHeight : 1;
+      var rect = self.img.getBoundingClientRect();
       return {
-        x: Math.round((self._cursorX / vpW) * self.img.naturalWidth),
-        y: Math.round((self._cursorY / vpH) * self.img.naturalHeight)
+        x: getRemoteCoords(rect.left + self._cursorX, rect.top + self._cursorY).x,
+        y: getRemoteCoords(rect.left + self._cursorX, rect.top + self._cursorY).y
       };
+    }
+
+    function updateLocalCursor(clientX, clientY) {
+      if (!self.showLocalCursor || !self._cursorLayer) return;
+      var viewportRect = self._viewport.getBoundingClientRect();
+      self._cursorX = clientX - viewportRect.left;
+      self._cursorY = clientY - viewportRect.top;
+      self._cursorInitialized = true;
+      self.cursor.style.left = self._cursorX + 'px';
+      self.cursor.style.top = self._cursorY + 'px';
+      self.cursor.style.display = 'block';
     }
 
     var _pcMouseMoved = false;
@@ -1452,15 +1645,8 @@ class BrowserViewer {
       if (_isMobile) return;
       _pcMouseMoved = true;
       var c = getCoords(e);
-      self.send({ type: 'event', event: { type: 'mousemove', data: c } });
-      if (self.cursorOffset > 0) {
-        self.cursor.style.display = 'block';
-        var vpr = self._viewport.getBoundingClientRect();
-        self._cursorX = e.clientX - vpr.left;
-        self._cursorY = e.clientY - vpr.top - self.cursorOffset;
-        self.cursor.style.left = self._cursorX + 'px';
-        self.cursor.style.top = self._cursorY + 'px';
-      }
+      updateLocalCursor(e.clientX, e.clientY);
+      self._queueMouseMove(c);
     });
 
     img.addEventListener('mouseup', function (e) {
@@ -1850,6 +2036,173 @@ class BrowserViewer {
     this._inputField.blur();
   }
 
+  _createRemoteKeyboard() {
+    var self = this;
+    this._keyboardModifiers = { ctrl: false, alt: false, shift: false, meta: false };
+
+    this._keyboardPanel = document.createElement('div');
+    this._keyboardPanel.id = 'bv-remote-keyboard';
+    this._keyboardPanel.style.cssText =
+      'position:fixed;left:0;right:0;bottom:0;display:none;z-index:10002;background:rgba(15,23,42,0.97);color:#fff;' +
+      'padding:10px 10px calc(10px + env(safe-area-inset-bottom));border-top:1px solid rgba(148,163,184,0.3);backdrop-filter:blur(12px);';
+
+    var header = document.createElement('div');
+    header.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:8px;';
+    var title = document.createElement('span');
+    title.textContent = '远程键盘';
+    title.style.cssText = 'flex:1;font:600 13px system-ui,-apple-system,sans-serif;';
+    var focusBtn = document.createElement('button');
+    focusBtn.textContent = '远程输入框';
+    focusBtn.style.cssText = this._keyboardButtonStyle();
+    focusBtn.onclick = function() { self.hiddenInput.focus(); };
+    var closeBtn = document.createElement('button');
+    closeBtn.textContent = '收起';
+    closeBtn.style.cssText = this._keyboardButtonStyle('#dc2626');
+    closeBtn.onclick = function() { self._toggleRemoteKeyboard(false); };
+    header.appendChild(title);
+    header.appendChild(focusBtn);
+    header.appendChild(closeBtn);
+
+    var textRow = document.createElement('div');
+    textRow.style.cssText = 'display:flex;gap:6px;margin-bottom:8px;';
+    var keyboardInput = document.createElement('input');
+    keyboardInput.type = 'text';
+    keyboardInput.placeholder = '输入文本后发送到远端';
+    keyboardInput.autocomplete = 'off';
+    keyboardInput.style.cssText =
+      'flex:1;min-width:0;height:38px;padding:0 10px;border:1px solid rgba(148,163,184,0.35);border-radius:8px;' +
+      'background:rgba(255,255,255,0.12);color:#fff;font-size:16px;outline:none;';
+    var sendTextBtn = document.createElement('button');
+    sendTextBtn.textContent = '发送';
+    sendTextBtn.style.cssText = this._keyboardButtonStyle('#2563eb', '0 0 34px');
+    sendTextBtn.onclick = function() { self._sendKeyboardText(keyboardInput.value); keyboardInput.value = ''; };
+    keyboardInput.addEventListener('keydown', function(e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        self._sendKeyboardText(keyboardInput.value);
+        keyboardInput.value = '';
+      }
+    });
+    textRow.appendChild(keyboardInput);
+    textRow.appendChild(sendTextBtn);
+
+    var keys = document.createElement('div');
+    keys.style.cssText = 'display:flex;flex-direction:column;gap:5px;max-height:min(38vh,235px);overflow:auto;';
+    var rows = [
+      [
+        { label: 'Ctrl', key: null, mod: 'ctrl' },
+        { label: 'Alt', key: null, mod: 'alt' },
+        { label: 'Shift', key: null, mod: 'shift' },
+        { label: 'Cmd', key: null, mod: 'meta' },
+        { label: 'Esc', key: 'Escape', code: 'Escape' },
+        { label: 'Tab', key: 'Tab', code: 'Tab' },
+        { label: 'Enter', key: 'Enter', code: 'Enter' },
+        { label: '⌫', key: 'Backspace', code: 'Backspace' },
+        { label: '⌦', key: 'Delete', code: 'Delete' },
+        { label: 'Space', key: ' ', code: 'Space' }
+      ],
+      [
+        { label: '←', key: 'ArrowLeft', code: 'ArrowLeft' },
+        { label: '→', key: 'ArrowRight', code: 'ArrowRight' },
+        { label: '↑', key: 'ArrowUp', code: 'ArrowUp' },
+        { label: '↓', key: 'ArrowDown', code: 'ArrowDown' },
+        { label: 'Home', key: 'Home', code: 'Home' },
+        { label: 'End', key: 'End', code: 'End' },
+        { label: 'PgUp', key: 'PageUp', code: 'PageUp' },
+        { label: 'PgDn', key: 'PageDown', code: 'PageDown' }
+      ],
+      [
+        { label: 'F5', key: 'F5', code: 'F5' },
+        { label: 'F11', key: 'F11', code: 'F11' },
+        { label: '^A', key: 'a', code: 'KeyA' },
+        { label: '^C', key: 'c', code: 'KeyC' },
+        { label: '^V', key: 'v', code: 'KeyV' },
+        { label: '^X', key: 'x', code: 'KeyX' },
+        { label: '^Z', key: 'z', code: 'KeyZ' },
+        { label: '^F', key: 'f', code: 'KeyF' },
+        { label: '^R', key: 'r', code: 'KeyR' }
+      ]
+    ];
+    rows.forEach(function(row) {
+      var rowEl = document.createElement('div');
+      rowEl.style.cssText = 'display:grid;gap:5px;grid-template-columns:repeat(5,minmax(0,1fr));';
+      row.forEach(function(spec) {
+        var button = document.createElement('button');
+        button.textContent = spec.label;
+        button.style.cssText = self._keyboardButtonStyle();
+        button.addEventListener('click', function(e) {
+          e.preventDefault();
+          if (spec.mod) {
+            self._keyboardModifiers[spec.mod] = !self._keyboardModifiers[spec.mod];
+            button.style.background = self._keyboardModifiers[spec.mod] ? 'rgba(37,99,235,0.9)' : 'rgba(255,255,255,0.12)';
+            return;
+          }
+          if (spec.key === null) return;
+          self._sendRemoteKey(spec.key, spec.code);
+        });
+        rowEl.appendChild(button);
+      });
+      keys.appendChild(rowEl);
+    });
+
+    this._keyboardPanel.appendChild(header);
+    this._keyboardPanel.appendChild(textRow);
+    this._keyboardPanel.appendChild(keys);
+    document.body.appendChild(this._keyboardPanel);
+  }
+
+  _keyboardButtonStyle(background, boxShadow) {
+    return (
+      'height:34px;border:0;border-radius:8px;background:' + (background || 'rgba(255,255,255,0.12)') +
+      ';color:#fff;font:500 13px system-ui,-apple-system,sans-serif;cursor:pointer;white-space:nowrap;' +
+      'padding:0 8px;' + (boxShadow ? 'box-shadow:' + boxShadow + ';' : '')
+    );
+  }
+
+  _toggleRemoteKeyboard(force) {
+    if (!this._keyboardPanel) return;
+    var show = force !== undefined ? force : this._keyboardPanel.style.display === 'none';
+    this._keyboardPanel.style.display = show ? 'block' : 'none';
+    if (show) this.hiddenInput.focus();
+    else this.hiddenInput.blur();
+  }
+
+  _sendRemoteKey(key, code) {
+    var modifiers = this._keyboardModifiers;
+    var parts = [];
+    if (modifiers.ctrl) parts.push('Control');
+    if (modifiers.alt) parts.push('Alt');
+    if (modifiers.shift) parts.push('Shift');
+    if (modifiers.meta) parts.push('Meta');
+    parts.push(key);
+    this.send({
+      type: 'event',
+      event: {
+        type: 'keyPress',
+        data: {
+          key: parts.join('+'),
+          code: code,
+          ctrlKey: modifiers.ctrl,
+          altKey: modifiers.alt,
+          shiftKey: modifiers.shift,
+          metaKey: modifiers.meta
+        }
+      }
+    });
+  }
+
+  _sendKeyboardText(text) {
+    if (!text) return;
+    if (this._focusedSelector) {
+      var data = { value: text, replace: true };
+      data.selector = this._focusedSelector;
+      if (this._focusedFrameSelector) data.frameSelector = this._focusedFrameSelector;
+      this.send({ type: 'event', event: { type: 'input', data: data } });
+      return;
+    }
+    this.send({ type: 'event', event: { type: 'input', data: { value: text } } });
+  }
+
   _syncInputToRemote() {
     var newValue = this._inputField.value;
     var oldValue = this._inputBarLastValue || '';
@@ -1872,7 +2225,11 @@ class BrowserViewer {
   }
 
   send(msg) {
-    if (this.eventsWs && this.eventsWs.readyState === WebSocket.OPEN) {
+    if (
+      this.eventsWs &&
+      this.eventsWs.readyState === WebSocket.OPEN &&
+      this.eventsWs.bufferedAmount < 256 * 1024
+    ) {
       this.eventsWs.send(JSON.stringify(msg));
     }
   }
@@ -1902,6 +2259,24 @@ class BrowserViewer {
       }
       self.tabBar.appendChild(el);
     });
+
+    var newTab = document.createElement('button');
+    newTab.textContent = '+';
+    newTab.title = '新建标签页';
+    newTab.style.cssText =
+      'flex-shrink:0;width:26px;height:24px;border:0;border-radius:6px;background:rgba(255,255,255,0.16);color:#fff;' +
+      'font-size:16px;line-height:1;cursor:pointer;';
+    newTab.addEventListener('click', function(e) {
+      e.stopPropagation();
+      self.send({ type: 'tab', action: 'create' });
+    });
+    this.tabBar.appendChild(newTab);
+
+    var activeTab = tabs.find(function(tab) { return tab.active; });
+    if (activeTab) {
+      var activeElement = [...this.tabBar.children].find(function(child) { return child.title === activeTab.url; });
+      if (activeElement) activeElement.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    }
   }
 
   navigateTo(url) {

@@ -17,9 +17,12 @@ declare global {
 
 export interface SessionConfig {
   fps?: number;
-  clip?: { x: number; y: number; width: number; height: number };
+  clip?: { x: number; y: number; width: number; height: number } | null;
   interactionMode?: 'general_navigation' | 'captcha_slider' | 'form_input' | string;
   touchMode?: 'touchpad' | 'touch';
+  remoteCursor?: boolean;
+  remoteCursorPreview?: boolean;
+  remoteCursorCalibrated?: boolean;
 
   uploadStates?: {
     [filename: string]: {
@@ -31,6 +34,21 @@ export interface SessionConfig {
     };
   };
 }
+
+export interface RemoteCursorCalibrationChallenge {
+  nonce: string;
+  x: number;
+  y: number;
+  index: number;
+  total: number;
+  expiresAt: number;
+}
+
+export type RemoteCursorCalibrationResult =
+  | { status: 'pending'; challenge: RemoteCursorCalibrationChallenge }
+  | { status: 'next'; challenge: RemoteCursorCalibrationChallenge }
+  | { status: 'completed' }
+  | { status: 'failed'; reason: 'expired' | 'page_error' | 'cancelled' };
 
 export interface BrowserOptions {
   userAgent?: string;
@@ -97,6 +115,14 @@ export interface SessionInfo {
   sessionId?: string;
   sharedUserData?: boolean;
   userDataDir?: string;
+  activePageId?: string;
+}
+
+export interface BrowserTabInfo {
+  id: string;
+  url: string;
+  title: string;
+  active: boolean;
 }
 
 export interface ConnectionInfo {

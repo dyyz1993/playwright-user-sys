@@ -12,7 +12,7 @@ export async function handleMouseEvents(
   ws: WebSocket,
   sessionId: string,
   requestType: string
-): Promise<void> {
+): Promise<boolean> {
   try {
     switch (eventType) {
       case 'input': {
@@ -21,10 +21,10 @@ export async function handleMouseEvents(
         if (!selector && value) {
           await page.keyboard.type(value, { delay: 50 });
           sendResponse(ws, requestType, { success: true });
-          return;
+          return true;
         }
         if (!selector) {
-          return;
+          return false;
         }
 
         if (frameSelector) {
@@ -35,7 +35,7 @@ export async function handleMouseEvents(
               return null;
             });
           if (!iframeHandle) {
-            return;
+            return false;
           }
           targetContext = (await iframeHandle.contentFrame())!;
         }
@@ -84,14 +84,15 @@ export async function handleMouseEvents(
 
           logger.info(`Successfully filled input for session ${sessionId}`);
           sendResponse(ws, requestType, { success: true });
+          return true;
         } catch (fillError: unknown) {
           logger.error(`Failed to fill input for session ${sessionId} (${selector}):`, fillError);
           sendResponse(ws, requestType, {
             success: false,
             error: (fillError as Error).message,
           });
+          return false;
         }
-        break;
       }
       case 'mouseWheel':
         logger.info('mouseWheel', data);
@@ -99,7 +100,7 @@ export async function handleMouseEvents(
           deltaX: data.deltaX,
           deltaY: data.deltaY,
         });
-        break;
+        return true;
 
       case 'contextMenu': {
         const { x = 0, y = 0 } = data;
@@ -107,7 +108,7 @@ export async function handleMouseEvents(
         if (coords) {
           await page.mouse.click(coords.tx, coords.ty, { button: 'right' });
         }
-        break;
+        return true;
       }
 
       case 'mouseClick':
@@ -120,16 +121,16 @@ export async function handleMouseEvents(
         try {
           let coords: { tx: number; ty: number } | null = null;
           if (['mouseClick', 'mouseMove', 'mouseDown', 'mouseUp'].includes(eventType)) {
-            logger.info(`data: ${JSON.stringify(data)}`);
+            logger.debug(`Mouse event data: ${JSON.stringify(data)}`);
             coords = browserService.getTransformedCoordinates(sessionId, data.x ?? 0, data.y ?? 0);
             if (!coords) throw new Error('Cannot get transformed coordinates');
           }
-          logger.info(eventType, `Coords: ${JSON.stringify(coords)}`);
+          logger.debug(eventType, `Coords: ${JSON.stringify(coords)}`);
 
           switch (eventType) {
             case 'mouseMove':
               if (!coords) throw new Error('Coordinates required for mouseMove');
-              await page.mouse.move(coords.tx, coords.ty, { steps: 3 });
+              await page.mouse.move(coords.tx, coords.ty, { steps: 1 });
               break;
             case 'mouseDown':
               if (!coords) throw new Error(`Coordinates required for ${eventType}`);
@@ -180,21 +181,27 @@ export async function handleMouseEvents(
               logger.warn(`Unhandled event type in touchpad mode: ${eventType}`);
               break;
           }
-          sendResponse(ws, requestType, { success: true });
+          if (eventType !== 'mouseMove') {
+            sendResponse(ws, requestType, { success: true });
+          }
+          return true;
         } catch (simError: unknown) {
           logger.error(`Failed to handle event ${eventType} for session ${sessionId}:`, simError);
           sendResponse(ws, requestType, {
             success: false,
             error: (simError as Error).message,
           });
+          return false;
         }
     }
+    return false;
   } catch (error: unknown) {
     logger.error(`Failed to handle mouse event for session ${sessionId}:`, error);
     sendResponse(ws, requestType, {
       success: false,
       error: (error as Error).message,
     });
+    return false;
   }
 }
 

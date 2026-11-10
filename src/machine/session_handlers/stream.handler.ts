@@ -4,8 +4,10 @@ import { browserService, SessionConfig } from '../browser.service.js';
 import { Page, CDPSession } from 'puppeteer-core';
 import { logger } from '@shared/utils/logger.js';
 import { clampScreenshotSize } from '../utils/screenshot-size.js';
-import { safeSend, safeSendWithCallback } from '../../utils/ws-backpressure.js';
+import { safeSendWithCallback } from '../../utils/ws-backpressure.js';
 import { WS_EVENT_SESSION_ENDED } from './ws-events.constants.js';
+
+const WS_FRAME_LOW_WATERMARK = 256 * 1024;
 
 function shortId(): string {
   return crypto.randomUUID().slice(0, 8);
@@ -29,6 +31,9 @@ interface StreamInfo {
   useCdpScreencast: boolean;
   timerId: NodeJS.Timeout | null;
   starvationTimer: NodeJS.Timeout | null;
+  backpressureTimer: NodeJS.Timeout | null;
+  pendingFrameAckId: number | null;
+  droppedFrameCount: number;
   currentFps: number;
   config: StreamConfig;
   frameCount: number;
@@ -42,6 +47,7 @@ interface StreamConfig {
   maxWidth: number;
   maxHeight: number;
   everyNthFrame: number;
+  clip: { x: number; y: number; width: number; height: number } | null;
 }
 
 const DEFAULT_STREAM_CONFIG: StreamConfig = {
@@ -50,6 +56,7 @@ const DEFAULT_STREAM_CONFIG: StreamConfig = {
   maxWidth: 1280,
   maxHeight: 800,
   everyNthFrame: 1,
+  clip: null,
 };
 
 const activeStreams = new Map<WebSocket, StreamInfo>();
@@ -59,7 +66,56 @@ function buildStreamConfig(sessionConfig: SessionConfig | null): StreamConfig {
   return {
     ...DEFAULT_STREAM_CONFIG,
     everyNthFrame: Math.max(1, Math.round(30 / fps)),
+    clip: sessionConfig?.clip ?? null,
   };
+}
+
+async function acknowledgeFrame(cdpSession: CDPSession, streamInfo: StreamInfo, frameSessionId: number): Promise<void> {
+  streamInfo.pendingFrameAckId = null;
+  try {
+    await cdpSession.send('Page.screencastFrameAck', { sessionId: frameSessionId });
+  } catch {
+    /* the page may already have navigated or closed */
+  }
+}
+
+function resumeHeldFrameAck(cdpSession: CDPSession, streamInfo: StreamInfo): void {
+  if (streamInfo.backpressureTimer || streamInfo.pendingFrameAckId === null) return;
+
+  streamInfo.backpressureTimer = setInterval(() => {
+    const frameSessionId = streamInfo.pendingFrameAckId;
+    if (frameSessionId === null) {
+      if (streamInfo.backpressureTimer) clearInterval(streamInfo.backpressureTimer);
+      streamInfo.backpressureTimer = null;
+      return;
+    }
+
+    if (wsClosed(streamInfo.ws) || streamInfo.ws.bufferedAmount < WS_FRAME_LOW_WATERMARK) {
+      if (streamInfo.backpressureTimer) clearInterval(streamInfo.backpressureTimer);
+      streamInfo.backpressureTimer = null;
+      void acknowledgeFrame(cdpSession, streamInfo, frameSessionId);
+    }
+  }, 50);
+}
+
+function wsClosed(ws: WebSocket): boolean {
+  return ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING;
+}
+
+async function stopCdpScreencast(streamInfo: StreamInfo): Promise<void> {
+  if (!streamInfo.cdpSession) return;
+
+  try {
+    await streamInfo.cdpSession.send('Page.stopScreencast');
+  } catch {
+    /* stop may fail after navigation or target closure */
+  }
+  try {
+    await streamInfo.cdpSession.detach();
+  } catch {
+    /* detach may fail when the session is already gone */
+  }
+  streamInfo.cdpSession = null;
 }
 
 // --- CDP Screencast 推流（主方案）---
@@ -68,10 +124,6 @@ async function startCdpScreencast(streamInfo: StreamInfo): Promise<void> {
 
   try {
     await waitForPageReady(page, sessionId);
-
-    if (page.url() !== 'about:blank') {
-      await new Promise((resolve) => setTimeout(resolve, 500));
-    }
 
     const cdpSession = await page.createCDPSession();
     streamInfo.cdpSession = cdpSession;
@@ -88,13 +140,24 @@ async function startCdpScreencast(streamInfo: StreamInfo): Promise<void> {
 
       try {
         const buffer = Buffer.from(event.data, 'base64');
-        safeSend(ws, buffer, { binary: true });
-        streamInfo.frameCount++;
-        streamInfo.lastFrameTime = Date.now();
-
-        await cdpSession.send('Page.screencastFrameAck', {
-          sessionId: event.sessionId,
+        const sent = safeSendWithCallback(ws, buffer, { binary: true }, (err) => {
+          if (err) {
+            logger.warn('CDP frame send failed', {
+              sessionId,
+              error: err.message,
+            });
+          }
+          void acknowledgeFrame(cdpSession, streamInfo, event.sessionId);
         });
+
+        if (sent) {
+          streamInfo.frameCount++;
+          streamInfo.lastFrameTime = Date.now();
+        } else {
+          streamInfo.droppedFrameCount++;
+          streamInfo.pendingFrameAckId = event.sessionId;
+          resumeHeldFrameAck(cdpSession, streamInfo);
+        }
       } catch (err: unknown) {
         logger.error('CDP frame send failed', {
           sessionId,
@@ -132,6 +195,10 @@ async function startCdpScreencast(streamInfo: StreamInfo): Promise<void> {
 
     logger.info('CDP Screencast started', { sessionId, config });
 
+    if (streamInfo.starvationTimer) {
+      clearInterval(streamInfo.starvationTimer);
+      streamInfo.starvationTimer = null;
+    }
     streamInfo.lastFrameTime = Date.now();
     streamInfo.starvationTimer = setInterval(() => {
       if (!streamInfo.isActive) {
@@ -213,7 +280,7 @@ async function captureAndSend(ws: WebSocket, page: Page, sessionId: string, conn
       type: 'jpeg',
       quality: 60,
       encoding: 'binary',
-      clip,
+      clip: clip ?? undefined,
     });
 
     if (ws.readyState === WebSocket.OPEN) {
@@ -251,6 +318,9 @@ function startScreenshotLoop(streamInfo: StreamInfo): void {
     clearTimeout(streamInfo.timerId);
     streamInfo.timerId = null;
   }
+  if (streamInfo.cdpSession) {
+    void stopCdpScreencast(streamInfo);
+  }
 
   const scheduleNextCapture = async () => {
     if (!activeStreams.has(ws)) return;
@@ -279,22 +349,12 @@ function startScreenshotLoop(streamInfo: StreamInfo): void {
   };
 
   streamInfo.isActive = true;
+  streamInfo.useCdpScreencast = false;
   scheduleNextCapture();
 }
 
 // --- 等待页面就绪 ---
-const DEFAULT_START_URL = 'http://192.168.0.29:3011/public/test-interactive.html';
-
 async function waitForPageReady(page: Page, _sessionId: string): Promise<void> {
-  const currentUrl = page.url();
-  if (currentUrl === 'about:blank' || currentUrl === '') {
-    try {
-      await page.goto(DEFAULT_START_URL, { waitUntil: 'domcontentloaded', timeout: 10000 });
-    } catch {
-      /* navigation timeout is acceptable */
-    }
-  }
-
   try {
     const testScreenshot = await page.screenshot({ type: 'webp', quality: 30 });
     if (testScreenshot.length < 1000) {
@@ -336,6 +396,9 @@ export async function handleStreamConnection(ws: WebSocket, sessionId: string): 
       useCdpScreencast: true,
       timerId: null,
       starvationTimer: null,
+      backpressureTimer: null,
+      pendingFrameAckId: null,
+      droppedFrameCount: 0,
       currentFps: initialFps,
       config: streamConfig,
       frameCount: 0,
@@ -344,14 +407,18 @@ export async function handleStreamConnection(ws: WebSocket, sessionId: string): 
     };
     activeStreams.set(ws, streamInfo);
 
-    await startCdpScreencast(streamInfo);
+    if (streamInfo.config.clip) {
+      startScreenshotLoop(streamInfo);
+    } else {
+      await startCdpScreencast(streamInfo);
+    }
 
     const pageCloseHandler = () => handlePageCloseOrCrash(ws, sessionId, connId, 'browser_closed');
     const pageCrashHandler = () => handlePageCloseOrCrash(ws, sessionId, connId, 'browser_crashed');
     page.once('close', pageCloseHandler);
     page.once('crash', pageCrashHandler);
 
-    const configUpdateListener = (updatedSessionId: string, updatedConfig: SessionConfig) => {
+    const configUpdateListener = async (updatedSessionId: string, updatedConfig: SessionConfig) => {
       if (updatedSessionId !== sessionId) return;
 
       const currentStreamInfo = activeStreams.get(ws);
@@ -359,9 +426,22 @@ export async function handleStreamConnection(ws: WebSocket, sessionId: string): 
 
       const newFps = updatedConfig.fps ?? 15;
       const newStreamConfig = buildStreamConfig(updatedConfig);
+      const hadClip = Boolean(currentStreamInfo.config.clip);
+      const hasClip = Boolean(newStreamConfig.clip);
       currentStreamInfo.config = newStreamConfig;
 
-      if (currentStreamInfo.currentFps !== newFps) {
+      if (hadClip !== hasClip) {
+        if (hasClip) {
+          startScreenshotLoop(currentStreamInfo);
+        } else {
+          if (currentStreamInfo.timerId) {
+            clearTimeout(currentStreamInfo.timerId);
+            currentStreamInfo.timerId = null;
+          }
+          currentStreamInfo.useCdpScreencast = true;
+          await startCdpScreencast(currentStreamInfo);
+        }
+      } else if (currentStreamInfo.currentFps !== newFps) {
         logger.info(`FPS changed: ${currentStreamInfo.currentFps} -> ${newFps}`, cid);
         currentStreamInfo.currentFps = newFps;
 
@@ -382,17 +462,7 @@ export async function handleStreamConnection(ws: WebSocket, sessionId: string): 
       logger.info(`Tab switched for stream, switching page`, cid);
 
       if (currentStreamInfo.cdpSession) {
-        try {
-          await currentStreamInfo.cdpSession.send('Page.stopScreencast');
-        } catch {
-          /* ignore */
-        }
-        try {
-          await currentStreamInfo.cdpSession.detach();
-        } catch {
-          /* ignore */
-        }
-        currentStreamInfo.cdpSession = null;
+        await stopCdpScreencast(currentStreamInfo);
       }
 
       currentStreamInfo.page.off('close', pageCloseHandler);
@@ -445,17 +515,7 @@ async function cleanupStreamConnection(ws: WebSocket): Promise<void> {
     streamInfo.isActive = false;
 
     if (streamInfo.cdpSession) {
-      try {
-        await streamInfo.cdpSession.send('Page.stopScreencast');
-      } catch {
-        /* stop may fail if already stopped */
-      }
-      try {
-        await streamInfo.cdpSession.detach();
-      } catch {
-        /* detach may fail if already detached */
-      }
-      streamInfo.cdpSession = null;
+      await stopCdpScreencast(streamInfo);
     }
 
     if (streamInfo.timerId) {
@@ -466,6 +526,12 @@ async function cleanupStreamConnection(ws: WebSocket): Promise<void> {
       clearInterval(streamInfo.starvationTimer);
       streamInfo.starvationTimer = null;
     }
+
+    if (streamInfo.backpressureTimer) {
+      clearInterval(streamInfo.backpressureTimer);
+      streamInfo.backpressureTimer = null;
+    }
+    streamInfo.pendingFrameAckId = null;
 
     activeStreams.delete(ws);
     logger.debug(`Cleaned up '/stream'.`, cid);

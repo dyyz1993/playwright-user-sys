@@ -16,7 +16,11 @@ export function handleTargetChangeHandler(_sessionId: string) {
   };
 }
 
-export function createTargetHandler(sessionId: string, fingerprint: BrowserFingerprintWithHeaders | null | undefined) {
+export function createTargetHandler(
+  sessionId: string,
+  fingerprint: BrowserFingerprintWithHeaders | null | undefined,
+  shouldInjectRemoteCursor: () => boolean = () => false
+) {
   return async (target: Target) => {
     logger.info(`Target created:  ${target.type()}`, target.url());
     try {
@@ -55,7 +59,7 @@ export function createTargetHandler(sessionId: string, fingerprint: BrowserFinge
         logger.info(`成功注入指纹到新页面 (sessionId: ${sessionId}, url: ${page.url()})`);
       }
 
-      await injectMouseTrackingScript(page);
+      await injectMouseTrackingScript(page, shouldInjectRemoteCursor());
       await injectFocusinScript(sessionId, page);
 
       try {

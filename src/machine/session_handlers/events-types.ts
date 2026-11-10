@@ -29,6 +29,9 @@ export interface EventConnectionInfo {
     pageCrashHandler?: () => void;
     frameNavigatedHandler?: (_frame: Frame) => void;
     configUpdateListener?: (_sessionId: string, _newConfig: SessionConfig) => void;
+    tabSwitchedListener?: (_sessionId: string, _newPage: Page) => void;
+    tabListChangedListener?: (_sessionId: string) => void;
+    cursorCalibrationFailedListener?: (_sessionId: string, _data: { reason: string }) => void;
     rawFocusHandler?: () => void;
     focusListenerAttached?: boolean;
   };

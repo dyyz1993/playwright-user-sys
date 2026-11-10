@@ -1,4 +1,4 @@
-import { Browser, Target } from 'puppeteer-core';
+import { Browser } from 'puppeteer-core';
 import fsSync from 'fs';
 import fs from 'fs/promises';
 import ProxyChain from 'proxy-chain';
@@ -91,6 +91,11 @@ export async function launchBrowser(
       ...DEFAULT_SESSION_CONFIG,
       ...(options.sessionConfig || {}),
     };
+    initialConfig.remoteCursorCalibrated = false;
+    if (initialConfig.remoteCursor === true) {
+      initialConfig.remoteCursor = false;
+      logger.warn(`Initial remote cursor request rejected without calibration (sessionId: ${sessionId})`);
+    }
     logger.info(`Initial session config for ${sessionId}: ${JSON.stringify(initialConfig)}`);
     if (options.proxy) {
       const newProxyUrl = await ProxyChain.anonymizeProxy(options.proxy);
@@ -195,7 +200,10 @@ export async function launchBrowser(
       // 无指纹会话 targetHandler 内部会跳过指纹注入
       browser.on(
         'targetcreated',
-        createTargetHandler(sessionId, fingerprint) as unknown as Parameters<typeof browser.on>[1]
+        createTargetHandler(sessionId, fingerprint, () => {
+          const config = state.sessions.get(sessionId)?.config;
+          return config?.remoteCursor === true || config?.remoteCursorPreview === true;
+        }) as unknown as Parameters<typeof browser.on>[1]
       );
       browser.on('targetchanged', handleTargetChangeHandler(sessionId) as unknown as Parameters<typeof browser.on>[1]);
       browser.on('disconnected', createDisconnectHandler(sessionId, options.proxy ?? '', disconnectAction));
@@ -212,19 +220,13 @@ export async function launchBrowser(
         );
       }
     }
-    browser.on('targetcreated', (async (target: Target) => {
-      if (target.type() === 'page') {
-        const newPage = await target.page();
-        if (newPage && !newPage.url().startsWith('devtools://')) {
-          state.emit('tabCreated', sessionId, newPage);
-        }
-      }
-    }) as unknown as Parameters<typeof browser.on>[1]);
-
     try {
       if (primaryPage) {
         await injectFocusinScript(sessionId, primaryPage as unknown as import('puppeteer-core').Page);
-        await injectMouseTrackingScript(primaryPage as unknown as import('puppeteer-core').Page);
+        await injectMouseTrackingScript(
+          primaryPage as unknown as import('puppeteer-core').Page,
+          initialConfig.remoteCursorPreview === true
+        );
         logger.info(`focusin & mouse tracking injected on primaryPage for session ${sessionId}`);
       }
     } catch (focusErr: unknown) {
@@ -362,6 +364,7 @@ export async function launchBrowser(
     const port = parseInt(wsUrl.port, 10);
     const wsPath = wsUrl.pathname;
     const now = Date.now();
+    const primaryPageTarget = primaryPage?.target() as unknown as { _targetId?: string } | undefined;
     state.sessions.set(sessionId, {
       port,
       browser: browser as unknown as Browser,
@@ -375,6 +378,7 @@ export async function launchBrowser(
       sessionId,
       sharedUserData,
       userDataDir,
+      activePageId: primaryPageTarget?._targetId,
     });
     logger.info(
       `浏览器已启动 (sessionId: ${sessionId}, port: ${port}, path: ${wsPath}, userDataDir: ${userDataDir}, sharedUserData: ${sharedUserData})`

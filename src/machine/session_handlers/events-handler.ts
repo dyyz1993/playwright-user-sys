@@ -3,6 +3,7 @@ import { browserService, SessionConfig } from '../browser.service.js';
 import { Page, Frame } from 'puppeteer-core';
 import { logger } from '@shared/utils/logger.js';
 import { sessionFocusEmitter } from '../utils.js';
+import { safeSendWithCallback } from '../../utils/ws-backpressure.js';
 import { activeEventConnections } from './events-types.js';
 import type { EventConnectionInfo } from './events-types.js';
 import { sendNotification, sendConfigSync, sendResponse, sendSessionEndedMessage } from './events-helpers.js';
@@ -18,6 +19,7 @@ import {
 import { handleRawFocusEvent, mapEventType, mapRawEventType } from './events-focus.js';
 import { handleMouseEvents, handleNavigate, handleGoBack, handleGoForward, handleReload } from './events-mouse.js';
 import { handleTabAction, handlePaste } from './events-tab.js';
+import { injectFocusinScript, injectMouseTrackingScript } from './page-inject.js';
 
 export { activeEventConnections } from './events-types.js';
 
@@ -101,6 +103,7 @@ export async function handleEventsConnection(ws: WebSocket, sessionId: string): 
     );
 
     sendConfigSync(ws, currentConfig);
+    sendTabList(ws, sessionId);
 
     connectionInfo.listeners.pageCloseHandler = () => handlePageCloseOrCrash(ws, sessionId, 'browser_closed');
     connectionInfo.listeners.pageCrashHandler = () => handlePageCloseOrCrash(ws, sessionId, 'browser_crashed');
@@ -118,28 +121,80 @@ export async function handleEventsConnection(ws: WebSocket, sessionId: string): 
     page.on('framenavigated', connectionInfo.listeners.frameNavigatedHandler);
     logger.info(`Attached page listeners for ${sessionId}`);
 
-    const boundFocusHandler = handleRawFocusEvent.bind(null, page, ws, sessionId) as () => void;
+    let boundFocusHandler = handleRawFocusEvent.bind(null, page, ws, sessionId) as () => void;
     sessionFocusEmitter.off(`rawFocusEvent:${sessionId}`, boundFocusHandler);
     sessionFocusEmitter.on(`rawFocusEvent:${sessionId}`, boundFocusHandler);
     connectionInfo.listeners.rawFocusHandler = boundFocusHandler;
     logger.info(`Subscribed to raw focus events for session ${sessionId}`);
 
-    connectionInfo.listeners.configUpdateListener = (updatedSessionId: string, newConfig: SessionConfig) => {
+    connectionInfo.listeners.configUpdateListener = async (updatedSessionId: string, newConfig: SessionConfig) => {
       if (updatedSessionId === sessionId) {
         const conn = activeEventConnections.get(ws);
         if (conn) {
           logger.info(`Config updated via service for session ${sessionId}:`, newConfig);
           conn.config = { ...newConfig };
           sendConfigSync(ws, newConfig);
+          void injectMouseTrackingScript(
+            conn.page,
+            newConfig.remoteCursor === true || newConfig.remoteCursorPreview === true
+          );
         }
       }
     };
     browserService.on('configUpdated', connectionInfo.listeners.configUpdateListener);
     logger.info(`Attached browserService 'configUpdated' listener for ${sessionId}`);
 
+    connectionInfo.listeners.tabSwitchedListener = async (switchedSessionId: string, newPage: Page) => {
+      if (switchedSessionId !== sessionId) return;
+      const conn = activeEventConnections.get(ws);
+      if (!conn || conn.page === newPage || newPage.isClosed()) return;
+
+      const previousPage = conn.page;
+      if (!previousPage.isClosed()) {
+        if (conn.listeners.pageCloseHandler) previousPage.off('close', conn.listeners.pageCloseHandler);
+        if (conn.listeners.pageCrashHandler) previousPage.off('crash', conn.listeners.pageCrashHandler);
+        if (conn.listeners.frameNavigatedHandler)
+          previousPage.off('framenavigated', conn.listeners.frameNavigatedHandler);
+      }
+      if (conn.listeners.rawFocusHandler) {
+        sessionFocusEmitter.off(`rawFocusEvent:${sessionId}`, conn.listeners.rawFocusHandler);
+      }
+
+      page = newPage;
+      conn.page = newPage;
+      if (conn.listeners.pageCloseHandler) newPage.once('close', conn.listeners.pageCloseHandler);
+      if (conn.listeners.pageCrashHandler) newPage.once('crash', conn.listeners.pageCrashHandler);
+      if (conn.listeners.frameNavigatedHandler) newPage.on('framenavigated', conn.listeners.frameNavigatedHandler);
+
+      boundFocusHandler = handleRawFocusEvent.bind(null, newPage, ws, sessionId) as () => void;
+      sessionFocusEmitter.on(`rawFocusEvent:${sessionId}`, boundFocusHandler);
+      conn.listeners.rawFocusHandler = boundFocusHandler;
+
+      await injectFocusinScript(sessionId, newPage);
+      logger.info(`Events connection switched to active tab for session ${sessionId}`);
+    };
+    browserService.on('tabSwitched', connectionInfo.listeners.tabSwitchedListener);
+
+    connectionInfo.listeners.tabListChangedListener = (changedSessionId: string) => {
+      if (changedSessionId === sessionId) sendTabList(ws, sessionId);
+    };
+    browserService.on('tabListChanged', connectionInfo.listeners.tabListChangedListener);
+
+    connectionInfo.listeners.cursorCalibrationFailedListener = (failedSessionId, failure) => {
+      if (failedSessionId === sessionId) {
+        sendNotification(ws, 'cursorCalibrationFailed', failure);
+      }
+    };
+    browserService.on('cursorCalibrationFailed', connectionInfo.listeners.cursorCalibrationFailedListener);
+
+    let processingChain: Promise<void> = Promise.resolve();
     ws.on('message', (message: RawData) => {
       browserService.updateSessionActivity(sessionId);
-      handleIncomingEventMessage(ws, message);
+      processingChain = processingChain
+        .then(() => handleIncomingEventMessage(ws, message))
+        .catch((error: unknown) => {
+          logger.error(`Event processing chain failed for session ${sessionId}:`, error);
+        });
     });
 
     ws.on('close', (code, reason) => {
@@ -185,9 +240,49 @@ async function handleIncomingEventMessage(ws: WebSocket, message: RawData): Prom
     requestType = eventType;
     const data = eventData.data;
 
-    logger.info(`Received event from session ${sessionId}:`, eventType, data);
+    if (eventType === 'event' && eventData.event?.type === 'mousemove') {
+      logger.debug(`Received mousemove for session ${sessionId}`);
+    } else {
+      logger.info(`Received event from session ${sessionId}:`, eventType, data);
+    }
 
     switch (eventType) {
+      case 'calibrateRemoteCursor': {
+        if (data?.action === 'cancel') {
+          await browserService.cancelRemoteCursorCalibration(sessionId);
+          break;
+        }
+        const challenge = await browserService.startRemoteCursorCalibration(sessionId, page);
+        if (challenge) {
+          sendNotification(ws, 'cursorCalibrationChallenge', {
+            nonce: challenge.nonce,
+            x: challenge.x,
+            y: challenge.y,
+            index: challenge.index,
+            total: challenge.total,
+            timeoutMs: 10000,
+          });
+        }
+        break;
+      }
+
+      case 'updateClip': {
+        const clip = normalizeClip(data);
+        const updated = browserService.updateSessionConfig(sessionId, { clip });
+        sendResponse(ws, requestType, { success: updated, clip: clip ?? undefined });
+        break;
+      }
+
+      case 'updateConfig': {
+        const config = data as Partial<SessionConfig>;
+        const updated = browserService.updateSessionConfig(sessionId, config);
+        sendResponse(ws, requestType, {
+          success: updated,
+          config: browserService.getSessionConfig(sessionId),
+        });
+        break;
+      }
+
       case 'fileUploadStart':
         await handleFileUploadStart(ws, sessionId, data);
         break;
@@ -208,11 +303,27 @@ async function handleIncomingEventMessage(ws: WebSocket, message: RawData): Prom
         await handleGetThumbnail(ws, eventData, requestType);
         break;
 
-      case 'updateClip':
       case 'event': {
         const innerEvent = eventData.event || eventData;
         const innerType = innerEvent.type || '';
         const innerData = innerEvent.data || {};
+
+        if (innerType === 'updateClip') {
+          const clip = normalizeClip(innerData.x === undefined ? innerEvent : innerData);
+          const updated = browserService.updateSessionConfig(sessionId, { clip });
+          sendResponse(ws, requestType, { success: updated, clip: clip ?? undefined });
+          break;
+        }
+
+        if (innerType === 'updateConfig') {
+          const config = (innerData as Partial<SessionConfig>) || {};
+          const updated = browserService.updateSessionConfig(sessionId, config);
+          sendResponse(ws, requestType, {
+            success: updated,
+            config: browserService.getSessionConfig(sessionId),
+          });
+          break;
+        }
 
         const mappedType = mapEventType(innerType);
 
@@ -221,7 +332,22 @@ async function handleIncomingEventMessage(ws: WebSocket, message: RawData): Prom
           type: mappedType,
         };
 
-        handleMouseEvents(mappedType, normalizedData, page, ws, sessionId, requestType);
+        const handled = await handleMouseEvents(mappedType, normalizedData, page, ws, sessionId, requestType);
+        if (handled && mappedType === 'mouseMove') {
+          const calibration = await browserService.verifyRemoteCursorCalibration(sessionId, page);
+          if (calibration.status === 'next') {
+            sendNotification(ws, 'cursorCalibrationChallenge', {
+              nonce: calibration.challenge.nonce,
+              x: calibration.challenge.x,
+              y: calibration.challenge.y,
+              index: calibration.challenge.index,
+              total: calibration.challenge.total,
+              timeoutMs: Math.max(0, calibration.challenge.expiresAt - Date.now()),
+            });
+          } else if (calibration.status === 'completed') {
+            sendNotification(ws, 'cursorCalibrationCompleted', { success: true });
+          }
+        }
         break;
       }
 
@@ -268,7 +394,7 @@ async function handleIncomingEventMessage(ws: WebSocket, message: RawData): Prom
       case 'keydown':
       case 'keyup': {
         const mappedType = mapRawEventType(eventType);
-        handleMouseEvents(mappedType, data || {}, page, ws, sessionId, requestType);
+        await handleMouseEvents(mappedType, data || {}, page, ws, sessionId, requestType);
         break;
       }
 
@@ -292,6 +418,31 @@ async function handleIncomingEventMessage(ws: WebSocket, message: RawData): Prom
       handlePageCloseOrCrash(ws, sessionId, 'browser_closed');
     }
   }
+}
+
+function normalizeClip(value: Record<string, unknown> | null | undefined): SessionConfig['clip'] {
+  if (!value) return null;
+  const x = Number(value.x);
+  const y = Number(value.y);
+  const width = Number(value.width);
+  const height = Number(value.height);
+  if (![x, y, width, height].every(Number.isFinite) || x < 0 || y < 0 || width <= 0 || height <= 0) {
+    return null;
+  }
+  return { x, y, width, height };
+}
+
+function sendTabList(ws: WebSocket, sessionId: string): void {
+  void browserService
+    .listBrowserTabs(sessionId)
+    .then((tabs) => {
+      safeSendWithCallback(ws, JSON.stringify({ type: 'tabList', tabs }), {}, (error) => {
+        if (error) logger.error('Failed to send tabList:', error);
+      });
+    })
+    .catch((error: unknown) => {
+      logger.error(`Failed to list tabs for session ${sessionId}:`, error);
+    });
 }
 
 function cleanupEventConnection(ws: WebSocket): void {
@@ -328,6 +479,19 @@ function cleanupEventConnection(ws: WebSocket): void {
     if (listeners.configUpdateListener) {
       browserService.off('configUpdated', listeners.configUpdateListener);
       logger.info(`Removed browserService 'configUpdated' listener for ${sessionId}`);
+    }
+
+    if (listeners.tabSwitchedListener) {
+      browserService.off('tabSwitched', listeners.tabSwitchedListener);
+      logger.info(`Removed browserService 'tabSwitched' listener for session ${sessionId}`);
+    }
+
+    if (listeners.cursorCalibrationFailedListener) {
+      browserService.off('cursorCalibrationFailed', listeners.cursorCalibrationFailedListener);
+    }
+
+    if (listeners.tabListChangedListener) {
+      browserService.off('tabListChanged', listeners.tabListChangedListener);
     }
 
     if (listeners.rawFocusHandler) {

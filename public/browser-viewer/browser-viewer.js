@@ -53,6 +53,12 @@ class BrowserViewer {
     this._frameRenderScheduled = false;
     this._lastMouseMove = null;
     this._mouseMoveTimer = null;
+    this._touchMode = 'touchpad';
+    this._viewerScale = 1;
+    this._directPointerDown = false;
+    this._frameArrivedAt = 0;
+    this._renderSamples = [];
+    this._streamStatsTimer = null;
     this._frameCount = 0;
     this._reconnectAttempts = 0;
     this._maxReconnectAttempts = 3;
@@ -550,6 +556,15 @@ class BrowserViewer {
       };
       self.pasteMbBtn = pasteMbBtn;
 
+      var touchModeBtn = document.createElement('button');
+      touchModeBtn.textContent = '虚拟';
+      touchModeBtn.title = '切换虚拟光标 / 直接触控';
+      touchModeBtn.style.cssText = 'min-width:48px;height:36px;border:none;border-radius:8px;background:rgba(255,255,255,0.15);color:white;font-size:12px;cursor:pointer;';
+      touchModeBtn.onclick = function() {
+        self._setTouchMode(self._touchMode === 'touchpad' ? 'touch' : 'touchpad');
+      };
+      self._touchModeBtn = touchModeBtn;
+
       var keyMbBtn = document.createElement('button');
       keyMbBtn.textContent = '\u2328';
       keyMbBtn.title = '远程键盘';
@@ -563,6 +578,7 @@ class BrowserViewer {
       mobileBar.appendChild(uploadMbBtn);
       mobileBar.appendChild(copyMbBtn);
       mobileBar.appendChild(pasteMbBtn);
+      mobileBar.appendChild(touchModeBtn);
       mobileBar.appendChild(keyMbBtn);
       mobileBar.appendChild(navigateForm);
       document.body.appendChild(mobileBar);
@@ -1244,6 +1260,7 @@ class BrowserViewer {
           else if (arr[0] === 0x52 && arr[1] === 0x49 && arr[2] === 0x46 && arr[3] === 0x46) mime = 'image/webp';
         }
         self._pendingFrameBlob = new Blob([e.data], { type: mime });
+        self._frameArrivedAt = performance.now();
         self._scheduleFrameRender();
         // Recalculate cursor position on each frame (img may resize after navigation)
         if (self.showLocalCursor && self._cursorLayer) {
@@ -1269,6 +1286,9 @@ class BrowserViewer {
           if (msg.type === 'session_ended') {
             statusEl.textContent = '会话结束: ' + (msg.data?.reason || '未知');
             statusEl.style.color = '#f87171';
+          } else if (msg.type === 'streamAdapted') {
+            self._adaptiveStreamConfig = msg.config;
+            self._updateStatus(statusEl);
           } else {
             statusEl.textContent = '文本: ' + String(e.data).substring(0, 50);
           }
@@ -1277,6 +1297,20 @@ class BrowserViewer {
         }
       }
     };
+
+    this._streamStatsTimer = setInterval(function() {
+      if (self.streamWs && self.streamWs.readyState === WebSocket.OPEN) {
+        var renderMs = self._renderSamples.length
+          ? Math.round(self._renderSamples.reduce(function(total, value) { return total + value; }, 0) / self._renderSamples.length)
+          : 0;
+        self.sendStreamStats({
+          fps: self.currentFps,
+          kbps: self.currentBandwidth,
+          renderMs: renderMs,
+          bufferedBytes: self.streamWs.bufferedAmount
+        });
+      }
+    }, 2000);
 
     this.streamWs.onopen = function () {
       statusEl.textContent = 'Stream 已连接...';
@@ -1334,6 +1368,8 @@ class BrowserViewer {
       if (self.lastBlobUrl) URL.revokeObjectURL(self.lastBlobUrl);
       self.lastBlobUrl = url;
       self.img.src = url;
+      self._renderSamples.push(performance.now() - self._frameArrivedAt);
+      if (self._renderSamples.length > 10) self._renderSamples.shift();
     });
   }
 
@@ -1424,6 +1460,10 @@ class BrowserViewer {
     this.send({ type: 'event', event: { type: 'mousemove', data: { x: remoteX, y: remoteY } } });
   }
 
+  _isLocalTextInput(target) {
+    return target === this.hiddenInput || target === this._inputField || target === this._keyboardPanel?.querySelector('input');
+  }
+
   connect() {
     if (!this.container) this.mount();
 
@@ -1453,6 +1493,13 @@ class BrowserViewer {
           var config = msg.config || msg.data || {};
           console.log('[V] configSync:', config);
           self.remoteCursorEnabled = config.remoteCursor === true;
+          if (config.touchMode) {
+            self._touchMode = config.touchMode === 'touch' ? 'touch' : 'touchpad';
+            if (self._touchModeBtn) {
+              self._touchModeBtn.textContent = self._touchMode === 'touch' ? '直触' : '虚拟';
+              self._touchModeBtn.style.background = self._touchMode === 'touch' ? 'rgba(37,99,235,0.8)' : 'rgba(255,255,255,0.15)';
+            }
+          }
           if (!self.remoteCursorEnabled && config.remoteCursorPreview !== true) {
             self._abortRemoteCursorCalibration();
           }
@@ -1682,6 +1729,19 @@ class BrowserViewer {
     });
 
     document.addEventListener('keydown', function (e) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && !self._isLocalTextInput(e.target)) {
+        e.preventDefault();
+        if (navigator.clipboard && navigator.clipboard.readText) {
+          navigator.clipboard.readText().then(function(text) {
+            if (text) self.send({ type: 'paste', text: text });
+          }).catch(function() {
+            self.send({ type: 'event', event: { type: 'keydown', data: { key: 'v', code: 'KeyV', ctrlKey: true } } });
+            self.send({ type: 'event', event: { type: 'keyup', data: { key: 'v', code: 'KeyV', ctrlKey: true } } });
+            self._addNotification('⚠️ 无法读取本地剪贴板，已发送 Ctrl+V');
+          });
+        }
+        return;
+      }
       self.send({ type: 'event', event: { type: 'keydown', data: { 
         key: e.key, 
         code: e.code,
@@ -1744,6 +1804,20 @@ class BrowserViewer {
       e.preventDefault();
       self._touchActive = true;
       self._touchLastTime = Date.now();
+
+      if (self._touchMode === 'touch') {
+        var directTouch = e.touches[0];
+        var directCoords = getCoords(directTouch);
+        self.send({ type: 'event', event: { type: 'mousemove', data: directCoords } });
+        self._directPointerDown = false;
+        longPressTimer = setTimeout(function() {
+          self._directPointerDown = true;
+          activeGestureMode = 'drag';
+          self.send({ type: 'event', event: { type: 'mousedown', data: directCoords } });
+          if (navigator.vibrate) navigator.vibrate(30);
+        }, 500);
+        return;
+      }
 
       if (e.touches.length >= 2) {
         // 双指：记录数据，进入采样阶段
@@ -1809,6 +1883,30 @@ class BrowserViewer {
       e.preventDefault();
       self._touchActive = true;
       self._touchLastTime = Date.now();
+
+      if (self._touchMode === 'touch') {
+        if (e.touches.length >= 2) {
+          var directT1 = e.touches[0];
+          var directT2 = e.touches[1];
+          var directDistance = Math.hypot(directT1.clientX - directT2.clientX, directT1.clientY - directT2.clientY);
+          if (lastTouch1 && lastTouch2) {
+            var previousDistance = Math.hypot(lastTouch1.clientX - lastTouch2.clientX, lastTouch1.clientY - lastTouch2.clientY);
+            if (previousDistance > 0) self._applyLocalViewerZoom(self._viewerScale * (directDistance / previousDistance));
+          }
+          lastTouch1 = { clientX: directT1.clientX, clientY: directT1.clientY };
+          lastTouch2 = { clientX: directT2.clientX, clientY: directT2.clientY };
+          lastTouch1Time = Date.now();
+          return;
+        }
+
+        var movingTouch = e.touches[0];
+        var movingCoords = getCoords(movingTouch);
+        self.send({ type: 'event', event: { type: 'mousemove', data: movingCoords } });
+        lastFingerX = movingTouch.clientX;
+        lastFingerY = movingTouch.clientY;
+        lastFingerTime = Date.now();
+        return;
+      }
 
       // === 双指处理 ===
       if (e.touches.length >= 2 && lastTouch1 && lastTouch2) {
@@ -1941,6 +2039,28 @@ class BrowserViewer {
       self._touchLastTime = Date.now();
       if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null; }
 
+      if (self._touchMode === 'touch') {
+        if (e.touches.length === 0) {
+          var endedTouch = e.changedTouches[0];
+          var directEndCoords = getCoords(endedTouch);
+          if (self._directPointerDown) {
+            self.send({ type: 'event', event: { type: 'mouseup', data: directEndCoords } });
+          } else if (!hasMoved) {
+            directEndCoords.button = 0;
+            var nowDirect = Date.now();
+            directEndCoords.clickCount = nowDirect - lastTapTime < 300 ? 2 : 1;
+            self.send({ type: 'event', event: { type: 'click', data: directEndCoords } });
+            lastTapTime = nowDirect;
+          }
+        }
+        self._directPointerDown = false;
+        activeGestureMode = null;
+        hasMoved = false;
+        lastTouch1 = null;
+        lastTouch2 = null;
+        return;
+      }
+
       if (e.touches.length === 0) {
         // 所有手指抬起
         if (activeGestureMode === null && !hasMoved) {
@@ -1995,6 +2115,7 @@ class BrowserViewer {
     var parts = ['已连接'];
     if (this.currentFps > 0) parts.push(this.currentFps + ' FPS');
     if (this.currentBandwidth > 0) parts.push(this.currentBandwidth + ' KB/s');
+    if (this._adaptiveStreamConfig) parts.push('q' + this._adaptiveStreamConfig.quality);
     statusEl.textContent = parts.join(' · ');
     if (this._mobileStatus) {
       this._mobileStatus.textContent = '已连接 · ' + this.currentFps + ' FPS';
@@ -2003,6 +2124,29 @@ class BrowserViewer {
       window.parent.postMessage({ type: 'bv-stats', fps: this.currentFps, bandwidth: this.currentBandwidth }, '*');
      }
    }
+
+  _setTouchMode(mode) {
+    this._touchMode = mode === 'touch' ? 'touch' : 'touchpad';
+    if (this._touchModeBtn) {
+      this._touchModeBtn.textContent = this._touchMode === 'touch' ? '直触' : '虚拟';
+      this._touchModeBtn.style.background = this._touchMode === 'touch' ? 'rgba(37,99,235,0.8)' : 'rgba(255,255,255,0.15)';
+    }
+    if (this._touchMode === 'touch') {
+      this.cursor.style.display = 'none';
+      this._viewerScale = 1;
+      this._viewport.style.transform = '';
+    }
+    this.send({
+      type: 'updateConfig',
+      data: { interactionMode: this._touchMode === 'touch' ? 'touch' : 'general_navigation', touchMode: this._touchMode }
+    });
+  }
+
+  _applyLocalViewerZoom(nextScale) {
+    this._viewerScale = Math.max(1, Math.min(5, nextScale));
+    this._viewport.style.transformOrigin = 'center center';
+    this._viewport.style.transform = this._viewerScale === 1 ? '' : `scale(${this._viewerScale})`;
+  }
 
   _showInputBar(remoteValue) {
     if (!this._inputBar) return;
@@ -2234,6 +2378,12 @@ class BrowserViewer {
     }
   }
 
+  sendStreamStats(stats) {
+    if (this.streamWs && this.streamWs.readyState === WebSocket.OPEN) {
+      this.streamWs.send(JSON.stringify({ type: 'streamStats', stats: stats }));
+    }
+  }
+
   _updateTabs(tabs) {
     if (!this.tabBar) return;
     var self = this;
@@ -2293,6 +2443,10 @@ class BrowserViewer {
     if (this._tabPollInterval) {
       clearInterval(this._tabPollInterval);
       this._tabPollInterval = null;
+    }
+    if (this._streamStatsTimer) {
+      clearInterval(this._streamStatsTimer);
+      this._streamStatsTimer = null;
     }
     if (this._notifPanel) {
       this._notifPanel.style.display = 'none';

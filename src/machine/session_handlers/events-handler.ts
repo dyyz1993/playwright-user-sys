@@ -96,7 +96,7 @@ export async function handleEventsConnection(ws: WebSocket, sessionId: string): 
           logger.debug('Failed to recover page for clipboard polling:', (_recoverErr as Error)?.message);
         }
       }
-    }, 2000);
+    }, 750);
     connectionInfo._clipboardPollInterval = clipboardPollInterval;
     logger.info(
       `Stored '/events' connection for session ${sessionId} with initial config: ${JSON.stringify(currentConfig)}`
@@ -162,6 +162,7 @@ export async function handleEventsConnection(ws: WebSocket, sessionId: string): 
 
       page = newPage;
       conn.page = newPage;
+      lastClipboardContent = '';
       if (conn.listeners.pageCloseHandler) newPage.once('close', conn.listeners.pageCloseHandler);
       if (conn.listeners.pageCrashHandler) newPage.once('crash', conn.listeners.pageCrashHandler);
       if (conn.listeners.frameNavigatedHandler) newPage.on('framenavigated', conn.listeners.frameNavigatedHandler);

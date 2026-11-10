@@ -37,6 +37,12 @@ interface StreamInfo {
   currentFps: number;
   config: StreamConfig;
   frameCount: number;
+  sentBytes: number;
+  clientStats: StreamClientStats | null;
+  lastAdaptAt: number;
+  adaptationDownStreak: number;
+  adaptationUpStreak: number;
+  resolutionStep: number;
   startTime: number;
   lastFrameTime: number;
 }
@@ -58,6 +64,14 @@ const DEFAULT_STREAM_CONFIG: StreamConfig = {
   everyNthFrame: 1,
   clip: null,
 };
+
+interface StreamClientStats {
+  fps: number;
+  kbps: number;
+  renderMs: number;
+  bufferedBytes: number;
+  receivedAt: number;
+}
 
 const activeStreams = new Map<WebSocket, StreamInfo>();
 
@@ -152,6 +166,7 @@ async function startCdpScreencast(streamInfo: StreamInfo): Promise<void> {
 
         if (sent) {
           streamInfo.frameCount++;
+          streamInfo.sentBytes += buffer.byteLength;
           streamInfo.lastFrameTime = Date.now();
         } else {
           streamInfo.droppedFrameCount++;
@@ -278,7 +293,7 @@ async function captureAndSend(ws: WebSocket, page: Page, sessionId: string, conn
 
     const screenshotBuffer = await page.screenshot({
       type: 'jpeg',
-      quality: 60,
+      quality: activeStreams.get(ws)?.config.quality ?? 60,
       encoding: 'binary',
       clip: clip ?? undefined,
     });
@@ -305,6 +320,113 @@ async function captureAndSend(ws: WebSocket, page: Page, sessionId: string, conn
     }
     return false;
   }
+}
+
+function handleStreamStats(streamInfo: StreamInfo, rawStats: Record<string, unknown>): void {
+  const fps = Number(rawStats.fps);
+  const kbps = Number(rawStats.kbps);
+  const renderMs = Number(rawStats.renderMs);
+  const bufferedBytes = Number(rawStats.bufferedBytes ?? streamInfo.ws.bufferedAmount);
+  if (![fps, kbps, renderMs, bufferedBytes].every(Number.isFinite)) return;
+
+  streamInfo.clientStats = {
+    fps,
+    kbps,
+    renderMs,
+    bufferedBytes,
+    receivedAt: Date.now(),
+  };
+  streamInfo.sentBytes = 0;
+  adaptStreamQuality(streamInfo);
+}
+
+function adaptStreamQuality(streamInfo: StreamInfo): void {
+  const now = Date.now();
+  if (now - streamInfo.lastAdaptAt < 4000 || !streamInfo.clientStats) return;
+
+  const stats = streamInfo.clientStats;
+  const desiredFps = Math.max(1, Math.round(30 / streamInfo.config.everyNthFrame));
+  const bufferPoor = stats.bufferedBytes > 256 * 1024;
+  const fpsPoor = stats.fps < desiredFps * 0.65;
+  const renderPoor = stats.renderMs > 80;
+  const poor = bufferPoor || fpsPoor || renderPoor;
+  const good = stats.fps >= desiredFps * 0.85 && stats.bufferedBytes < 64 * 1024 && stats.renderMs < 40;
+
+  if (!poor && !good) return;
+
+  let changed = false;
+  if (poor) {
+    streamInfo.adaptationUpStreak = 0;
+    streamInfo.adaptationDownStreak++;
+    const nextQuality = Math.max(30, streamInfo.config.quality - 8);
+    changed = nextQuality !== streamInfo.config.quality;
+    streamInfo.config.quality = nextQuality;
+
+    if ((bufferPoor || renderPoor) && streamInfo.adaptationDownStreak >= 2) {
+      const resolutions = [
+        { width: 1280, height: 800 },
+        { width: 1024, height: 640 },
+        { width: 864, height: 540 },
+      ];
+      const nextStep = Math.min(resolutions.length - 1, streamInfo.resolutionStep + 1);
+      if (nextStep !== streamInfo.resolutionStep) {
+        streamInfo.resolutionStep = nextStep;
+        streamInfo.config.maxWidth = resolutions[nextStep].width;
+        streamInfo.config.maxHeight = resolutions[nextStep].height;
+        changed = true;
+      }
+    }
+
+    if (streamInfo.adaptationDownStreak >= 3 && streamInfo.config.everyNthFrame < 4) {
+      streamInfo.config.everyNthFrame++;
+      changed = true;
+    }
+  } else {
+    streamInfo.adaptationDownStreak = 0;
+    streamInfo.adaptationUpStreak++;
+    if (streamInfo.adaptationUpStreak < 3) return;
+
+    const nextQuality = Math.min(72, streamInfo.config.quality + 4);
+    changed = nextQuality !== streamInfo.config.quality;
+    streamInfo.config.quality = nextQuality;
+
+    if (streamInfo.resolutionStep > 0) {
+      streamInfo.resolutionStep--;
+      const resolutions = [
+        { width: 1280, height: 800 },
+        { width: 1024, height: 640 },
+        { width: 864, height: 540 },
+      ];
+      streamInfo.config.maxWidth = resolutions[streamInfo.resolutionStep].width;
+      streamInfo.config.maxHeight = resolutions[streamInfo.resolutionStep].height;
+      changed = true;
+    }
+    if (streamInfo.config.everyNthFrame > 1) {
+      streamInfo.config.everyNthFrame--;
+      changed = true;
+    }
+  }
+
+  if (!changed) return;
+  streamInfo.lastAdaptAt = now;
+  streamInfo.adaptationUpStreak = 0;
+  if (streamInfo.useCdpScreencast && streamInfo.cdpSession) {
+    void restartCdpScreencast(streamInfo);
+  }
+  safeSendWithCallback(
+    streamInfo.ws,
+    JSON.stringify({
+      type: 'streamAdapted',
+      config: {
+        fps: Math.max(1, Math.round(30 / streamInfo.config.everyNthFrame)),
+        quality: streamInfo.config.quality,
+        maxWidth: streamInfo.config.maxWidth,
+        maxHeight: streamInfo.config.maxHeight,
+      },
+    }),
+    {},
+    () => {}
+  );
 }
 
 function startScreenshotLoop(streamInfo: StreamInfo): void {
@@ -399,6 +521,12 @@ export async function handleStreamConnection(ws: WebSocket, sessionId: string): 
       backpressureTimer: null,
       pendingFrameAckId: null,
       droppedFrameCount: 0,
+      sentBytes: 0,
+      clientStats: null,
+      lastAdaptAt: 0,
+      adaptationDownStreak: 0,
+      adaptationUpStreak: 0,
+      resolutionStep: 0,
       currentFps: initialFps,
       config: streamConfig,
       frameCount: 0,
@@ -478,6 +606,15 @@ export async function handleStreamConnection(ws: WebSocket, sessionId: string): 
       await startCdpScreencast(currentStreamInfo);
     };
     browserService.on('tabSwitched', tabSwitchedListener);
+
+    ws.on('message', (message) => {
+      try {
+        const parsed = JSON.parse(message.toString()) as { type?: string; stats?: Record<string, unknown> };
+        if (parsed.type === 'streamStats' && parsed.stats) handleStreamStats(streamInfo, parsed.stats);
+      } catch {
+        /* stream control messages are optional; binary frames are ignored */
+      }
+    });
 
     ws.on('close', (code, _reason) => {
       logger.info(`'/stream' WebSocket closed. Code: ${code}`, cid);

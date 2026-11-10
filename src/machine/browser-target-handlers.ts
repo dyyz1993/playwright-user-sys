@@ -3,6 +3,7 @@ import { FingerprintInjector } from 'fingerprint-injector';
 import type { BrowserFingerprintWithHeaders } from 'fingerprint-generator';
 import { logger } from '@shared/utils/logger.js';
 import { CLIPBOARD_INTERCEPTOR_SCRIPT } from './session_handlers/clipboard-constants.js';
+import { ANTI_DETECTION_SCRIPT } from './browser-script-constants.js';
 import { injectFocusinScript, injectMouseTrackingScript } from './session_handlers/page-inject.js';
 import { getFingerprintInjectableScript } from './browser-utils.js';
 
@@ -64,10 +65,17 @@ export function createTargetHandler(
 
       try {
         const cdp = await page.createCDPSession();
-        await cdp.send('Browser.grantPermissions', {
-          origin: page.url() || 'http://192.168.0.29:3011/public/test-interactive.html',
-          permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'],
-        });
+        const origin = page.url();
+        const opaqueOrigin = !origin || origin.startsWith('about:') || origin.startsWith('data:');
+        await cdp.send(
+          'Browser.grantPermissions',
+          opaqueOrigin
+            ? { permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] }
+            : {
+                origin,
+                permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'],
+              }
+        );
         logger.info(`Clipboard permissions granted for session ${sessionId}`);
       } catch (permErr: unknown) {
         logger.warn(`Failed to grant clipboard permissions for session ${sessionId}:`, permErr);
@@ -84,93 +92,8 @@ export function createTargetHandler(
       await page.evaluateOnNewDocument(() => {
         console.debug = () => {};
       });
-
-      await page.evaluateOnNewDocument(() => {
-        Object.defineProperty(navigator, 'webdriver', {
-          get: () => undefined,
-        });
-      });
-
-      await page.evaluateOnNewDocument(() => {
-        Object.defineProperty(navigator, 'deviceMemory', {
-          get: () => 8,
-        });
-      });
-
-      await page.evaluateOnNewDocument(() => {
-        if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
-          const origEnumerate = navigator.mediaDevices.enumerateDevices.bind(navigator.mediaDevices);
-          const fakeDevices = [
-            { kind: 'audioinput', deviceId: 'default', groupId: 'default', label: '' },
-            { kind: 'audioinput', deviceId: 'communications', groupId: 'default', label: '' },
-            { kind: 'audiooutput', deviceId: 'default', groupId: 'default', label: '' },
-            { kind: 'audiooutput', deviceId: 'communications', groupId: 'default', label: '' },
-          ];
-          Object.defineProperty(navigator.mediaDevices, 'enumerateDevices', {
-            value: async () => {
-              try {
-                const real = await origEnumerate();
-                if (real && real.length > 0) return real;
-              } catch (e) {
-                void e;
-              }
-              return fakeDevices;
-            },
-            configurable: true,
-          });
-        }
-      });
-      await page.evaluate(() => {
-        if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
-          const origEnumerate = navigator.mediaDevices.enumerateDevices.bind(navigator.mediaDevices);
-          const fakeDevices = [
-            { kind: 'audioinput', deviceId: 'default', groupId: 'default', label: '' },
-            { kind: 'audioinput', deviceId: 'communications', groupId: 'default', label: '' },
-            { kind: 'audiooutput', deviceId: 'default', groupId: 'default', label: '' },
-            { kind: 'audiooutput', deviceId: 'communications', groupId: 'default', label: '' },
-          ];
-          Object.defineProperty(navigator.mediaDevices, 'enumerateDevices', {
-            value: async () => {
-              try {
-                const real = await origEnumerate();
-                if (real && real.length > 0) return real;
-              } catch (e) {
-                void e;
-              }
-              return fakeDevices;
-            },
-            configurable: true,
-          });
-        }
-      });
-      await page.evaluateOnNewDocument(() => {
-        Object.defineProperty(window, 'outerWidth', { get: () => window.innerWidth });
-        Object.defineProperty(window, 'outerHeight', { get: () => window.innerHeight });
-      });
-      await page.evaluate(() => {
-        Object.defineProperty(window, 'outerWidth', { get: () => window.innerWidth });
-        Object.defineProperty(window, 'outerHeight', { get: () => window.innerHeight });
-      });
-      await page.evaluateOnNewDocument(() => {
-        if (window.chrome && !window.chrome.runtime) {
-          window.chrome.runtime = {
-            connect: function () {},
-            sendMessage: function () {},
-            onMessage: { addListener: function () {}, removeListener: function () {} },
-            id: undefined,
-          };
-        }
-      });
-      await page.evaluate(() => {
-        if (window.chrome && !window.chrome.runtime) {
-          window.chrome.runtime = {
-            connect: function () {},
-            sendMessage: function () {},
-            onMessage: { addListener: function () {}, removeListener: function () {} },
-            id: undefined,
-          };
-        }
-      });
+      await page.evaluate(ANTI_DETECTION_SCRIPT);
+      await page.evaluateOnNewDocument(ANTI_DETECTION_SCRIPT);
 
       // 指纹注入已提前到 handler 首位（见上），此处不再处理
     } catch (error: unknown) {

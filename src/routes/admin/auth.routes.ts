@@ -1,6 +1,4 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import * as path from 'path';
-import * as fs from 'fs';
 import { AdminLoginBodyRoute } from '@shared/types/routes.js';
 import { webLogin } from '../../services/auth.service.js';
 import { getSafeErrorMessage } from '../../utils/response.js';
@@ -8,23 +6,13 @@ import { logger } from '@shared/utils/logger.js';
 
 export default async function adminAuthPageRoutes(fastify: FastifyInstance): Promise<void> {
   fastify.get('/viewer', async (request: FastifyRequest, reply: FastifyReply) => {
-    const query = request.query as { sessionId?: string };
+    const query = request.query as { sessionId?: string; token?: string };
     if (!query.sessionId) {
       return reply.redirect('/admin/login');
     }
 
-    const isDev = process.env.NODE_ENV !== 'production';
-    const htmlPath = isDev
-      ? path.join(process.cwd(), 'public', 'remote-control.html')
-      : path.join(process.cwd(), 'dist', 'src', 'public', 'remote-control.html');
-
-    if (!fs.existsSync(htmlPath)) {
-      logger.error('remote-control.html not found:', htmlPath);
-      return reply.status(404).send({ success: false, error: 'File not found' });
-    }
-
-    const htmlContent = fs.readFileSync(htmlPath, 'utf-8');
-    return reply.type('text/html').send(htmlContent);
+    const token = query.token ? `&token=${encodeURIComponent(query.token)}` : '';
+    return reply.redirect(`/browser-viewer/index.html?sessionId=${encodeURIComponent(query.sessionId)}${token}`);
   });
 
   fastify.get('/admin/login', async (request: FastifyRequest, reply: FastifyReply) => {

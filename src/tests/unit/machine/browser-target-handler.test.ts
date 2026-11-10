@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createTargetHandler } from '@machine/browser-target-handlers.js';
+import { ANTI_DETECTION_SCRIPT } from '@machine/browser-script-constants.js';
 
 vi.mock('@shared/utils/logger.js', () => ({
   logger: {
@@ -43,5 +44,22 @@ describe('new-tab remote cursor propagation', () => {
       .filter((call) => typeof call[1] === 'boolean')
       .map((call) => call[1]);
     expect(injectedStates).toEqual([false, true]);
+  });
+});
+
+describe('new-tab anti-detection injection', () => {
+  it('injects the bundled anti-detection script into current and future documents', async () => {
+    const page = createPage();
+    const handler = createTargetHandler('session-id', null);
+
+    await handler({ type: () => 'page', url: () => 'https://example.com', page: async () => page } as never);
+
+    expect(page.evaluate).toHaveBeenCalledWith(ANTI_DETECTION_SCRIPT);
+    expect(page.evaluateOnNewDocument).toHaveBeenCalledWith(ANTI_DETECTION_SCRIPT);
+  });
+
+  it('keeps the anti-detection source free of bundler helpers', () => {
+    expect(ANTI_DETECTION_SCRIPT).not.toContain('__name');
+    expect(ANTI_DETECTION_SCRIPT).toContain("navigator, 'webdriver'");
   });
 });

@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { WebSocket } from 'ws';
 import { browserService } from '@machine/browser.service.js';
@@ -9,14 +9,12 @@ class FakeCdpSession extends EventEmitter {
   public acks: number[] = [];
   public detached = false;
 
-  send(method: string, params?: Record<string, unknown>): Promise<unknown> {
+  send = vi.fn(async (method: string, params?: Record<string, unknown>) => {
     if (method === 'Page.screencastFrameAck') {
       this.acks.push(Number(params?.sessionId));
     }
-    if (method === 'Page.stopScreencast') return Promise.resolve();
-    if (method === 'Page.screencastFrameAck') return Promise.resolve();
     return Promise.resolve();
-  }
+  });
 
   detach(): Promise<void> {
     this.detached = true;
@@ -27,10 +25,10 @@ class FakeCdpSession extends EventEmitter {
 class FakeWebSocket extends EventEmitter {
   public readyState = WebSocket.OPEN;
   public bufferedAmount = 0;
-  public frames: Buffer[] = [];
+  public frames: Array<Buffer | string> = [];
   public closed = false;
 
-  send(frame: Buffer, _options: { binary: boolean }, callback?: (_error?: Error) => void): void {
+  send(frame: Buffer | string, _options: { binary?: boolean }, callback?: (_error?: Error) => void): void {
     this.frames.push(frame);
     setTimeout(() => callback?.(), 0);
   }
@@ -107,6 +105,76 @@ describe('stream handler frame backpressure', () => {
     websocket.bufferedAmount = 0;
     await new Promise((resolve) => setTimeout(resolve, 120));
     expect(cdpSession.acks).toEqual([88]);
+    websocket.close();
+  });
+});
+
+describe('stream adaptive quality', () => {
+  let currentMs = 0;
+  let dateNowMock: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    currentMs = Date.now();
+    dateNowMock = vi.spyOn(Date, 'now').mockImplementation(() => currentMs);
+  });
+
+  afterEach(() => {
+    dateNowMock.mockRestore();
+    browserService.deleteSession('stream-adaptive-test');
+  });
+
+  it('degrades quality, resolution and frame interval from client stats', async () => {
+    const { cdpSession, websocket } = await setupStream('stream-adaptive-test');
+    const startCalls = cdpSession.send as unknown as import('vitest').Mock;
+    startCalls.mockClear();
+    const stats = { fps: 2, kbps: 40, renderMs: 120, bufferedBytes: 512 * 1024 };
+
+    const sendStats = async () => {
+      websocket.emit('message', Buffer.from(JSON.stringify({ type: 'streamStats', stats })));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      currentMs += 4001;
+    };
+
+    await sendStats();
+    expect(websocket.frames.some((frame) => String(frame).includes('"quality":52'))).toBe(true);
+
+    await sendStats();
+    expect(websocket.frames.some((frame) => String(frame).includes('"maxWidth":1024'))).toBe(true);
+
+    await sendStats();
+    const starts = cdpSession.send.mock.calls.filter((call) => call[0] === 'Page.startScreencast');
+    const latestConfig = starts.at(-1)?.[1] as { quality: number; maxWidth: number; everyNthFrame: number };
+    expect(latestConfig).toEqual({
+      format: 'webp',
+      quality: 36,
+      maxWidth: 864,
+      maxHeight: 540,
+      everyNthFrame: 3,
+    });
+    websocket.close();
+  });
+
+  it('restores quality after three sustained healthy reports', async () => {
+    const { cdpSession, websocket } = await setupStream('stream-adaptive-test');
+    cdpSession.send.mockClear();
+    const poorStats = { fps: 2, kbps: 40, renderMs: 120, bufferedBytes: 512 * 1024 };
+    const healthyStats = { fps: 14, kbps: 40, renderMs: 20, bufferedBytes: 32 * 1024 };
+
+    websocket.emit('message', Buffer.from(JSON.stringify({ type: 'streamStats', stats: poorStats })));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    currentMs += 4001;
+
+    for (let report = 0; report < 3; report += 1) {
+      websocket.emit('message', Buffer.from(JSON.stringify({ type: 'streamStats', stats: healthyStats })));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      currentMs += 4001;
+    }
+
+    const recoveryStarts = (cdpSession.send as unknown as import('vitest').Mock).mock.calls.filter(
+      (call: unknown[]) => call[0] === 'Page.startScreencast'
+    );
+    const recoveryConfig = recoveryStarts.at(-1)?.[1] as { quality: number };
+    expect(recoveryConfig?.quality).toBe(56);
     websocket.close();
   });
 });

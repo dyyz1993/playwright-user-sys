@@ -327,6 +327,7 @@ class BrowserViewer {
     }
 
     this.cursorBtn = document.createElement('div');
+    this.cursorBtn.id = 'bv-cursor-button';
     this.cursorBtn.style.cssText = 'position:absolute;bottom:204px;right:10px;width:44px;height:28px;border-radius:14px;background:rgba(0,0,0,0.6);color:white;display:flex;align-items:center;justify-content:center;font-size:11px;cursor:pointer;z-index:9999;user-select:none;box-shadow:0 2px 8px rgba(0,0,0,0.3);';
     this.cursorBtn.textContent = '光标';
     this.cursorBtn.title = '校准并开启远端光标';
@@ -431,14 +432,15 @@ class BrowserViewer {
     var isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth < 768;
     if (isMobile && this.container) {
       var mobileBar = document.createElement('div');
-      mobileBar.style.cssText = 'position:fixed;bottom:0;left:0;right:0;background:rgba(0,0,0,0.92);padding:8px 12px;display:flex;gap:6px;align-items:center;z-index:10000;backdrop-filter:blur(10px);';
+      mobileBar.id = 'bv-mobile-bar';
+      mobileBar.style.cssText = 'position:fixed;bottom:0;left:0;right:0;background:rgba(0,0,0,0.92);padding:8px 12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;z-index:10000;backdrop-filter:blur(10px);';
 
       var urlInput = document.createElement('input');
       urlInput.type = 'url';
       urlInput.placeholder = '输入网址...';
-      urlInput.style.cssText = 'flex:1;padding:8px 12px;border:1px solid rgba(255,255,255,0.2);border-radius:8px;background:rgba(255,255,255,0.1);color:white;font-size:14px;outline:none;';
+      urlInput.style.cssText = 'flex:1;width:100%;padding:8px 12px;border:1px solid rgba(255,255,255,0.2);border-radius:8px;background:rgba(255,255,255,0.1);color:white;font-size:14px;outline:none;';
       var navigateForm = document.createElement('form');
-      navigateForm.style.cssText = 'flex:1;display:flex;margin:0;padding:0;';
+      navigateForm.style.cssText = 'order:99;flex:1 1 100%;min-width:0;display:flex;margin:0;padding:0;';
       navigateForm.addEventListener('submit', function(e) {
         e.preventDefault();
         var url = urlInput.value.trim();
@@ -582,11 +584,15 @@ class BrowserViewer {
       mobileBar.appendChild(keyMbBtn);
       mobileBar.appendChild(navigateForm);
       document.body.appendChild(mobileBar);
+      [backBtn, fwdBtn, homeBtn, uploadMbBtn, copyMbBtn, pasteMbBtn, touchModeBtn, keyMbBtn].forEach(function(button) {
+        button.style.flexShrink = '0';
+      });
 
       var topBar = document.createElement('div');
       topBar.style.cssText = 'position:fixed;top:0;left:0;right:0;background:rgba(0,0,0,0.7);padding:6px 12px;display:flex;justify-content:space-between;align-items:center;z-index:10000;font-size:12px;color:white;backdrop-filter:blur(10px);';
 
       var statusText = document.createElement('span');
+      statusText.id = 'bv-mobile-status';
       statusText.textContent = '连接中...';
       statusText.style.color = '#fbbf24';
 
@@ -602,8 +608,9 @@ class BrowserViewer {
       this._mobileStatus = statusText;
 
       this.container.style.marginTop = '30px';
-      this.container.style.marginBottom = '52px';
-      this.container.style.height = (window.innerHeight - 82) + 'px';
+      this.container.style.marginBottom = '96px';
+      this.container.style.height = (window.innerHeight - 126) + 'px';
+      this.cursorBtn.style.bottom = '12px';
     }
 
     if (isMobile) {

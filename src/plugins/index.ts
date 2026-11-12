@@ -236,5 +236,11 @@ export default fp(async function (fastify: FastifyInstance) {
     decorateReply: false,
   });
 
+  await fastify.register(staticFiles, {
+    root: path.join(rootDir, 'public/chrome-viewer'),
+    prefix: '/chrome-viewer/',
+    decorateReply: false,
+  });
+
   logger.info('所有插件注册完成');
 });

@@ -38,6 +38,10 @@ function makePage(focusStates: FocusState[]) {
 
 const ws = { readyState: 1 } as never;
 
+function expectPasteResponse(data: unknown): void {
+  expect(mockedSendResponse).toHaveBeenCalledWith(ws, 'paste', data, undefined);
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
 });
@@ -45,7 +49,7 @@ beforeEach(() => {
 describe('handlePaste', () => {
   it('缺少 text 字段时返回失败且不触碰页面', async () => {
     await handlePaste(ws, 's1', undefined, 'paste');
-    expect(mockedSendResponse).toHaveBeenCalledWith(ws, 'paste', expect.objectContaining({ success: false }));
+    expectPasteResponse(expect.objectContaining({ success: false }));
     expect(mockedGetSessionPage).not.toHaveBeenCalled();
   });
 
@@ -56,11 +60,7 @@ describe('handlePaste', () => {
     ]);
     mockedGetSessionPage.mockResolvedValue(page as never);
     await handlePaste(ws, 's1', { type: 'paste', text: 'hello' }, 'paste');
-    expect(mockedSendResponse).toHaveBeenCalledWith(
-      ws,
-      'paste',
-      expect.objectContaining({ success: true, lengthBefore: 0, lengthAfter: 5 })
-    );
+    expectPasteResponse(expect.objectContaining({ success: true, lengthBefore: 0, lengthAfter: 5 }));
     expect(cdpSend).toHaveBeenCalledWith('Input.insertText', { text: 'hello' });
   });
 
@@ -68,11 +68,7 @@ describe('handlePaste', () => {
     const { page, cdpSend } = makePage([{ editable: false, tag: 'BODY', content: '' }]);
     mockedGetSessionPage.mockResolvedValue(page as never);
     await handlePaste(ws, 's1', { text: 'hello' }, 'paste');
-    expect(mockedSendResponse).toHaveBeenCalledWith(
-      ws,
-      'paste',
-      expect.objectContaining({ success: false, error: expect.stringContaining('不可输入') })
-    );
+    expectPasteResponse(expect.objectContaining({ success: false, error: expect.stringContaining('不可输入') }));
     expect(cdpSend).not.toHaveBeenCalled();
   });
 
@@ -83,11 +79,7 @@ describe('handlePaste', () => {
     ]);
     mockedGetSessionPage.mockResolvedValue(page as never);
     await handlePaste(ws, 's1', { text: 'hello' }, 'paste');
-    expect(mockedSendResponse).toHaveBeenCalledWith(
-      ws,
-      'paste',
-      expect.objectContaining({ success: false, error: expect.stringContaining('未接收文本') })
-    );
+    expectPasteResponse(expect.objectContaining({ success: false, error: expect.stringContaining('未接收文本') }));
     expect(cdpSend).toHaveBeenCalledTimes(1);
   });
 
@@ -98,22 +90,14 @@ describe('handlePaste', () => {
     ]);
     mockedGetSessionPage.mockResolvedValue(page as never);
     await handlePaste(ws, 's1', { text: '短' }, 'paste');
-    expect(mockedSendResponse).toHaveBeenCalledWith(
-      ws,
-      'paste',
-      expect.objectContaining({ success: true, lengthBefore: 6, lengthAfter: 1 })
-    );
+    expectPasteResponse(expect.objectContaining({ success: true, lengthBefore: 6, lengthAfter: 1 }));
   });
 
   it('页面已关闭时返回失败', async () => {
     const page = { isClosed: () => true };
     mockedGetSessionPage.mockResolvedValue(page as never);
     await handlePaste(ws, 's1', { text: 'hello' }, 'paste');
-    expect(mockedSendResponse).toHaveBeenCalledWith(
-      ws,
-      'paste',
-      expect.objectContaining({ success: false, error: '会话页面不存在或已关闭' })
-    );
+    expectPasteResponse(expect.objectContaining({ success: false, error: '会话页面不存在或已关闭' }));
   });
 });
 

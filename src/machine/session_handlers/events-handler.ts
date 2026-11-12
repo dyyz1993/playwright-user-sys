@@ -233,6 +233,7 @@ async function handleIncomingEventMessage(ws: WebSocket, message: RawData): Prom
 
   let eventType = 'unknown';
   let requestType = 'unknown';
+  let requestId: string | number | undefined;
 
   try {
     const eventData = JSON.parse(message.toString());
@@ -240,6 +241,7 @@ async function handleIncomingEventMessage(ws: WebSocket, message: RawData): Prom
     eventType = eventData.type;
     requestType = eventType;
     const data = eventData.data;
+    requestId = eventData.requestId;
 
     if (eventType === 'event' && eventData.event?.type === 'mousemove') {
       logger.debug(`Received mousemove for session ${sessionId}`);
@@ -270,17 +272,22 @@ async function handleIncomingEventMessage(ws: WebSocket, message: RawData): Prom
       case 'updateClip': {
         const clip = normalizeClip(data);
         const updated = browserService.updateSessionConfig(sessionId, { clip });
-        sendResponse(ws, requestType, { success: updated, clip: clip ?? undefined });
+        sendResponse(ws, requestType, { success: updated, clip: clip ?? undefined }, requestId);
         break;
       }
 
       case 'updateConfig': {
         const config = data as Partial<SessionConfig>;
         const updated = browserService.updateSessionConfig(sessionId, config);
-        sendResponse(ws, requestType, {
-          success: updated,
-          config: browserService.getSessionConfig(sessionId),
-        });
+        sendResponse(
+          ws,
+          requestType,
+          {
+            success: updated,
+            config: browserService.getSessionConfig(sessionId),
+          },
+          requestId
+        );
         break;
       }
 
@@ -312,17 +319,22 @@ async function handleIncomingEventMessage(ws: WebSocket, message: RawData): Prom
         if (innerType === 'updateClip') {
           const clip = normalizeClip(innerData.x === undefined ? innerEvent : innerData);
           const updated = browserService.updateSessionConfig(sessionId, { clip });
-          sendResponse(ws, requestType, { success: updated, clip: clip ?? undefined });
+          sendResponse(ws, requestType, { success: updated, clip: clip ?? undefined }, requestId);
           break;
         }
 
         if (innerType === 'updateConfig') {
           const config = (innerData as Partial<SessionConfig>) || {};
           const updated = browserService.updateSessionConfig(sessionId, config);
-          sendResponse(ws, requestType, {
-            success: updated,
-            config: browserService.getSessionConfig(sessionId),
-          });
+          sendResponse(
+            ws,
+            requestType,
+            {
+              success: updated,
+              config: browserService.getSessionConfig(sessionId),
+            },
+            requestId
+          );
           break;
         }
 
@@ -333,7 +345,15 @@ async function handleIncomingEventMessage(ws: WebSocket, message: RawData): Prom
           type: mappedType,
         };
 
-        const handled = await handleMouseEvents(mappedType, normalizedData, page, ws, sessionId, requestType);
+        const handled = await handleMouseEvents(
+          mappedType,
+          normalizedData,
+          page,
+          ws,
+          sessionId,
+          requestType,
+          requestId
+        );
         if (handled && mappedType === 'mouseMove') {
           const calibration = await browserService.verifyRemoteCursorCalibration(sessionId, page);
           if (calibration.status === 'next') {
@@ -354,7 +374,7 @@ async function handleIncomingEventMessage(ws: WebSocket, message: RawData): Prom
 
       case 'paste':
         // data 缺失时回退传整个 eventData，兼容旧客户端顶层字段 {type:'paste',text:'...'}
-        await handlePaste(ws, sessionId, data ?? eventData, requestType);
+        await handlePaste(ws, sessionId, data ?? eventData, requestType, requestId);
         break;
 
       case 'fileInjectInBrowser':
@@ -366,24 +386,24 @@ async function handleIncomingEventMessage(ws: WebSocket, message: RawData): Prom
         break;
 
       case 'tab':
-        await handleTabAction(ws, sessionId, page, eventData, requestType);
+        await handleTabAction(ws, sessionId, page, eventData, requestType, requestId);
         break;
 
       case 'page.goto':
       case 'navigate':
-        await handleNavigate(ws, sessionId, page, data, requestType);
+        await handleNavigate(ws, sessionId, page, data, requestType, requestId);
         break;
 
       case 'goBack':
-        await handleGoBack(ws, page, requestType);
+        await handleGoBack(ws, page, requestType, requestId);
         break;
 
       case 'goForward':
-        await handleGoForward(ws, page, requestType);
+        await handleGoForward(ws, page, requestType, requestId);
         break;
 
       case 'reload':
-        await handleReload(ws, page, requestType);
+        await handleReload(ws, page, requestType, requestId);
         break;
 
       case 'mousemove':

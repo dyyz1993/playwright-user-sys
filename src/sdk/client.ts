@@ -4,6 +4,29 @@ import type { SessionInfo } from './types.js';
 import { Session } from './session.js';
 
 export { Session } from './session.js';
+export { RemoteBrowserClient, ViewerRequestFailure } from './viewer.js';
+export type {
+  RemoteBrowserClientOptions,
+  ViewerClientStatus,
+  ViewerRequestError,
+  WebSocketFactory,
+  WebSocketLike,
+} from './viewer.js';
+export type {
+  CoordinatePayload,
+  EventsClientMessage,
+  EventsServerEvent,
+  KeyEventPayload,
+  RequestId,
+  StreamFramePayload,
+  StreamStatsPayload,
+  ViewerClip,
+  ViewerResponse,
+  ViewerResponseData,
+  ViewerSessionConfig,
+  ViewerTab,
+  WheelPayload,
+} from '../shared/ws-protocol.js';
 export type { UploadFileOptions, UploadUrlOptions, UploadResult, SessionInfo } from './types.js';
 
 /**

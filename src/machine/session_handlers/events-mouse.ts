@@ -11,7 +11,8 @@ export async function handleMouseEvents(
   page: Page,
   ws: WebSocket,
   sessionId: string,
-  requestType: string
+  requestType: string,
+  requestId?: string | number
 ): Promise<boolean> {
   try {
     switch (eventType) {
@@ -181,26 +182,36 @@ export async function handleMouseEvents(
               logger.warn(`Unhandled event type in touchpad mode: ${eventType}`);
               break;
           }
-          if (eventType !== 'mouseMove') {
-            sendResponse(ws, requestType, { success: true });
+          if (eventType !== 'mouseMove' || requestId !== undefined) {
+            sendResponse(ws, requestType, { success: true }, requestId);
           }
           return true;
         } catch (simError: unknown) {
           logger.error(`Failed to handle event ${eventType} for session ${sessionId}:`, simError);
-          sendResponse(ws, requestType, {
-            success: false,
-            error: (simError as Error).message,
-          });
+          sendResponse(
+            ws,
+            requestType,
+            {
+              success: false,
+              error: (simError as Error).message,
+            },
+            requestId
+          );
           return false;
         }
     }
     return false;
   } catch (error: unknown) {
     logger.error(`Failed to handle mouse event for session ${sessionId}:`, error);
-    sendResponse(ws, requestType, {
-      success: false,
-      error: (error as Error).message,
-    });
+    sendResponse(
+      ws,
+      requestType,
+      {
+        success: false,
+        error: (error as Error).message,
+      },
+      requestId
+    );
     return false;
   }
 }
@@ -210,7 +221,8 @@ export async function handleNavigate(
   sessionId: string,
   page: Page,
   data: Record<string, unknown> | undefined,
-  requestType: string
+  requestType: string,
+  requestId?: string | number
 ): Promise<void> {
   const { NAVIGATION_TIMEOUT, PAGE_LOAD_TIMEOUT } = await import('./events-types.js');
   try {
@@ -234,42 +246,62 @@ export async function handleNavigate(
         timeout: PAGE_LOAD_TIMEOUT,
       });
     }
-    sendResponse(ws, requestType, { success: true });
+    sendResponse(ws, requestType, { success: true }, requestId);
   } catch (gotoError: unknown) {
     logger.error(`Failed navigate for ${sessionId}:`, gotoError);
-    sendResponse(ws, requestType, {
-      success: false,
-      error: (gotoError as Error).message,
-    });
+    sendResponse(
+      ws,
+      requestType,
+      {
+        success: false,
+        error: (gotoError as Error).message,
+      },
+      requestId
+    );
   }
 }
 
-export async function handleGoBack(ws: WebSocket, page: Page, requestType: string): Promise<void> {
+export async function handleGoBack(
+  ws: WebSocket,
+  page: Page,
+  requestType: string,
+  requestId?: string | number
+): Promise<void> {
   const { NAVIGATION_TIMEOUT } = await import('./events-types.js');
   try {
     await page.goBack({ waitUntil: 'domcontentloaded', timeout: NAVIGATION_TIMEOUT });
-    sendResponse(ws, requestType, { success: true });
+    sendResponse(ws, requestType, { success: true }, requestId);
   } catch (backError: unknown) {
-    sendResponse(ws, requestType, { success: false, error: (backError as Error).message });
+    sendResponse(ws, requestType, { success: false, error: (backError as Error).message }, requestId);
   }
 }
 
-export async function handleGoForward(ws: WebSocket, page: Page, requestType: string): Promise<void> {
+export async function handleGoForward(
+  ws: WebSocket,
+  page: Page,
+  requestType: string,
+  requestId?: string | number
+): Promise<void> {
   const { NAVIGATION_TIMEOUT } = await import('./events-types.js');
   try {
     await page.goForward({ waitUntil: 'domcontentloaded', timeout: NAVIGATION_TIMEOUT });
-    sendResponse(ws, requestType, { success: true });
+    sendResponse(ws, requestType, { success: true }, requestId);
   } catch (fwdError: unknown) {
-    sendResponse(ws, requestType, { success: false, error: (fwdError as Error).message });
+    sendResponse(ws, requestType, { success: false, error: (fwdError as Error).message }, requestId);
   }
 }
 
-export async function handleReload(ws: WebSocket, page: Page, requestType: string): Promise<void> {
+export async function handleReload(
+  ws: WebSocket,
+  page: Page,
+  requestType: string,
+  requestId?: string | number
+): Promise<void> {
   const { NAVIGATION_TIMEOUT } = await import('./events-types.js');
   try {
     await page.reload({ waitUntil: 'domcontentloaded', timeout: NAVIGATION_TIMEOUT });
-    sendResponse(ws, requestType, { success: true });
+    sendResponse(ws, requestType, { success: true }, requestId);
   } catch (reloadError: unknown) {
-    sendResponse(ws, requestType, { success: false, error: (reloadError as Error).message });
+    sendResponse(ws, requestType, { success: false, error: (reloadError as Error).message }, requestId);
   }
 }

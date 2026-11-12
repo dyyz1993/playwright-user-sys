@@ -70,6 +70,7 @@
     "test:e2e": "playwright test",
     "test:e2e:2": "TEST_MACHINE_COUNT=2 playwright test",
     "test:e2e:h5": "playwright test --config=playwright.viewer.config.ts tests/e2e/browser-viewer-h5.spec.ts",
+    "test:e2e:diy": "playwright test --config=playwright.viewer.config.ts tests/e2e/diy-viewer.spec.ts",
     "test:e2e:3": "TEST_MACHINE_COUNT=3 playwright test",
     "test:e2e:5": "TEST_MACHINE_COUNT=5 playwright test",
     "test:e2e:p0": "playwright test tests/e2e/p0-critical.spec.ts",

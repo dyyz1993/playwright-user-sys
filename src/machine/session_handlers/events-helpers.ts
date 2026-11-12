@@ -32,21 +32,17 @@ export function sendConfigSync(ws: WebSocket, config: SessionConfig): void {
 export function sendResponse(
   ws: WebSocket,
   requestType: string,
-  data: { success: boolean; error?: string; [key: string]: unknown }
+  data: { success: boolean; error?: string; [key: string]: unknown },
+  requestId?: string | number
 ): void {
   if (ws.readyState === WebSocket.OPEN) {
-    safeSendWithCallback(
-      ws,
-      JSON.stringify({
-        type: 'response',
-        requestType: requestType,
-        data: data,
-      }),
-      {},
-      (err) => {
-        if (err) logger.error(`Failed to send response for ${requestType}:`, err);
-      }
-    );
+    const payload =
+      requestId === undefined
+        ? { type: 'response', requestType, data }
+        : { type: 'response', requestType, requestId, data };
+    safeSendWithCallback(ws, JSON.stringify(payload), {}, (err) => {
+      if (err) logger.error(`Failed to send response for ${requestType}:`, err);
+    });
   }
 }
 

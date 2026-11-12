@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DIY Remote Viewer Example</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --line: #d9dce3;
+      --muted: #667085;
+      --ink: #17202a;
+      --panel: #ffffff;
+      --page: #f4f6f8;
+      --accent: #2563eb;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--ink);
+      background: var(--page);
+      font: 14px/1.45 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    header {
+      padding: 14px 20px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--line);
+    }
+    .diy-badge {
+      display: inline-block;
+      margin-bottom: 5px;
+      padding: 2px 8px;
+      border: 1px solid var(--accent);
+      border-radius: 999px;
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 700;
+    }
+    h1 { margin: 0; font-size: 20px; }
+    header p { margin: 5px 0 0; color: var(--muted); }
+    .layout {
+      display: grid;
+      grid-template-columns: 340px minmax(0, 1fr);
+      gap: 14px;
+      padding: 14px;
+      align-items: start;
+    }
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .panel h2 {
+      margin: 0;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--line);
+      font-size: 14px;
+    }
+    .panel-body { padding: 12px; display: grid; gap: 10px; }
+    .connect-panel { margin-bottom: 14px; }
+    label {
+      display: grid;
+      gap: 4px;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    input, textarea, button {
+      width: 100%;
+      padding: 8px 9px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      color: inherit;
+      background: inherit;
+      font: inherit;
+    }
+    textarea { min-height: 70px; resize: vertical; }
+    button {
+      cursor: pointer;
+      background: #e9eef7;
+      font-weight: 650;
+    }
+    button:hover:not(:disabled) { filter: brightness(.97); }
+    button:disabled { cursor: not-allowed; opacity: .5; }
+    .primary { color: #fff; background: var(--accent); border-color: var(--accent); }
+    .danger { color: #fff; background: #dc2626; border-color: #dc2626; }
+    .row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
+      gap: 7px;
+      align-items: end;
+    }
+    .inline-row {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .inline-row label { display: flex; align-items: center; gap: 4px; }
+    .inline-row input { width: 14px; height: 14px; padding: 0; }
+    .viewport-panel { min-height: 620px; }
+    .viewport {
+      position: relative;
+      height: min(72vh, 700px);
+      background: #111827;
+      overflow: hidden;
+    }
+    #screen {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      touch-action: none;
+      user-select: none;
+      cursor: crosshair;
+    }
+    .empty {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-content: center;
+      gap: 6px;
+      color: #cbd5e1;
+      text-align: center;
+      pointer-events: none;
+    }
+    .empty strong { font-size: 17px; }
+    .empty:not(.visible) { display: none; }
+    .tabs {
+      display: flex;
+      gap: 7px;
+      overflow-x: auto;
+      padding: 10px;
+      border-top: 1px solid var(--line);
+      min-height: 48px;
+      align-items: center;
+    }
+    .tab {
+      flex: 0 0 auto;
+      max-width: 220px;
+      padding: 6px 9px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: #fff;
+      text-align: left;
+    }
+    .tab.active { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+    .tab span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tab .tab-url { color: var(--muted); font-size: 11px; }
+    .tab button {
+      width: auto;
+      margin-top: 5px;
+      padding: 3px 7px;
+      font-size: 11px;
+    }
+    .create-tab {
+      flex: 0 0 auto;
+      width: auto;
+      padding: 6px 9px;
+    }
+    .empty-tabs { color: var(--muted); font-size: 12px; }
+    .status-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+      gap: 8px;
+    }
+    .status-card {
+      padding: 8px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      min-width: 0;
+    }
+    .status-card strong { display: block; color: var(--muted); font-size: 11px; }
+    .status-card span { overflow-wrap: anywhere; }
+    .ok { color: #15803d; }
+    .bad { color: #dc2626; }
+    .log {
+      height: 105px;
+      overflow: auto;
+      padding: 8px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: #f8fafc;
+      color: #334155;
+      font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+      white-space: pre-wrap;
+    }
+    @media (max-width: 920px) {
+      .layout { grid-template-columns: 1fr; }
+      .viewport-panel { min-height: auto; }
+      .viewport { height: min(60vh, 520px); }
+      .connect-panel { order: -1; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="diy-badge">DIY EXAMPLE</div>
+    <h1>零依赖远程控制示例</h1>
+    <p>这是自行集成协议的示例页面，不使用内置 browser-viewer.js。</p>
+  </header>
+  <main class="layout">
+    <section>
+      <div class="panel connect-panel">
+        <h2>连接信息</h2>
+        <div class="panel-body">
+          <label for="sessionId">sessionId
+            <input id="sessionId" autocomplete="off" placeholder="browser session id">
+          </label>
+          <label for="token">token / apiKey
+            <input id="token" type="password" autocomplete="off" placeholder="JWT token 或 apiKey">
+          </label>
+          <label for="wsHost">wsHost
+            <input id="wsHost" autocomplete="off" placeholder="当前站点 host">
+          </label>
+          <div class="row">
+            <button id="connectButton" class="primary">连接</button>
+            <button id="disconnectButton" class="danger" disabled>断开</button>
+          </div>
+          <p>URL 可携带 sessionId、token、wsHost 和 autoConnect=1。示例会保留 URL 参数，便于调试；正式集成不要把长期凭据放进链接。</p>
+        </div>
+      </div>
+      <div class="panel" style="margin-top:14px">
+        <h2>剪贴板 / 粘贴</h2>
+        <div class="panel-body">
+          <label for="remoteClipboard">远端复制内容
+            <input id="remoteClipboard" readonly placeholder="等待远端复制事件">
+          </label>
+          <button id="copyRemoteButton">复制到本地</button>
+          <label for="pasteInput">发送到远端粘贴
+            <textarea id="pasteInput" placeholder="先点击远端输入框，再发送粘贴"></textarea>
+          </label>
+          <button id="pasteButton">粘贴到远端焦点元素</button>
+        </div>
+      </div>
+      <div class="panel" style="margin-top:14px">
+        <h2>键盘事件</h2>
+        <div class="panel-body">
+          <label for="keyInput">Key 名称
+            <input id="keyInput" autocomplete="off" value="Enter" placeholder="Enter, Backspace, a">
+          </label>
+          <div class="inline-row">
+            <label><input type="checkbox" id="ctrlKey">Ctrl</label>
+            <label><input type="checkbox" id="shiftKey">Shift</label>
+            <label><input type="checkbox" id="altKey">Alt</label>
+            <label><input type="checkbox" id="metaKey">Meta</label>
+          </div>
+          <div class="row">
+            <button id="keyDownButton">按下</button>
+            <button id="keyUpButton">抬起</button>
+            <button id="keyPressButton">发送按键</button>
+          </div>
+          <p>点击画面后，普通键盘输入也会转发；带 Ctrl/Alt/Meta 的组合键只在下方显式发送，避免劫持浏览器快捷键。</p>
+        </div>
+      </div>
+      <div class="panel" style="margin-top:14px">
+        <h2>导航</h2>
+        <div class="panel-body">
+          <label for="urlInput">URL
+            <input id="urlInput" autocomplete="off" placeholder="https://example.com">
+          </label>
+          <button id="navigateButton">打开 URL</button>
+          <div class="row">
+            <button id="backButton">后退</button>
+            <button id="forwardButton">前进</button>
+            <button id="reloadButton">刷新</button>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section class="panel viewport-panel">
+      <h2>远程画面</h2>
+      <div class="viewport" id="viewport">
+        <img id="screen" alt="Remote browser frame" tabindex="0">
+        <div class="empty visible" id="emptyState">
+          <strong>尚未连接</strong>
+          <span>填写会话信息后建立画面和控制通道。</span>
+        </div>
+      </div>
+      <div class="tabs" id="tabBar"><span class="empty-tabs">等待标签列表…</span></div>
+    </section>
+  </main>
+  <section class="panel" style="margin:0 14px 14px">
+    <h2>状态</h2>
+    <div class="panel-body">
+      <div class="status-grid">
+        <div class="status-card"><strong>控制通道</strong><span id="eventsStatus">未连接</span></div>
+        <div class="status-card"><strong>画面通道</strong><span id="streamStatus">未连接</span></div>
+        <div class="status-card"><strong>画面尺寸</strong><span id="frameSize">-</span></div>
+        <div class="status-card"><strong>FPS / KB/s</strong><span id="throughput">-</span></div>
+        <div class="status-card"><strong>渲染延迟</strong><span id="renderLatency">-</span></div>
+      </div>
+      <label for="eventLog">协议日志
+        <div id="eventLog" class="log" tabindex="0" readonly></div>
+      </label>
+    </div>
+  </section>
+  <script src="./app.js"></script>
+</body>
+</html>

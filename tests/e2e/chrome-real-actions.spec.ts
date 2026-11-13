@@ -241,6 +241,10 @@ test.describe('Chrome viewer controls a real remote browser', () => {
       expect(clipboardText).toContain('REMOTE CLIPBOARD PAYLOAD');
     }).toPass({ timeout: 5_000 });
 
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(page.locator('#chromeWindow')).toBeVisible();
+    await page.locator('#chromeWindow').screenshot({ path: 'test-results/chrome-viewer-real-full-ui.png' });
+
     const screenshotPath = testInfo.outputPath('chrome-real-actions.png');
     await page.screenshot({ path: screenshotPath, fullPage: false });
     await testInfo.attach('chrome-real-actions', { path: screenshotPath, contentType: 'image/png' });

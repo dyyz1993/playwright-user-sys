@@ -18,6 +18,7 @@ import {
 } from './events-file-ops.js';
 import { handleDialogRespond } from './events-dialog.js';
 import { handleFileChooserSelect, handleSetFormControl } from './events-form.js';
+import { handlePageFind } from './events-page.js';
 import { handleRawFocusEvent, mapEventType, mapRawEventType } from './events-focus.js';
 import { handleMouseEvents, handleNavigate, handleGoBack, handleGoForward, handleReload } from './events-mouse.js';
 import { handleTabAction, handlePaste, handleRemoteClipboard } from './events-tab.js';
@@ -414,6 +415,10 @@ async function handleIncomingEventMessage(ws: WebSocket, message: RawData): Prom
 
       case 'setFormControl':
         await handleSetFormControl(ws, sessionId, page, data, requestType, requestId);
+        break;
+
+      case 'pageFind':
+        await handlePageFind(ws, sessionId, page, data, requestType, requestId);
         break;
 
       case 'injectFile':

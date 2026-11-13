@@ -106,6 +106,12 @@
               />
             </svg>
           </button>
+          <button id="findButton" class="round-button" type="button" title="页面内查找" aria-label="页面内查找" disabled>
+            <svg viewBox="0 0 24 24">
+              <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2" />
+              <path d="M16 16l5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            </svg>
+          </button>
           <form id="omniboxForm" class="omnibox">
             <svg class="lock" viewBox="0 0 24 24" aria-hidden="true">
               <rect x="5" y="10" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2" />
@@ -183,6 +189,16 @@
             <button id="uploadConfirmButton" type="button" disabled>确认注入</button>
             <button id="uploadCancelButton" type="button">取消</button>
             <div id="uploadStatus" class="hint" role="status"></div>
+          </div>
+          <div id="pageFindPanel" hidden>
+            <label for="pageFindInput">页面内查找</label>
+            <input id="pageFindInput" type="search" placeholder="输入查找内容" />
+            <div class="find-actions">
+              <button id="pageFindPrevButton" type="button">上一个</button>
+              <button id="pageFindNextButton" type="button">下一个</button>
+              <button id="pageFindClearButton" type="button">清除</button>
+            </div>
+            <div id="pageFindStatus" class="hint" role="status">等待查找</div>
           </div>
           <div id="formControlPanel" hidden>
             <label for="remoteSelectControl">远端下拉框</label>

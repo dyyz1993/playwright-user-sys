@@ -41,7 +41,7 @@ URL 参数支持：sessionId、token、wsHost、autoConnect=1。
 | FPS / 流量 / 画面尺寸 / URL | 支持 | 状态栏展示。 |
 | 画质心跳 | 支持 | 每 2 秒发送 streamStats。 |
 | 下载管理 | 不支持 | 现有协议没有下载进度/管理 API。 |
-| 页面内查找 | 不支持 | 现有服务端没有 in-page find API。 |
+| 页面内查找 | 支持 | 本地查找栏驱动远端文本节点搜索；Enter 下一个，Shift+Enter 上一个。 |
 | 真实书签同步 | 不支持 | 现有协议没有持久化书签存储。 |
 
 ## 手动验收建议

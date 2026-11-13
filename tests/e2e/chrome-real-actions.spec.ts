@@ -337,4 +337,18 @@ test.describe('Chrome viewer controls a real remote browser', () => {
     await testInfo.attach('chrome-real-forms', { path: screenshotPath, contentType: 'image/png' });
     await page.context().close();
   });
+
+  test('finds in-page text', async ({ browser }) => {
+    const page = await openViewer(browser);
+
+    await page.locator('#findButton').click();
+    await page.locator('#pageFindInput').fill('needle');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#pageFindStatus')).toHaveText('第 1 / 1 个匹配');
+    await expect
+      .poll(async () => remotePage.evaluate(() => window.getSelection()?.toString() || ''), { timeout: 10_000 })
+      .toContain('NEEDLE');
+
+    await page.context().close();
+  });
 });

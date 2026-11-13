@@ -16,6 +16,7 @@
     'forwardButton',
     'reloadButton',
     'homeButton',
+    'findButton',
     'omniboxForm',
     'omnibox',
     'goButton',
@@ -54,6 +55,12 @@
     'uploadCancelButton',
     'uploadFileName',
     'uploadStatus',
+    'pageFindPanel',
+    'pageFindInput',
+    'pageFindPrevButton',
+    'pageFindNextButton',
+    'pageFindClearButton',
+    'pageFindStatus',
     'formControlPanel',
     'remoteSelectControl',
     'remoteColorControl',
@@ -113,6 +120,21 @@
 
   function formatClipboardTime(value) {
     return new Date(value).toLocaleTimeString();
+  }
+
+  function performPageFind(action) {
+    var query = elements.pageFindInput.value.trim();
+    request({ type: 'pageFind', data: { action: action, query: query } })
+      .then(function (response) {
+        setHint(
+          elements.pageFindStatus,
+          response.total ? '第 ' + response.current + ' / ' + response.total + ' 个匹配' : '没有找到 "' + query + '"',
+          response.total ? 'ok' : 'bad'
+        );
+      })
+      .catch(function (error) {
+        setHint(elements.pageFindStatus, error.message, 'bad');
+      });
   }
 
   function renderClipboardHistory() {
@@ -188,6 +210,7 @@
       'forwardButton',
       'reloadButton',
       'homeButton',
+      'findButton',
       'omnibox',
       'goButton',
       'copyRemoteButton',
@@ -203,6 +226,10 @@
       'remoteColorControl',
       'remoteDialogAccept',
       'remoteDialogDismiss',
+      'pageFindInput',
+      'pageFindPrevButton',
+      'pageFindNextButton',
+      'pageFindClearButton',
     ].forEach(function (id) {
       if (elements[id]) elements[id].disabled = !enabled;
     });
@@ -1176,6 +1203,26 @@
     });
     elements.homeButton.addEventListener('click', function () {
       navigate(HOME_URL);
+    });
+    elements.findButton.addEventListener('click', function () {
+      elements.pageFindPanel.hidden = !elements.pageFindPanel.hidden;
+      if (!elements.pageFindPanel.hidden) elements.pageFindInput.focus();
+    });
+    elements.pageFindInput.addEventListener('keydown', function (event) {
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      performPageFind(event.shiftKey ? 'prev' : 'next');
+    });
+    elements.pageFindNextButton.addEventListener('click', function () {
+      performPageFind('next');
+    });
+    elements.pageFindPrevButton.addEventListener('click', function () {
+      performPageFind('prev');
+    });
+    elements.pageFindClearButton.addEventListener('click', function () {
+      performPageFind('clear');
+      elements.pageFindInput.value = '';
+      setHint(elements.pageFindStatus, '查找已清除', '');
     });
     elements.zoomInButton.addEventListener('click', function () {
       setZoom(zoomPercent + 10);

@@ -36,6 +36,7 @@ export interface EventConnectionInfo {
     focusListenerAttached?: boolean;
   };
   _clipboardPollInterval?: NodeJS.Timeout;
+  _activityInterval?: NodeJS.Timeout;
 }
 
 export interface FileUploadStartData {

@@ -10,7 +10,9 @@ import type { FileUploadStartData, FileUploadChunkData } from './events-types.js
 export async function handleFileUploadStart(
   ws: WebSocket,
   sessionId: string,
-  data: FileUploadStartData
+  data: FileUploadStartData,
+  requestType = 'fileUploadStart',
+  requestId?: string | number
 ): Promise<void> {
   try {
     logger.info(`Starting file upload for session ${sessionId}: ${data.filename}`);
@@ -42,25 +44,37 @@ export async function handleFileUploadStart(
 
     logger.info(`File upload started for session ${sessionId}: ${filePath}`);
 
-    sendResponse(ws, 'fileUploadStart', {
-      success: true,
-      filepath: filePath,
-      filename: data.filename,
-      size: data.size,
-    });
+    sendResponse(
+      ws,
+      requestType,
+      {
+        success: true,
+        filepath: filePath,
+        filename: data.filename,
+        size: data.size,
+      },
+      requestId
+    );
   } catch (error: unknown) {
     logger.error(`Failed to start file upload for session ${sessionId}:`, error);
-    sendResponse(ws, 'fileUploadStart', {
-      success: false,
-      error: (error as Error).message,
-    });
+    sendResponse(
+      ws,
+      requestType,
+      {
+        success: false,
+        error: (error as Error).message,
+      },
+      requestId
+    );
   }
 }
 
 export async function handleFileUploadChunk(
   ws: WebSocket,
   sessionId: string,
-  data: FileUploadChunkData
+  data: FileUploadChunkData,
+  requestType = 'fileUploadChunk',
+  requestId?: string | number
 ): Promise<void> {
   try {
     logger.info(`Receiving file chunk ${data.chunkIndex} for session ${sessionId}`);
@@ -99,16 +113,26 @@ export async function handleFileUploadChunk(
       logger.info(`File upload completed for session ${sessionId}: ${uploadState.filePath}`);
     }
 
-    sendResponse(ws, 'fileUploadChunk', {
-      success: true,
-      chunkIndex: data.chunkIndex,
-    });
+    sendResponse(
+      ws,
+      requestType,
+      {
+        success: true,
+        chunkIndex: data.chunkIndex,
+      },
+      requestId
+    );
   } catch (error: unknown) {
     logger.error(`Failed to handle file chunk for session ${sessionId}:`, error);
-    sendResponse(ws, 'fileUploadChunk', {
-      success: false,
-      error: (error as Error).message,
-    });
+    sendResponse(
+      ws,
+      requestType,
+      {
+        success: false,
+        error: (error as Error).message,
+      },
+      requestId
+    );
   }
 }
 
@@ -273,7 +297,9 @@ export async function handleGetThumbnail(
 export async function handleFileInjectInBrowser(
   ws: WebSocket,
   sessionId: string,
-  data: { filepath: string; selector: string; frameSelector?: string }
+  data: { filepath: string; selector: string; frameSelector?: string },
+  requestType = 'fileInjectInBrowser',
+  requestId?: string | number
 ): Promise<void> {
   try {
     const { browserInjectService } = await import('../services/browser-inject.service.js');
@@ -283,10 +309,10 @@ export async function handleFileInjectInBrowser(
       selector: data.selector,
       frameSelector: data.frameSelector,
     });
-    sendResponse(ws, 'fileInjectInBrowser', result);
+    sendResponse(ws, requestType, result, requestId);
   } catch (error: unknown) {
     logger.error(`WebSocket 文件注入失败 (session: ${sessionId}):`, error);
-    sendResponse(ws, 'fileInjectInBrowser', { success: false, error: (error as Error).message });
+    sendResponse(ws, requestType, { success: false, error: (error as Error).message }, requestId);
   }
 }
 

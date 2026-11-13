@@ -46,6 +46,23 @@
     'clipboardHistoryPanel',
     'clipboardHistoryList',
     'clipboardClearButton',
+    'uploadButton',
+    'uploadFileInput',
+    'uploadPanel',
+    'uploadChooseButton',
+    'uploadConfirmButton',
+    'uploadCancelButton',
+    'uploadFileName',
+    'uploadStatus',
+    'formControlPanel',
+    'remoteSelectControl',
+    'remoteColorControl',
+    'formControlStatus',
+    'remoteDialogOverlay',
+    'remoteDialogMessage',
+    'remoteDialogPrompt',
+    'remoteDialogAccept',
+    'remoteDialogDismiss',
   ].forEach(function (id) {
     elements[id] = document.getElementById(id);
   });
@@ -66,6 +83,10 @@
   var pendingRequests = new Map();
   var clipboardCapture = null;
   var clipboardHistory = [];
+  var pendingUploadFiles = null;
+  var pendingFileChooser = null;
+  var activeRemoteDialog = null;
+  var focusedFormControl = null;
   var activeRawKeys = new Set();
   var activeFrameUrls = [];
   var statsWindow = { startedAt: performance.now(), frames: 0, bytes: 0 };
@@ -174,6 +195,14 @@
       'pasteRemoteButton',
       'insertTextButton',
       'replaceTextButton',
+      'uploadButton',
+      'uploadChooseButton',
+      'uploadConfirmButton',
+      'uploadCancelButton',
+      'remoteSelectControl',
+      'remoteColorControl',
+      'remoteDialogAccept',
+      'remoteDialogDismiss',
     ].forEach(function (id) {
       if (elements[id]) elements[id].disabled = !enabled;
     });
@@ -265,6 +294,161 @@
     if (elements.screen) elements.screen.removeAttribute('src');
   }
 
+  function arrayBufferToBase64(buffer) {
+    var bytes = new Uint8Array(buffer);
+    var binary = '';
+    var blockSize = 0x8000;
+    for (var offset = 0; offset < bytes.length; offset += blockSize) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(offset, offset + blockSize));
+    }
+    return btoa(binary);
+  }
+
+  function describeUploadFiles(files) {
+    if (!files || !files.length) return '未选择文件';
+    return Array.prototype.map
+      .call(files, function (file) {
+        return file.name + ' (' + file.size + ' B)';
+      })
+      .join(', ');
+  }
+
+  function resetUploadPanel(message) {
+    pendingUploadFiles = null;
+    elements.uploadFileName.textContent = '未选择文件';
+    elements.uploadConfirmButton.disabled = true;
+    elements.uploadStatus.textContent = message || '';
+  }
+
+  function setUploadFiles(files, status) {
+    pendingUploadFiles = Array.prototype.slice.call(files || []);
+    elements.uploadFileName.textContent = describeUploadFiles(pendingUploadFiles);
+    elements.uploadConfirmButton.disabled = pendingUploadFiles.length === 0;
+    elements.uploadStatus.textContent = status || '';
+  }
+
+  async function uploadFileToMachine(file) {
+    var totalChunks = Math.max(1, Math.ceil(file.size / (256 * 1024)));
+    var started = await request({
+      type: 'fileUploadStart',
+      data: { filename: file.name, size: file.size, totalChunks: totalChunks },
+    });
+    var filepath = started.filepath;
+    for (var chunkIndex = 0; chunkIndex < totalChunks; chunkIndex += 1) {
+      var chunkBuffer = await file.slice(chunkIndex * 256 * 1024, (chunkIndex + 1) * 256 * 1024).arrayBuffer();
+      var encodedChunk = arrayBufferToBase64(chunkBuffer);
+      await request({
+        type: 'fileUploadChunk',
+        data: {
+          filepath: filepath,
+          chunkIndex: chunkIndex,
+          chunk: encodedChunk,
+          data: encodedChunk,
+          isLast: chunkIndex === totalChunks - 1,
+        },
+      });
+    }
+    return filepath;
+  }
+
+  async function injectUploadedFiles() {
+    if (!pendingUploadFiles || !pendingUploadFiles.length) return;
+    elements.uploadConfirmButton.disabled = true;
+    try {
+      var paths = [];
+      for (var index = 0; index < pendingUploadFiles.length; index += 1) {
+        setHint(elements.uploadStatus, '正在上传 ' + (index + 1) + '/' + pendingUploadFiles.length, '');
+        paths.push(await uploadFileToMachine(pendingUploadFiles[index]));
+      }
+
+      if (pendingFileChooser) {
+        setHint(elements.uploadStatus, '正在注入远端文件输入框', '');
+        await request({
+          type: 'fileChooserSelect',
+          data: {
+            filePaths: paths,
+            backendNodeId: pendingFileChooser.backendNodeId,
+            selector: pendingFileChooser.selector,
+          },
+        });
+        setHint(elements.uploadStatus, '注入成功', 'ok');
+      } else {
+        for (var pathIndex = 0; pathIndex < paths.length; pathIndex += 1) {
+          setHint(elements.uploadStatus, '正在注入 ' + (pathIndex + 1) + '/' + paths.length, '');
+          await request({
+            type: 'fileInjectInBrowser',
+            data: { filepath: paths[pathIndex], selector: 'input[type="file"]' },
+          });
+        }
+        setHint(elements.uploadStatus, '上传并注入成功', 'ok');
+      }
+      pendingFileChooser = null;
+      window.setTimeout(function () {
+        elements.uploadPanel.hidden = true;
+        resetUploadPanel();
+      }, 1200);
+    } catch (error) {
+      setHint(elements.uploadStatus, error.message, 'bad');
+      elements.uploadConfirmButton.disabled = false;
+    }
+  }
+
+  function showRemoteDialog(data) {
+    activeRemoteDialog = data;
+    elements.remoteDialogMessage.textContent = data.message || '';
+    elements.remoteDialogPrompt.hidden = data.type !== 'prompt';
+    elements.remoteDialogPrompt.value = data.defaultValue || '';
+    elements.remoteDialogOverlay.hidden = false;
+  }
+
+  function respondRemoteDialog(action) {
+    if (!activeRemoteDialog) return;
+    var dialog = activeRemoteDialog;
+    request({
+      type: 'dialogRespond',
+      data: {
+        dialogId: dialog.dialogId,
+        action: action,
+        promptText: elements.remoteDialogPrompt.value,
+      },
+    })
+      .then(function () {
+        activeRemoteDialog = null;
+        elements.remoteDialogOverlay.hidden = true;
+      })
+      .catch(function (error) {
+        alertMessage('对话框响应失败：' + error.message, true);
+      });
+  }
+
+  function showFormControl(data) {
+    focusedFormControl = data;
+    elements.formControlPanel.hidden = true;
+    elements.remoteSelectControl.hidden = true;
+    elements.remoteColorControl.hidden = true;
+    if (!data.selector) return;
+    if (data.tag === 'select' && Array.isArray(data.options)) {
+      elements.remoteSelectControl.textContent = '';
+      data.options.forEach(function (option) {
+        var item = document.createElement('option');
+        item.value = option.value;
+        item.label = option.label;
+        if (option.value === data.value) item.selected = true;
+        elements.remoteSelectControl.appendChild(item);
+      });
+      elements.remoteSelectControl.hidden = false;
+      elements.formControlPanel.hidden = false;
+      setHint(elements.formControlStatus, '选择后自动同步远端', '');
+    } else if (data.tag === 'input' && String(data.type || '').toLowerCase() === 'color') {
+      elements.remoteColorControl.value = data.value || '#2563eb';
+      elements.remoteColorControl.hidden = false;
+      elements.formControlPanel.hidden = false;
+      setHint(elements.formControlStatus, '选择颜色后自动同步远端', '');
+    } else if (data.tag === 'input' && String(data.type || '').toLowerCase() === 'file') {
+      setHint(elements.formControlStatus, '远端文件输入已就绪，可用上传文件', '');
+    }
+  }
+
   function disconnect(reason, allowReconnect) {
     intentionalClose = true;
     if (statsTimer) {
@@ -276,6 +460,14 @@
       pending.reject(new Error(reason || '连接已关闭'));
     });
     pendingRequests.clear();
+    pendingFileChooser = null;
+    pendingUploadFiles = null;
+    activeRemoteDialog = null;
+    focusedFormControl = null;
+    elements.uploadPanel.hidden = true;
+    elements.formControlPanel.hidden = true;
+    elements.remoteDialogOverlay.hidden = true;
+    resetUploadPanel();
     if (clipboardCapture) {
       window.clearTimeout(clipboardCapture.timer);
       clipboardCapture = null;
@@ -470,6 +662,27 @@
       case 'navigationChanged':
         setRemoteUrl((message.event && message.event.url) || message.url || remoteUrl);
         break;
+      case 'filechooser': {
+        var chooserData = message.event || message.data || {};
+        pendingFileChooser = {
+          backendNodeId: chooserData.backendNodeId,
+          multiple: chooserData.multiple !== false,
+          selector: 'input[type="file"]',
+        };
+        elements.uploadPanel.hidden = false;
+        setUploadFiles(null, '远端正在等待文件，请选择本地文件');
+        break;
+      }
+      case 'form.field': {
+        var fieldData = message.event || message.data || {};
+        showFormControl(fieldData);
+        break;
+      }
+      case 'remoteDialog': {
+        var dialogData = message.event || message.data || {};
+        showRemoteDialog(dialogData);
+        break;
+      }
       case 'clipboard': {
         var text = (message.event && message.event.text) || message.text || '';
         addClipboardHistory(text, clipboardCapture ? clipboardCapture.mode : 'copy');
@@ -996,6 +1209,52 @@
     elements.clipboardClearButton.addEventListener('click', function () {
       clipboardHistory = [];
       renderClipboardHistory();
+    });
+    elements.uploadButton.addEventListener('click', function () {
+      pendingFileChooser = null;
+      elements.uploadPanel.hidden = false;
+      setUploadFiles(null, '');
+      elements.uploadFileInput.click();
+    });
+    elements.uploadChooseButton.addEventListener('click', function () {
+      elements.uploadFileInput.click();
+    });
+    elements.uploadFileInput.addEventListener('change', function () {
+      setUploadFiles(this.files, '');
+    });
+    elements.uploadConfirmButton.addEventListener('click', function () {
+      void injectUploadedFiles();
+    });
+    elements.uploadCancelButton.addEventListener('click', function () {
+      pendingFileChooser = null;
+      elements.uploadPanel.hidden = true;
+      resetUploadPanel();
+    });
+    elements.remoteSelectControl.addEventListener('change', function () {
+      if (!focusedFormControl) return;
+      request({ type: 'setFormControl', data: { selector: focusedFormControl.selector, value: this.value } })
+        .then(function () {
+          setHint(elements.formControlStatus, '远端下拉框已更新', 'ok');
+        })
+        .catch(function (error) {
+          setHint(elements.formControlStatus, error.message, 'bad');
+        });
+    });
+    elements.remoteColorControl.addEventListener('input', function () {
+      if (!focusedFormControl) return;
+      request({ type: 'setFormControl', data: { selector: focusedFormControl.selector, value: this.value } })
+        .then(function () {
+          setHint(elements.formControlStatus, '远端颜色已更新', 'ok');
+        })
+        .catch(function (error) {
+          setHint(elements.formControlStatus, error.message, 'bad');
+        });
+    });
+    elements.remoteDialogAccept.addEventListener('click', function () {
+      respondRemoteDialog('accept');
+    });
+    elements.remoteDialogDismiss.addEventListener('click', function () {
+      respondRemoteDialog('dismiss');
     });
     bindScreenInput();
   }

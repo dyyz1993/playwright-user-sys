@@ -6,6 +6,7 @@ import { logger } from '@shared/utils/logger.js';
 import { clampScreenshotSize } from '../utils/screenshot-size.js';
 import { safeSendWithCallback } from '../../utils/ws-backpressure.js';
 import { WS_EVENT_SESSION_ENDED } from './ws-events.constants.js';
+import { hasPendingRemoteDialog } from './events-dialog.js';
 
 const WS_FRAME_LOW_WATERMARK = 256 * 1024;
 
@@ -232,7 +233,7 @@ async function startCdpScreencast(streamInfo: StreamInfo): Promise<void> {
         return;
       }
       const elapsed = Date.now() - streamInfo.lastFrameTime;
-      if (elapsed > 3000 && streamInfo.useCdpScreencast) {
+      if (elapsed > 3000 && streamInfo.useCdpScreencast && !hasPendingRemoteDialog(sessionId)) {
         logger.warn(`Frame starvation for ${sessionId}: no frame for ${elapsed}ms, falling back to screenshot loop`);
         streamInfo.useCdpScreencast = false;
         if (streamInfo.starvationTimer) {

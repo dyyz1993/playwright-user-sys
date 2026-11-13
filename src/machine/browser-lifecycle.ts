@@ -18,6 +18,8 @@ import { convertPuppeteerOptions as convertPuppeteerOptionsFn } from './session_
 import { CLIPBOARD_INTERCEPTOR_SCRIPT } from './session_handlers/clipboard-constants.js';
 import { ANTI_DETECTION_SCRIPT } from './browser-script-constants.js';
 import { injectFocusinScript, injectMouseTrackingScript } from './session_handlers/page-inject.js';
+import { observeRemoteDialog } from './session_handlers/events-dialog.js';
+import { observeRemoteFileChooser } from './session_handlers/events-form.js';
 import { applyFingerprintToPage } from './browser-utils.js';
 import { CONFIG } from './config.js';
 
@@ -223,6 +225,8 @@ export async function launchBrowser(
     }
     try {
       if (primaryPage) {
+        primaryPage.on('dialog', (dialog) => observeRemoteDialog(sessionId, dialog));
+        observeRemoteFileChooser(sessionId, primaryPage as unknown as import('puppeteer-core').Page);
         await injectFocusinScript(sessionId, primaryPage as unknown as import('puppeteer-core').Page);
         await injectMouseTrackingScript(
           primaryPage as unknown as import('puppeteer-core').Page,

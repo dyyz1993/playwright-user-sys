@@ -6,6 +6,8 @@ import { CLIPBOARD_INTERCEPTOR_SCRIPT } from './session_handlers/clipboard-const
 import { ANTI_DETECTION_SCRIPT } from './browser-script-constants.js';
 import { injectFocusinScript, injectMouseTrackingScript } from './session_handlers/page-inject.js';
 import { getFingerprintInjectableScript } from './browser-utils.js';
+import { observeRemoteDialog } from './session_handlers/events-dialog.js';
+import { observeRemoteFileChooser } from './session_handlers/events-form.js';
 
 export function handleTargetChangeHandler(_sessionId: string) {
   return async (target: Target) => {
@@ -30,7 +32,7 @@ export function createTargetHandler(
       if (!page) return;
 
       page.on('dialog', async (dialog) => {
-        await dialog.dismiss();
+        observeRemoteDialog(sessionId, dialog);
       });
 
       if (page.isClosed() || page.url().startsWith('devtools://') || page.url().startsWith('file://')) return;
@@ -80,6 +82,8 @@ export function createTargetHandler(
       } catch (permErr: unknown) {
         logger.warn(`Failed to grant clipboard permissions for session ${sessionId}:`, permErr);
       }
+
+      observeRemoteFileChooser(sessionId, page);
 
       await page.evaluateOnNewDocument(CLIPBOARD_INTERCEPTOR_SCRIPT);
 

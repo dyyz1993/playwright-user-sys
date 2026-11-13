@@ -46,6 +46,7 @@ async function startStaticServer(): Promise<void> {
 }
 
 async function screenPoint(page: Page, x: number, y: number): Promise<{ x: number; y: number }> {
+  await page.locator('#screen').evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'center' }));
   const box = await page.locator('#screen').boundingBox();
   if (!box) throw new Error('Remote screen frame is not visible');
   const scale = Math.min(box.width / 1280, box.height / 800);
@@ -92,8 +93,29 @@ async function remoteInputValue(page: Page, selector: string): Promise<string> {
   }, selector);
 }
 
+async function openViewer(browser: import('playwright/test').Browser): Promise<Page> {
+  const context = await browser.newContext({ viewport: { width: 1500, height: 1000 } });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: baseUrl });
+  const page = await context.newPage();
+  page.on('requestfailed', (request) => {
+    if (!request.url().startsWith('blob:')) {
+      console.log('viewer request failed', request.url(), request.failure()?.errorText);
+    }
+  });
+  await page.goto(
+    `${baseUrl}/public/chrome-viewer/index.html?sessionId=${encodeURIComponent(sessionId)}&token=integration&wsHost=127.0.0.1:${proxyPort}&autoConnect=1`
+  );
+  await expect(page.locator('#streamStatus')).toHaveText('Stream: 已连接');
+  await expect(page.locator('#eventsStatus')).toHaveText('Events: 已连接');
+  await expect(page.locator('#screen')).toBeVisible();
+  await expect(page.locator('#frameStatus')).toContainText('1280×800');
+  await expect(page.locator('.chrome-tab.active')).toContainText('Chrome viewer interaction target');
+  return page;
+}
+
 test.describe('Chrome viewer controls a real remote browser', () => {
   test.describe.configure({ retries: 2 });
+  test.setTimeout(120_000);
 
   test.beforeAll(async () => {
     test.setTimeout(120_000);
@@ -143,26 +165,7 @@ test.describe('Chrome viewer controls a real remote browser', () => {
     browser,
   }, testInfo) => {
     test.setTimeout(120_000);
-    const context = await browser.newContext({ viewport: { width: 1500, height: 1000 } });
-    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: baseUrl });
-    const page = await context.newPage();
-    page.on('requestfailed', (request) => {
-      console.log('viewer request failed', request.url(), request.failure()?.errorText);
-    });
-    page.on('response', (response) => {
-      if (response.url().includes('/chrome-viewer/')) {
-        console.log('viewer response', response.status(), response.url());
-      }
-    });
-    await page.goto(
-      `${baseUrl}/public/chrome-viewer/index.html?sessionId=${encodeURIComponent(sessionId)}&token=integration&wsHost=127.0.0.1:${proxyPort}&autoConnect=1`
-    );
-
-    await expect(page.locator('#streamStatus')).toHaveText('Stream: 已连接');
-    await expect(page.locator('#eventsStatus')).toHaveText('Events: 已连接');
-    await expect(page.locator('#screen')).toBeVisible();
-    await expect(page.locator('#frameStatus')).toContainText('1280×800');
-    await expect(page.locator('.chrome-tab.active')).toContainText('Chrome viewer interaction target');
+    const page = await openViewer(browser);
 
     // 1. A local click through the streamed picture changes real remote DOM.
     const clickAt = await centerOf(remotePage, '#clickTarget');
@@ -260,13 +263,78 @@ test.describe('Chrome viewer controls a real remote browser', () => {
       .poll(async () => remoteText(remotePage, '#keyHistory'), { timeout: 10_000 })
       .toContain('Control+Alt+7');
 
+    const screenshotPath = testInfo.outputPath('chrome-real-actions.png');
+    await page.screenshot({ path: screenshotPath, fullPage: false });
+    await testInfo.attach('chrome-real-actions', { path: screenshotPath, contentType: 'image/png' });
+    await page.context().close();
+  });
+
+  test('native dialogs route through viewer controls', async ({ browser }) => {
+    const page = await openViewer(browser);
+
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForTimeout(100);
+    const alertAt = await centerOf(remotePage, '#alertButton');
+    await clickRemotePoint(page, alertAt.x, alertAt.y);
+    await expect(page.locator('#remoteDialogOverlay')).toBeVisible();
+    await expect(page.locator('#remoteDialogMessage')).toContainText('REMOTE ALERT');
+    await page.locator('#remoteDialogAccept').evaluate((element) => (element as HTMLButtonElement).click());
+    await expect(page.locator('#remoteDialogOverlay')).toBeHidden();
+    await page.waitForTimeout(150);
+    await remoteActionText(remotePage, '#dialogOutput', 'alert accepted');
+
+    const confirmAt = await centerOf(remotePage, '#confirmButton');
+    await clickRemotePoint(page, confirmAt.x, confirmAt.y);
+    await expect(page.locator('#remoteDialogOverlay')).toBeVisible();
+    await page.locator('#remoteDialogDismiss').evaluate((element) => (element as HTMLButtonElement).click());
+    await expect(page.locator('#remoteDialogOverlay')).toBeHidden();
+    await page.waitForTimeout(150);
+    await remoteActionText(remotePage, '#dialogOutput', 'confirm false');
+
+    const promptAt = await centerOf(remotePage, '#promptButton');
+    await clickRemotePoint(page, promptAt.x, promptAt.y);
+    await expect(page.locator('#remoteDialogPrompt')).toBeVisible();
+    await page.locator('#remoteDialogPrompt').fill('REMOTE-PROMPT-VALUE');
+    await page.locator('#remoteDialogAccept').evaluate((element) => (element as HTMLButtonElement).click());
+    await expect(page.locator('#remoteDialogOverlay')).toBeHidden();
+    await page.waitForTimeout(150);
+    await remoteActionText(remotePage, '#dialogOutput', 'prompt REMOTE-PROMPT-VALUE');
+    await page.context().close();
+  });
+
+  test('native form controls and remote file chooser stay usable', async ({ browser }, testInfo) => {
+    const page = await openViewer(browser);
+
+    const selectAt = await centerOf(remotePage, '#remote-select');
+    await clickRemotePoint(page, selectAt.x, selectAt.y);
+    await expect(page.locator('#formControlPanel')).toBeVisible();
+    await expect(page.locator('#remoteSelectControl')).toBeVisible();
+    await page.locator('#remoteSelectControl').selectOption('green');
+    await remoteActionText(remotePage, '#selectOutput', 'select green');
+
+    const colorAt = await centerOf(remotePage, '#remote-color');
+    await clickRemotePoint(page, colorAt.x, colorAt.y);
+    await expect(page.locator('#remoteColorControl')).toBeVisible();
+    await page.locator('#remoteColorControl').fill('#34c759');
+    await remoteActionText(remotePage, '#colorOutput', 'color #34c759');
+
+    const uploadAt = await centerOf(remotePage, '#openFilePicker');
+    await clickRemotePoint(page, uploadAt.x, uploadAt.y);
+    await remoteActionText(remotePage, '#clickLog', 'target remote-file');
+    await expect(page.locator('#uploadPanel')).toBeVisible();
+    await page
+      .locator('#uploadFileInput')
+      .setInputFiles({ name: 'upload-me.txt', mimeType: 'text/plain', buffer: Buffer.from('REMOTE-UPLOAD-PAYLOAD') });
+    await page.locator('#uploadConfirmButton').click();
+    await remoteActionText(remotePage, '#uploadOutput', 'upload-me.txt:REMOTE-UPLOAD-PAYLOAD');
+
     await page.evaluate(() => window.scrollTo(0, 0));
     await expect(page.locator('#chromeWindow')).toBeVisible();
     await page.locator('#chromeWindow').screenshot({ path: 'test-results/chrome-viewer-real-full-ui.png' });
 
-    const screenshotPath = testInfo.outputPath('chrome-real-actions.png');
+    const screenshotPath = testInfo.outputPath('chrome-real-forms.png');
     await page.screenshot({ path: screenshotPath, fullPage: false });
-    await testInfo.attach('chrome-real-actions', { path: screenshotPath, contentType: 'image/png' });
-    await context.close();
+    await testInfo.attach('chrome-real-forms', { path: screenshotPath, contentType: 'image/png' });
+    await page.context().close();
   });
 });

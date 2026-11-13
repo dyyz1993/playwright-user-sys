@@ -5,6 +5,8 @@ vi.mock('../../../machine/browser.service.js', () => ({
   browserService: {
     getSessionPage: vi.fn(),
     getSessionConfig: vi.fn(),
+    handleConnection: vi.fn(),
+    handleDisconnection: vi.fn(),
     updateSessionActivity: vi.fn(),
     updateSessionConfig: vi.fn(),
     listBrowserTabs: vi.fn(),
@@ -53,6 +55,7 @@ const page = {
   once: vi.fn(),
   off: vi.fn(),
   evaluate: vi.fn(async () => ({})),
+  waitForFileChooser: vi.fn(async () => ({ isMultiple: () => false })),
 };
 
 const ws = new FakeWebSocket();

@@ -56,6 +56,23 @@
     }
     #activity { position: fixed; right: 20px; bottom: 20px; width: 24px; height: 24px; border-radius: 50%; background: #2563eb; animation: keep-screencast-alive 0.5s linear infinite; }
     @keyframes keep-screencast-alive { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+    #nativeControls {
+      position: fixed;
+      top: 20px;
+      right: 20px;
+      bottom: auto;
+      z-index: 30;
+      display: grid;
+      gap: 8px;
+      width: 580px;
+      padding: 12px;
+      border: 2px solid #94a3b8;
+      border-radius: 12px;
+      background: rgba(255,255,255,.98);
+    }
+    #nativeControls .row { display: flex; align-items: center; gap: 8px; }
+    #remote-select { min-width: 180px; padding: 7px; }
+    output { min-height: 0; }
   </style>
 </head>
 <body>
@@ -95,6 +112,33 @@
     </div>
     <ol id="keyHistory"></ol>
   </aside>
+  <section id="nativeControls" aria-label="Native form controls">
+    <div class="row">
+      <button id="openFilePicker" type="button">Open upload</button>
+      <input id="remote-file" type="file" hidden>
+      <output id="uploadOutput">upload waiting</output>
+    </div>
+    <div class="row">
+      <button id="alertButton" type="button">Alert</button>
+      <button id="confirmButton" type="button">Confirm</button>
+      <button id="promptButton" type="button">Prompt</button>
+      <output id="dialogOutput">dialog waiting</output>
+    </div>
+    <div class="row">
+      <label for="remote-select">Select</label>
+      <select id="remote-select">
+        <option value="red">Red</option>
+        <option value="green">Green</option>
+        <option value="blue">Blue</option>
+      </select>
+      <output id="selectOutput">select red</output>
+    </div>
+    <div class="row">
+      <label for="remote-color">Color</label>
+      <input id="remote-color" type="color" value="#2563eb">
+      <output id="colorOutput">color #2563eb</output>
+    </div>
+  </section>
   <div id="activity" aria-hidden="true"></div>
   <script>
     document.addEventListener('click', function (event) {
@@ -149,6 +193,39 @@
     });
     document.querySelector('#copyArea').addEventListener('focus', function () {
       this.select();
+    });
+
+    document.querySelector('#openFilePicker').addEventListener('click', function () {
+      document.querySelector('#remote-file').click();
+    });
+    document.querySelector('#remote-file').addEventListener('change', function (event) {
+      var input = event.target;
+      var file = input.files && input.files[0];
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        document.querySelector('#uploadOutput').textContent =
+          'uploaded ' + file.name + ':' + String(reader.result || '');
+      };
+      reader.readAsText(file);
+    });
+
+    document.querySelector('#alertButton').addEventListener('click', function () {
+      alert('REMOTE ALERT');
+      document.querySelector('#dialogOutput').textContent = 'alert accepted';
+    });
+    document.querySelector('#confirmButton').addEventListener('click', function () {
+      document.querySelector('#dialogOutput').textContent = 'confirm ' + confirm('REMOTE CONFIRM?');
+    });
+    document.querySelector('#promptButton').addEventListener('click', function () {
+      document.querySelector('#dialogOutput').textContent = 'prompt ' + prompt('REMOTE PROMPT', 'default');
+    });
+
+    document.querySelector('#remote-select').addEventListener('change', function (event) {
+      document.querySelector('#selectOutput').textContent = 'select ' + event.target.value;
+    });
+    document.querySelector('#remote-color').addEventListener('input', function (event) {
+      document.querySelector('#colorOutput').textContent = 'color ' + event.target.value;
     });
 
     var keyHistory = document.querySelector('#keyHistory');

@@ -531,6 +531,84 @@ button:disabled {
   white-space: nowrap;
 }
 
+#uploadPanel,
+#formControlPanel {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--chrome-line);
+  border-radius: 10px;
+  background: #fff;
+}
+
+#uploadPanel[hidden],
+#formControlPanel[hidden] {
+  display: none;
+}
+
+#uploadPanel button,
+#formControlPanel select,
+#formControlPanel input {
+  min-height: 32px;
+  border: 1px solid var(--chrome-line);
+  border-radius: 8px;
+  background: #fff;
+}
+
+#remoteDialogOverlay {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.42);
+}
+
+#remoteDialogOverlay[hidden] {
+  display: none;
+}
+
+#remoteDialog {
+  width: min(360px, 92%);
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.28);
+}
+
+#remoteDialogMessage {
+  margin: 0;
+  white-space: pre-wrap;
+  font: inherit;
+}
+
+#remoteDialogPrompt {
+  min-height: 34px;
+  padding: 8px 10px;
+  border: 1px solid var(--chrome-line);
+  border-radius: 8px;
+}
+
+#remoteDialogPrompt[hidden] {
+  display: none;
+}
+
+#remoteDialog > div {
+  display: flex;
+  gap: 8px;
+}
+
+#remoteDialog button {
+  min-height: 34px;
+  flex: 1;
+  border: 1px solid var(--chrome-line);
+  border-radius: 8px;
+  background: #fff;
+}
+
 @media (max-width: 880px) {
   .workspace {
     padding: 10px;

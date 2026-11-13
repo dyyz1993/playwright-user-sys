@@ -16,6 +16,8 @@ import {
   handleFileInjectInBrowser,
   handleInjectFile,
 } from './events-file-ops.js';
+import { handleDialogRespond } from './events-dialog.js';
+import { handleFileChooserSelect, handleSetFormControl } from './events-form.js';
 import { handleRawFocusEvent, mapEventType, mapRawEventType } from './events-focus.js';
 import { handleMouseEvents, handleNavigate, handleGoBack, handleGoForward, handleReload } from './events-mouse.js';
 import { handleTabAction, handlePaste, handleRemoteClipboard } from './events-tab.js';
@@ -53,6 +55,7 @@ export async function handleEventsConnection(ws: WebSocket, sessionId: string): 
       listeners: {},
     };
     activeEventConnections.set(ws, connectionInfo);
+    browserService.handleConnection(sessionId);
 
     let lastClipboardContent = '';
     const clipboardPollInterval = setInterval(async () => {
@@ -98,6 +101,8 @@ export async function handleEventsConnection(ws: WebSocket, sessionId: string): 
       }
     }, 750);
     connectionInfo._clipboardPollInterval = clipboardPollInterval;
+    const activityInterval = setInterval(() => browserService.updateActivity(sessionId), 1000);
+    connectionInfo._activityInterval = activityInterval;
     logger.info(
       `Stored '/events' connection for session ${sessionId} with initial config: ${JSON.stringify(currentConfig)}`
     );
@@ -191,6 +196,20 @@ export async function handleEventsConnection(ws: WebSocket, sessionId: string): 
     let processingChain: Promise<void> = Promise.resolve();
     ws.on('message', (message: RawData) => {
       browserService.updateSessionActivity(sessionId);
+      let payload: unknown;
+      try {
+        payload = JSON.parse(message.toString());
+      } catch {
+        payload = null;
+      }
+      const messageType =
+        typeof payload === 'object' && payload !== null ? (payload as { type?: unknown }).type : undefined;
+      if (messageType === 'dialogRespond') {
+        void handleIncomingEventMessage(ws, message).catch((error: unknown) => {
+          logger.error(`Failed to prioritize dialog response for session ${sessionId}:`, error);
+        });
+        return;
+      }
       processingChain = processingChain
         .then(() => handleIncomingEventMessage(ws, message))
         .catch((error: unknown) => {
@@ -292,11 +311,11 @@ async function handleIncomingEventMessage(ws: WebSocket, message: RawData): Prom
       }
 
       case 'fileUploadStart':
-        await handleFileUploadStart(ws, sessionId, data);
+        await handleFileUploadStart(ws, sessionId, data, requestType, requestId);
         break;
 
       case 'fileUploadChunk':
-        await handleFileUploadChunk(ws, sessionId, data);
+        await handleFileUploadChunk(ws, sessionId, data, requestType, requestId);
         break;
 
       case 'fileList':
@@ -382,7 +401,19 @@ async function handleIncomingEventMessage(ws: WebSocket, message: RawData): Prom
         break;
 
       case 'fileInjectInBrowser':
-        await handleFileInjectInBrowser(ws, sessionId, data);
+        await handleFileInjectInBrowser(ws, sessionId, data, requestType, requestId);
+        break;
+
+      case 'dialogRespond':
+        await handleDialogRespond(ws, sessionId, data, requestType, requestId);
+        break;
+
+      case 'fileChooserSelect':
+        await handleFileChooserSelect(ws, sessionId, page, data, requestType, requestId);
+        break;
+
+      case 'setFormControl':
+        await handleSetFormControl(ws, sessionId, page, data, requestType, requestId);
         break;
 
       case 'injectFile':
@@ -473,12 +504,16 @@ function sendTabList(ws: WebSocket, sessionId: string): void {
 
 function cleanupEventConnection(ws: WebSocket): void {
   const connectionInfo = activeEventConnections.get(ws);
+  const sessionId = connectionInfo?.sessionId;
   if (connectionInfo) {
     const { page, sessionId, listeners } = connectionInfo;
     logger.info(`Cleaning up '/events' connection for session ${sessionId}`);
 
     if (connectionInfo._clipboardPollInterval) {
       clearInterval(connectionInfo._clipboardPollInterval);
+    }
+    if (connectionInfo._activityInterval) {
+      clearInterval(connectionInfo._activityInterval);
     }
     const functionName = '_emitFocusEvent_' + sessionId.replace(/\W/g, '_');
 
@@ -533,6 +568,7 @@ function cleanupEventConnection(ws: WebSocket): void {
   if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
     ws.close(1000, 'Event cleanup complete');
   }
+  if (sessionId) browserService.handleDisconnection(sessionId);
 }
 
 function handlePageCloseOrCrash(ws: WebSocket, sessionId: string, reason: string): void {

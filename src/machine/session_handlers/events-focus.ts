@@ -35,10 +35,15 @@ export async function handleRawFocusEvent(page: Page, ws: WebSocket, sessionId: 
         }
         activeElement = iframeElement.contentWindow.document.activeElement as HTMLElement;
       }
-      if (
+      const controlTag = activeElement ? activeElement.tagName.toUpperCase() : '';
+      const controlType = controlTag === 'INPUT' ? (activeElement as HTMLInputElement).type?.toLowerCase() : '';
+      const isFormControl =
         activeElement &&
-        (activeElement.tagName === 'INPUT' || activeElement.tagName === 'TEXTAREA' || activeElement.isContentEditable)
-      ) {
+        (controlTag === 'INPUT' ||
+          controlTag === 'TEXTAREA' ||
+          controlTag === 'SELECT' ||
+          activeElement.isContentEditable);
+      if (isFormControl) {
         const selector = activeElement.id
           ? `#${CSS.escape(activeElement.id)}`
           : activeElement.getAttribute('name')
@@ -59,6 +64,25 @@ export async function handleRawFocusEvent(page: Page, ws: WebSocket, sessionId: 
         if (activeElement.hasAttribute('readonly')) attributes.readonly = true;
         if (activeElement.getAttribute('aria-label'))
           attributes['aria-label'] = activeElement.getAttribute('aria-label');
+        if (tag === 'select') {
+          const selectElement = activeElement as HTMLSelectElement;
+          attributes.multiple = selectElement.multiple;
+          return {
+            selector,
+            frameSelector,
+            tag,
+            value,
+            options: Array.from(selectElement.options).map((option) => ({
+              value: option.value,
+              label: option.label,
+            })),
+            ...attributes,
+          };
+        }
+        if (tag === 'input' && controlType === 'file') {
+          attributes.accept = activeElement.getAttribute('accept');
+          attributes.multiple = (activeElement as HTMLInputElement).multiple;
+        }
         return {
           selector,
           frameSelector: frameSelector,

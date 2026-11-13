@@ -20,6 +20,7 @@ function createPage() {
     evaluate: vi.fn(async () => undefined),
     exposeFunction: vi.fn(async () => undefined),
     createCDPSession: vi.fn(async () => ({ send: vi.fn(async () => undefined) })),
+    waitForFileChooser: vi.fn(async () => ({ isMultiple: () => false })),
   };
 }
 

@@ -173,6 +173,24 @@
             </div>
             <ol id="clipboardHistoryList" class="clipboard-history"></ol>
           </div>
+          <div class="control-group">
+            <button id="uploadButton" type="button">上传文件</button>
+            <input id="uploadFileInput" type="file" multiple hidden />
+          </div>
+          <div id="uploadPanel" hidden>
+            <div id="uploadFileName" class="hint">未选择文件</div>
+            <button id="uploadChooseButton" type="button">选择本地文件</button>
+            <button id="uploadConfirmButton" type="button" disabled>确认注入</button>
+            <button id="uploadCancelButton" type="button">取消</button>
+            <div id="uploadStatus" class="hint" role="status"></div>
+          </div>
+          <div id="formControlPanel" hidden>
+            <label for="remoteSelectControl">远端下拉框</label>
+            <select id="remoteSelectControl"></select>
+            <label for="remoteColorControl">远端颜色</label>
+            <input id="remoteColorControl" type="color" value="#2563eb" />
+            <div id="formControlStatus" class="hint" role="status"></div>
+          </div>
           <div class="visible-input">
             <textarea id="visibleInput" placeholder="输入后插入到远端焦点位置"></textarea>
             <div>
@@ -182,6 +200,18 @@
           </div>
           <div id="inputStatus" class="hint" role="status">输入桥已就绪</div>
         </aside>
+
+        <div id="remoteDialogOverlay" hidden>
+          <div id="remoteDialog" role="dialog" aria-modal="true" aria-labelledby="remoteDialogTitle">
+            <strong id="remoteDialogTitle">远端对话框</strong>
+            <pre id="remoteDialogMessage"></pre>
+            <input id="remoteDialogPrompt" placeholder="输入内容" />
+            <div>
+              <button id="remoteDialogAccept" type="button">确定</button>
+              <button id="remoteDialogDismiss" type="button">取消</button>
+            </div>
+          </div>
+        </div>
 
         <footer class="statusbar">
           <span id="streamStatus" class="pill">Stream: 未连接</span>

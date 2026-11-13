@@ -268,7 +268,7 @@ test.describe('Chrome style remote viewer', () => {
     await expect(page.locator('.omnibox')).toHaveCSS('border-radius', /(34px|17px|999px)/);
     await expect(page.locator('#emptyState')).toContainText('等待画面');
     const messages = await sentMessages(page, '/events');
-    expect(messages).toContainEqual(expect.objectContaining({ type: 'tab', action: 'list' }));
+    expect(messages.filter((message) => message.type === 'tab')).toHaveLength(0);
     await page.screenshot({ path: 'test-results/chrome-viewer-shell.png', fullPage: true });
   });
 
@@ -301,7 +301,7 @@ test.describe('Chrome style remote viewer', () => {
     await sendResponse(page, 'tab', { success: false, error: 'Cannot close the only tab' });
     await expect(page.locator('#alertStatus')).toContainText('Cannot close the only tab');
     messages = await sentMessages(page, '/events');
-    expect(messages.filter((message) => message.type === 'tab')).toHaveLength(4);
+    expect(messages.filter((message) => message.type === 'tab')).toHaveLength(3);
   });
 
   test('renders PNG frames and maps clicks through object-fit letterboxing', async ({ browser }) => {
@@ -325,11 +325,11 @@ test.describe('Chrome style remote viewer', () => {
     const before = (await sentMessages(page, '/events')).filter((message) => message.type === 'click').length;
     await page.mouse.click(box.x + box.width / 2, box.y + 10);
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-    const clicks = (await sentMessages(page, '/events')).filter((message) => message.type === 'click');
-    expect(clicks).toHaveLength(before + 1);
-    expect(clicks.at(-1)).toMatchObject({ x: 640, y: 400 });
     const downs = (await sentMessages(page, '/events')).filter((message) => message.type === 'mousedown');
     expect(downs.at(-1)).toMatchObject({ x: 640, y: 400 });
+    const ups = (await sentMessages(page, '/events')).filter((message) => message.type === 'mouseup');
+    expect(ups.at(-1)).toMatchObject({ x: 640, y: 400 });
+    expect((await sentMessages(page, '/events')).filter((message) => message.type === 'click')).toHaveLength(0);
     await expect(page.locator('#inputBridge')).toBeFocused();
     await attachScreenshot(page, test.info(), 'chrome-frame-mapping');
   });
@@ -430,6 +430,12 @@ test.describe('Chrome style remote viewer', () => {
     await expect(page.locator('#inputStatus')).toContainText('清空已发送');
 
     await page.locator('#copyRemoteButton').click();
+    await expect
+      .poll(async () => {
+        const currentMessages = await sentMessages(page, '/events');
+        return currentMessages.filter((message) => message.type === 'remoteClipboard').at(-1);
+      })
+      .toMatchObject({ data: { mode: 'copy' } });
     await sendEventsMessage(page, JSON.stringify({ type: 'clipboard', event: { text: 'REMOTE TEXT' } }));
     await expect(page.locator('#clipboardStatus')).toContainText('复制到本地成功');
     expect((await browserState(page)).clipboardText).toBe('REMOTE TEXT');

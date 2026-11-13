@@ -217,3 +217,44 @@ export async function handlePaste(
     );
   }
 }
+
+export async function handleRemoteClipboard(
+  ws: WebSocket,
+  sessionId: string,
+  data: Record<string, unknown> | undefined,
+  requestType: string,
+  requestId?: string | number
+): Promise<void> {
+  const mode = data?.mode === 'cut' ? 'cut' : 'copy';
+  try {
+    const page = await browserService.getSessionPage(sessionId);
+    if (!page || page.isClosed()) {
+      sendResponse(ws, requestType, { success: false, error: '会话页面不存在或已关闭' }, requestId);
+      return;
+    }
+
+    const selectedText = await page.evaluate((clipboardMode: string) => {
+      const selection = window.getSelection();
+      const text = selection?.toString() ?? '';
+      if (!text) return null;
+      if (clipboardMode === 'cut') selection?.deleteFromDocument();
+      return text;
+    }, String(mode));
+
+    if (!selectedText) {
+      sendResponse(ws, requestType, { success: false, error: '远端当前没有选中内容' }, requestId);
+      return;
+    }
+
+    await page.evaluate(`navigator.clipboard.writeText(${JSON.stringify(selectedText)})`);
+
+    sendResponse(ws, requestType, { success: true, mode, text: selectedText }, requestId);
+  } catch (error: unknown) {
+    sendResponse(
+      ws,
+      requestType,
+      { success: false, error: error instanceof Error ? error.message : String(error) },
+      requestId
+    );
+  }
+}

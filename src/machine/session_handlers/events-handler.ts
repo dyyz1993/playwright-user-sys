@@ -18,7 +18,7 @@ import {
 } from './events-file-ops.js';
 import { handleRawFocusEvent, mapEventType, mapRawEventType } from './events-focus.js';
 import { handleMouseEvents, handleNavigate, handleGoBack, handleGoForward, handleReload } from './events-mouse.js';
-import { handleTabAction, handlePaste } from './events-tab.js';
+import { handleTabAction, handlePaste, handleRemoteClipboard } from './events-tab.js';
 import { injectFocusinScript, injectMouseTrackingScript } from './page-inject.js';
 
 export { activeEventConnections } from './events-types.js';
@@ -377,6 +377,10 @@ async function handleIncomingEventMessage(ws: WebSocket, message: RawData): Prom
         await handlePaste(ws, sessionId, data ?? eventData, requestType, requestId);
         break;
 
+      case 'remoteClipboard':
+        await handleRemoteClipboard(ws, sessionId, data, requestType, requestId);
+        break;
+
       case 'fileInjectInBrowser':
         await handleFileInjectInBrowser(ws, sessionId, data);
         break;
@@ -415,7 +419,8 @@ async function handleIncomingEventMessage(ws: WebSocket, message: RawData): Prom
       case 'keydown':
       case 'keyup': {
         const mappedType = mapRawEventType(eventType);
-        await handleMouseEvents(mappedType, data || {}, page, ws, sessionId, requestType);
+        const rawData = eventData.data ?? eventData;
+        await handleMouseEvents(mappedType, rawData, page, ws, sessionId, requestType);
         break;
       }
 

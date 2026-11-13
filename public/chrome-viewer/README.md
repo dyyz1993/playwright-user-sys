@@ -26,6 +26,7 @@ URL 参数支持：sessionId、token、wsHost、autoConnect=1。
 | 双 WebSocket 连接 | 支持 | 画面和控制通道独立展示状态。 |
 | 手动断开 / 重连 | 支持 | 意外断开后显示重连入口；本界面不做无限自动重连。 |
 | 远端标签列表 / 新建 / 切换 / 关闭 | 支持 | 由服务端 tabList 和 tab 命令驱动。 |
+| 远端选区复制 / 剪切 | 支持 | 服务端读取选区并写入远端剪贴板，再回推本地。 |
 | 单标签页关闭失败提示 | 支持 | 展示服务端 response.error。 |
 | 后退 / 前进 / 刷新 / 首页 | 支持 | 首页使用 about:blank。 |
 | Omnibox | 支持 | 自动补 HTTPS；空格或无点号内容转为 Google 搜索。 |
@@ -33,7 +34,7 @@ URL 参数支持：sessionId、token、wsHost、autoConnect=1。
 | 鼠标 / 滚轮 | 支持 | 按 natural size 和 object-fit contain 信箱换算。 |
 | 隐藏输入桥 | 支持 | 普通文本、Enter、Backspace、Delete、方向键、Escape、Tab、F5。 |
 | 中文 IME | 支持 | compositionend 后整段发送。 |
-| Ctrl+C / X / A / F5 | 支持 | 在输入桥聚焦时转发；Ctrl+C/X 等待远端剪贴板事件。 |
+| Ctrl+C / X / A / F5 | 支持 | 在输入桥聚焦时转发；复制/剪切按钮使用远端选区命令。 |
 | Ctrl+V 粘贴 | 支持 | 读取本地 Clipboard API 后发送 paste。 |
 | 可见输入面板 | 支持 | 插入或先 Ctrl+A 替换。 |
 | 本地缩放 / 全屏 | 支持 | 50%-200%，Ctrl+滚轮或按钮。 |

@@ -110,6 +110,12 @@ export interface PasteCommand {
   requestId?: RequestId;
 }
 
+export interface RemoteClipboardCommand {
+  type: 'remoteClipboard';
+  data: { mode: 'copy' | 'cut' };
+  requestId?: RequestId;
+}
+
 export interface UpdateClipCommand {
   type: 'updateClip';
   data: ViewerClip | null;
@@ -137,6 +143,7 @@ export type EventsClientMessage =
   | WheelCommand
   | KeyEventCommand
   | PasteCommand
+  | RemoteClipboardCommand
   | UpdateClipCommand
   | UpdateConfigCommand
   | TabCommand;

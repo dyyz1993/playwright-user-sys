@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chrome viewer interaction target</title>
+  <style>
+    body { margin: 0; width: 1280px; height: 800px; overflow: hidden; font: 16px system-ui; background: #f8fafc; }
+    main { padding: 28px 60px; }
+    section { margin-bottom: 28px; }
+    h1 { margin: 0 0 22px; font-size: 28px; }
+    label { display: block; margin-bottom: 8px; font-weight: 650; }
+    input, textarea, button { font: inherit; }
+    #remote-input { width: 620px; padding: 12px 14px; border: 2px solid #2563eb; border-radius: 10px; }
+    #clickTarget { width: 220px; margin-top: 16px; padding: 16px; border: 0; border-radius: 12px; background: #2563eb; color: #fff; }
+    .track { position: relative; width: 400px; height: 64px; margin-top: 10px; border-radius: 32px; background: #cbd5e1; }
+    .thumb { position: absolute; top: 8px; width: 48px; height: 48px; border-radius: 50%; background: #0f172a; cursor: grab; }
+    #dragThumb { left: 40px; }
+    #sliderThumb { left: 20px; background: #dc2626; }
+    output { display: block; margin-top: 8px; min-height: 24px; color: #0f172a; }
+    textarea { width: 620px; height: 90px; padding: 12px; border: 2px solid #059669; border-radius: 10px; }
+    .log { margin-top: 8px; padding: 10px; border-radius: 8px; background: #e2e8f0; min-height: 24px; }
+    #activity { position: fixed; right: 20px; bottom: 20px; width: 24px; height: 24px; border-radius: 50%; background: #2563eb; animation: keep-screencast-alive 0.5s linear infinite; }
+    @keyframes keep-screencast-alive { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Remote interaction target</h1>
+    <section>
+      <label for="remote-input">Input</label>
+      <input id="remote-input" value="initial">
+      <output id="inputValue">input initial</output>
+    </section>
+    <section>
+      <button id="clickTarget" type="button">Click target</button>
+      <output id="clickLog">clicks 0</output>
+    </section>
+    <section>
+      <label>Drag</label>
+      <div id="dragTrack" class="track"><div id="dragThumb" class="thumb"></div></div>
+      <output id="dragLog">drag 40</output>
+    </section>
+    <section>
+      <label>Slider</label>
+      <div id="sliderTrack" class="track"><div id="sliderThumb" class="thumb"></div></div>
+      <output id="sliderLog">slider 20</output>
+    </section>
+    <section>
+      <label for="copyArea">Copy source</label>
+      <textarea id="copyArea">REMOTE CLIPBOARD PAYLOAD</textarea>
+      <output id="copyLog">copy waiting</output>
+    </section>
+  </main>
+  <div id="activity" aria-hidden="true"></div>
+  <script>
+    document.addEventListener('click', function (event) {
+      document.querySelector('#clickLog').textContent =
+        'global ' + Math.round(event.clientX) + ',' + Math.round(event.clientY) + ' target ' + (event.target.id || event.target.tagName);
+    }, true);
+    document.querySelector('#remote-input').addEventListener('input', function (event) {
+      document.querySelector('#inputValue').textContent = 'input ' + event.target.value;
+    });
+    document.querySelector('#clickTarget').addEventListener('click', function () {
+      var output = document.querySelector('#clickLog');
+      var count = Number(output.dataset.count || 0) + 1;
+      output.dataset.count = count;
+      output.textContent = 'clicks ' + count + ' at ' + Math.round(event.clientX) + ',' + Math.round(event.clientY);
+    });
+
+    function bindThumb(trackId, thumbId, outputId, prefix, onRelease) {
+      var track = document.querySelector(trackId);
+      var thumb = document.querySelector(thumbId);
+      var output = document.querySelector(outputId);
+      thumb.addEventListener('pointerdown', function (event) {
+        event.preventDefault();
+        thumb.setPointerCapture(event.pointerId);
+        thumb.dataset.active = 'true';
+      });
+      thumb.addEventListener('pointermove', function (event) {
+        if (thumb.dataset.active !== 'true') return;
+        var bounds = track.getBoundingClientRect();
+        var nextLeft = Math.max(0, Math.min(bounds.width - thumb.offsetWidth, event.clientX - bounds.left - thumb.offsetWidth / 2));
+        thumb.style.left = nextLeft + 'px';
+        output.textContent = prefix + ' ' + Math.round(nextLeft);
+      });
+      thumb.addEventListener('pointerup', function () {
+        if (thumb.dataset.active !== 'true') return;
+        delete thumb.dataset.active;
+        if (onRelease) onRelease(Number.parseFloat(thumb.style.left || thumb.dataset.initialLeft || '0'));
+      });
+    }
+
+    bindThumb('#dragTrack', '#dragThumb', '#dragLog', 'drag', null);
+    bindThumb('#sliderTrack', '#sliderThumb', '#sliderLog', 'slider', function (left) {
+      var value = Math.max(0, Math.min(100, Math.round((left / 352) * 100)));
+      document.querySelector('#sliderLog').textContent = 'value ' + value;
+    });
+
+    document.querySelector('#copyArea').addEventListener('copy', function () {
+      var selected = window.getSelection().toString();
+      if (selected) {
+        window.__clipboardContent = selected;
+        document.querySelector('#copyLog').textContent = 'copied ' + selected;
+      }
+    });
+    document.querySelector('#copyArea').addEventListener('focus', function () {
+      this.select();
+    });
+  </script>
+</body>
+</html>

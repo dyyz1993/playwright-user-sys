@@ -421,9 +421,6 @@
     eventsSocket.onopen = function () {
       if (generation !== connectionGeneration) return;
       setStatus(elements.eventsStatus, 'Events: 已连接', true);
-      request({ type: 'tab', action: 'list' }).catch(function (error) {
-        alertMessage(error.message, true);
-      });
     };
     eventsSocket.onmessage = function (event) {
       if (generation !== connectionGeneration) return;
@@ -505,7 +502,7 @@
 
   function remoteCopy(mode) {
     beginClipboardCapture(mode);
-    keyPress(mode === 'cut' ? 'x' : 'c', { ctrlKey: true }).then(function () {
+    request({ type: 'remoteClipboard', data: { mode: mode } }).then(function () {
       setHint(elements.clipboardStatus, mode === 'cut' ? '已发送 Ctrl+X' : '已发送 Ctrl+C', '');
     }, function (error) {
       if (clipboardCapture) {
@@ -612,9 +609,6 @@
     });
     elements.screen.addEventListener('pointerup', function (event) {
       sendMappedEvent('mouseup', event.clientX, event.clientY, { clickCount: 1 });
-    });
-    elements.screen.addEventListener('click', function (event) {
-      sendMappedEvent('click', event.clientX, event.clientY, { clickCount: event.detail || 1 });
     });
     elements.viewport.addEventListener('wheel', function (event) {
       if (!canControl) return;

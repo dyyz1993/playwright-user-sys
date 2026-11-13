@@ -43,6 +43,7 @@ interface StreamInfo {
   adaptationDownStreak: number;
   adaptationUpStreak: number;
   resolutionStep: number;
+  baselineEveryNthFrame: number;
   startTime: number;
   lastFrameTime: number;
 }
@@ -64,6 +65,8 @@ const DEFAULT_STREAM_CONFIG: StreamConfig = {
   everyNthFrame: 1,
   clip: null,
 };
+
+const MAX_STREAM_QUALITY = 60;
 
 interface StreamClientStats {
   fps: number;
@@ -153,6 +156,13 @@ async function startCdpScreencast(streamInfo: StreamInfo): Promise<void> {
       }
 
       try {
+        const targetFps = Math.max(1, Math.round(30 / streamInfo.config.everyNthFrame));
+        const elapsedSinceFrame = Date.now() - streamInfo.lastFrameTime;
+        if (streamInfo.frameCount > 0 && elapsedSinceFrame + 5 < 1000 / targetFps) {
+          await cdpSession.send('Page.screencastFrameAck', { sessionId: event.sessionId });
+          return;
+        }
+
         const buffer = Buffer.from(event.data, 'base64');
         const sent = safeSendWithCallback(ws, buffer, { binary: true }, (err) => {
           if (err) {
@@ -242,7 +252,7 @@ async function startCdpScreencast(streamInfo: StreamInfo): Promise<void> {
   }
 }
 
-async function restartCdpScreencast(streamInfo: StreamInfo): Promise<void> {
+async function restartCdpScreencast(streamInfo: StreamInfo, reason: string): Promise<void> {
   if (!streamInfo.cdpSession || !streamInfo.useCdpScreencast) return;
 
   try {
@@ -262,6 +272,8 @@ async function restartCdpScreencast(streamInfo: StreamInfo): Promise<void> {
     } as StartScreencastParams);
     logger.info('CDP Screencast restarted with new config', {
       sessionId: streamInfo.sessionId,
+      reason,
+      config,
     });
   } catch (err: unknown) {
     logger.error('CDP Screencast restart failed', {
@@ -345,12 +357,10 @@ function adaptStreamQuality(streamInfo: StreamInfo): void {
   if (now - streamInfo.lastAdaptAt < 4000 || !streamInfo.clientStats) return;
 
   const stats = streamInfo.clientStats;
-  const desiredFps = Math.max(1, Math.round(30 / streamInfo.config.everyNthFrame));
   const bufferPoor = stats.bufferedBytes > 256 * 1024;
-  const fpsPoor = stats.fps < desiredFps * 0.65;
   const renderPoor = stats.renderMs > 80;
-  const poor = bufferPoor || fpsPoor || renderPoor;
-  const good = stats.fps >= desiredFps * 0.85 && stats.bufferedBytes < 64 * 1024 && stats.renderMs < 40;
+  const poor = stats.fps > 0 && (bufferPoor || renderPoor);
+  const good = stats.fps > 0 && stats.bufferedBytes < 64 * 1024 && stats.renderMs < 40;
 
   if (!poor && !good) return;
 
@@ -386,7 +396,7 @@ function adaptStreamQuality(streamInfo: StreamInfo): void {
     streamInfo.adaptationUpStreak++;
     if (streamInfo.adaptationUpStreak < 3) return;
 
-    const nextQuality = Math.min(72, streamInfo.config.quality + 4);
+    const nextQuality = Math.min(MAX_STREAM_QUALITY, streamInfo.config.quality + 4);
     changed = nextQuality !== streamInfo.config.quality;
     streamInfo.config.quality = nextQuality;
 
@@ -402,8 +412,10 @@ function adaptStreamQuality(streamInfo: StreamInfo): void {
       changed = true;
     }
     if (streamInfo.config.everyNthFrame > 1) {
-      streamInfo.config.everyNthFrame--;
-      changed = true;
+      if (streamInfo.config.everyNthFrame > streamInfo.baselineEveryNthFrame) {
+        streamInfo.config.everyNthFrame--;
+        changed = true;
+      }
     }
   }
 
@@ -411,7 +423,7 @@ function adaptStreamQuality(streamInfo: StreamInfo): void {
   streamInfo.lastAdaptAt = now;
   streamInfo.adaptationUpStreak = 0;
   if (streamInfo.useCdpScreencast && streamInfo.cdpSession) {
-    void restartCdpScreencast(streamInfo);
+    void restartCdpScreencast(streamInfo, `stats:${JSON.stringify(stats)}`);
   }
   safeSendWithCallback(
     streamInfo.ws,
@@ -527,6 +539,7 @@ export async function handleStreamConnection(ws: WebSocket, sessionId: string): 
       adaptationDownStreak: 0,
       adaptationUpStreak: 0,
       resolutionStep: 0,
+      baselineEveryNthFrame: streamConfig.everyNthFrame,
       currentFps: initialFps,
       config: streamConfig,
       frameCount: 0,
@@ -574,7 +587,7 @@ export async function handleStreamConnection(ws: WebSocket, sessionId: string): 
         currentStreamInfo.currentFps = newFps;
 
         if (currentStreamInfo.useCdpScreencast && currentStreamInfo.cdpSession) {
-          restartCdpScreencast(currentStreamInfo);
+          restartCdpScreencast(currentStreamInfo, `config-fps:${currentStreamInfo.currentFps}:${newFps}`);
         } else if (!currentStreamInfo.useCdpScreencast) {
           startScreenshotLoop(currentStreamInfo);
         }

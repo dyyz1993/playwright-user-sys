@@ -4,12 +4,48 @@
   var HOME_URL = 'about:blank';
   var elements = {};
   [
-    'sessionId', 'token', 'wsHost', 'connectionForm', 'connectButton', 'reconnectButton', 'disconnectButton',
-    'tabStrip', 'backButton', 'forwardButton', 'reloadButton', 'homeButton', 'omniboxForm', 'omnibox', 'goButton',
-    'zoomOutButton', 'zoomInButton', 'zoomResetButton', 'fullscreenButton', 'viewport', 'emptyState', 'screen',
-    'inputBridge', 'copyRemoteButton', 'cutRemoteButton', 'pasteRemoteButton', 'clipboardStatus', 'visibleInput',
-    'insertTextButton', 'replaceTextButton', 'inputStatus', 'streamStatus', 'eventsStatus', 'fpsStatus',
-    'throughputStatus', 'frameStatus', 'urlStatus', 'alertStatus'
+    'sessionId',
+    'token',
+    'wsHost',
+    'connectionForm',
+    'connectButton',
+    'reconnectButton',
+    'disconnectButton',
+    'tabStrip',
+    'backButton',
+    'forwardButton',
+    'reloadButton',
+    'homeButton',
+    'omniboxForm',
+    'omnibox',
+    'goButton',
+    'zoomOutButton',
+    'zoomInButton',
+    'zoomResetButton',
+    'fullscreenButton',
+    'viewport',
+    'emptyState',
+    'screen',
+    'inputBridge',
+    'copyRemoteButton',
+    'cutRemoteButton',
+    'pasteRemoteButton',
+    'clipboardStatus',
+    'visibleInput',
+    'insertTextButton',
+    'replaceTextButton',
+    'inputStatus',
+    'streamStatus',
+    'eventsStatus',
+    'fpsStatus',
+    'throughputStatus',
+    'frameStatus',
+    'urlStatus',
+    'alertStatus',
+    'clipboardHistoryButton',
+    'clipboardHistoryPanel',
+    'clipboardHistoryList',
+    'clipboardClearButton',
   ].forEach(function (id) {
     elements[id] = document.getElementById(id);
   });
@@ -25,9 +61,12 @@
   var remoteUrl = '';
   var zoomPercent = 100;
   var lastMouseMoveAt = 0;
+  var remotePointerDown = false;
   var requestSequence = 0;
   var pendingRequests = new Map();
   var clipboardCapture = null;
+  var clipboardHistory = [];
+  var activeRawKeys = new Set();
   var activeFrameUrls = [];
   var statsWindow = { startedAt: performance.now(), frames: 0, bytes: 0 };
 
@@ -51,11 +90,90 @@
     if (state) element.classList.add(state);
   }
 
+  function formatClipboardTime(value) {
+    return new Date(value).toLocaleTimeString();
+  }
+
+  function renderClipboardHistory() {
+    elements.clipboardHistoryList.textContent = '';
+    if (!clipboardHistory.length) {
+      var empty = document.createElement('li');
+      empty.className = 'clipboard-empty';
+      empty.textContent = '暂无远端复制内容';
+      elements.clipboardHistoryList.appendChild(empty);
+      return;
+    }
+
+    clipboardHistory.forEach(function (item, index) {
+      var row = document.createElement('li');
+      row.className = 'clipboard-item';
+      var text = document.createElement('div');
+      text.className = 'clipboard-text';
+      text.textContent = item.text;
+      var meta = document.createElement('div');
+      meta.className = 'clipboard-meta';
+      meta.textContent = (item.mode === 'cut' ? '剪切' : '复制') + ' · ' + formatClipboardTime(item.capturedAt);
+      var actions = document.createElement('div');
+      actions.className = 'clipboard-actions';
+      var copyButton = document.createElement('button');
+      copyButton.type = 'button';
+      copyButton.textContent = '复制到本地';
+      copyButton.addEventListener('click', function () {
+        if (!navigator.clipboard || !navigator.clipboard.writeText) {
+          setHint(elements.clipboardStatus, '浏览器不支持 Clipboard API', 'bad');
+          return;
+        }
+        navigator.clipboard.writeText(item.text).then(
+          function () {
+            setHint(elements.clipboardStatus, '历史第 ' + (index + 1) + ' 条已复制到本地', 'ok');
+          },
+          function (error) {
+            setHint(elements.clipboardStatus, '写入本地失败：' + error.message, 'bad');
+          }
+        );
+      });
+      var pasteButton = document.createElement('button');
+      pasteButton.type = 'button';
+      pasteButton.textContent = '粘贴远端';
+      pasteButton.addEventListener('click', function () {
+        request({ type: 'paste', data: { text: item.text } }).then(
+          function () {
+            setHint(elements.clipboardStatus, '历史内容已发送到远端', 'ok');
+          },
+          function (error) {
+            setHint(elements.clipboardStatus, error.message, 'bad');
+          }
+        );
+      });
+      actions.append(copyButton, pasteButton);
+      row.append(text, meta, actions);
+      elements.clipboardHistoryList.appendChild(row);
+    });
+  }
+
+  function addClipboardHistory(text, mode) {
+    var value = String(text || '');
+    if (!value) return;
+    if (clipboardHistory[0] && clipboardHistory[0].text === value) return;
+    clipboardHistory.unshift({ text: value, mode: mode || 'copy', capturedAt: Date.now() });
+    clipboardHistory = clipboardHistory.slice(0, 20);
+    renderClipboardHistory();
+  }
+
   function setControlsEnabled(enabled) {
     canControl = enabled;
     [
-      'backButton', 'forwardButton', 'reloadButton', 'homeButton', 'omnibox', 'goButton',
-      'copyRemoteButton', 'cutRemoteButton', 'pasteRemoteButton', 'insertTextButton', 'replaceTextButton'
+      'backButton',
+      'forwardButton',
+      'reloadButton',
+      'homeButton',
+      'omnibox',
+      'goButton',
+      'copyRemoteButton',
+      'cutRemoteButton',
+      'pasteRemoteButton',
+      'insertTextButton',
+      'replaceTextButton',
     ].forEach(function (id) {
       if (elements[id]) elements[id].disabled = !enabled;
     });
@@ -65,7 +183,9 @@
   }
 
   function normalizeHost(value) {
-    var host = String(value || '').trim().replace(/\/+$/, '');
+    var host = String(value || '')
+      .trim()
+      .replace(/\/+$/, '');
     if (!host) host = window.location.host || 'localhost:3000';
     if (/^wss?:\/\//i.test(host)) return host;
     if (/^https?:\/\//i.test(host)) return host.replace(/^http/i, 'ws');
@@ -185,13 +305,13 @@
     var elapsedMs = Math.max(1, performance.now() - statsWindow.startedAt);
     var stats = {
       fps: Math.max(0, Math.round((statsWindow.frames * 1000) / elapsedMs)),
-      kbps: Math.max(0, Math.round((statsWindow.bytes * 8) / elapsedMs)),
+      kbps: Math.max(0, Math.round(statsWindow.bytes / 1024)),
       renderMs: 0,
-      bufferedBytes: streamSocket.bufferedAmount || 0
+      bufferedBytes: streamSocket.bufferedAmount || 0,
     };
     streamSocket.send(JSON.stringify({ type: 'streamStats', stats: stats }));
     setStatus(elements.fpsStatus, 'FPS ' + stats.fps, stats.fps > 0);
-    setStatus(elements.throughputStatus, Math.round(stats.kbps / 8) + ' KB/s', stats.kbps >= 0);
+    setStatus(elements.throughputStatus, stats.kbps + ' KB/s', stats.kbps >= 0);
     statsWindow.startedAt = performance.now();
     statsWindow.frames = 0;
     statsWindow.bytes = 0;
@@ -281,11 +401,14 @@
       });
       item.append(icon, title, close);
       item.addEventListener('click', function () {
-        request({ type: 'tab', action: 'switch', tabId: id }).then(function () {
-          alertMessage('标签页已切换', false);
-        }, function (error) {
-          alertMessage(error.message, true);
-        });
+        request({ type: 'tab', action: 'switch', tabId: id }).then(
+          function () {
+            alertMessage('标签页已切换', false);
+          },
+          function (error) {
+            alertMessage(error.message, true);
+          }
+        );
       });
       elements.tabStrip.appendChild(item);
     });
@@ -295,11 +418,14 @@
     create.setAttribute('aria-label', '新建标签页');
     create.appendChild(svgIcon('create'));
     create.addEventListener('click', function () {
-      request({ type: 'tab', action: 'create' }).then(function () {
-        alertMessage('已新建标签页', false);
-      }, function (error) {
-        alertMessage(error.message, true);
-      });
+      request({ type: 'tab', action: 'create' }).then(
+        function () {
+          alertMessage('已新建标签页', false);
+        },
+        function (error) {
+          alertMessage(error.message, true);
+        }
+      );
     });
     elements.tabStrip.appendChild(create);
   }
@@ -334,7 +460,9 @@
         break;
       case 'tabList':
         latestTabs = Array.isArray(message.tabs) ? message.tabs : [];
-        var active = latestTabs.find(function (tab) { return tab.active; });
+        var active = latestTabs.find(function (tab) {
+          return tab.active;
+        });
         activeTabId = active ? tabIdOf(active) : activeTabId;
         renderTabs();
         syncActiveTab();
@@ -344,16 +472,20 @@
         break;
       case 'clipboard': {
         var text = (message.event && message.event.text) || message.text || '';
+        addClipboardHistory(text, clipboardCapture ? clipboardCapture.mode : 'copy');
         if (clipboardCapture) {
           var capture = clipboardCapture;
           window.clearTimeout(capture.timer);
           clipboardCapture = null;
           if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).then(function () {
-              setHint(elements.clipboardStatus, capture.mode === 'cut' ? '剪切到本地成功' : '复制到本地成功', 'ok');
-            }, function (error) {
-              setHint(elements.clipboardStatus, '写入本地剪贴板失败：' + error.message, 'bad');
-            });
+            navigator.clipboard.writeText(text).then(
+              function () {
+                setHint(elements.clipboardStatus, capture.mode === 'cut' ? '剪切到本地成功' : '复制到本地成功', 'ok');
+              },
+              function (error) {
+                setHint(elements.clipboardStatus, '写入本地剪贴板失败：' + error.message, 'bad');
+              }
+            );
           } else {
             setHint(elements.clipboardStatus, '浏览器不支持 Clipboard API', 'bad');
           }
@@ -375,7 +507,9 @@
 
   function connectStream(generation) {
     setStatus(elements.streamStatus, 'Stream: 连接中', true);
-    streamSocket = new WebSocket(websocketUrl('/ws/' + encodeURIComponent(elements.sessionId.value.trim()) + '/stream'));
+    streamSocket = new WebSocket(
+      websocketUrl('/ws/' + encodeURIComponent(elements.sessionId.value.trim()) + '/stream')
+    );
     streamSocket.binaryType = 'arraybuffer';
     streamSocket.onopen = function () {
       if (generation !== connectionGeneration) return;
@@ -417,7 +551,9 @@
 
   function connectEvents(generation) {
     setStatus(elements.eventsStatus, 'Events: 连接中', true);
-    eventsSocket = new WebSocket(websocketUrl('/ws/' + encodeURIComponent(elements.sessionId.value.trim()) + '/events'));
+    eventsSocket = new WebSocket(
+      websocketUrl('/ws/' + encodeURIComponent(elements.sessionId.value.trim()) + '/events')
+    );
     eventsSocket.onopen = function () {
       if (generation !== connectionGeneration) return;
       setStatus(elements.eventsStatus, 'Events: 已连接', true);
@@ -467,18 +603,43 @@
   function navigate(value) {
     var url = normalizedTarget(value);
     if (!url) return;
-    request({ type: 'navigate', data: { url: url } }).then(function () {
-      setRemoteUrl(url);
-      alertMessage('导航已发送', false);
-      elements.viewport.focus({ preventScroll: true });
-    }, function (error) {
-      alertMessage(error.message, true);
-    });
+    request({ type: 'navigate', data: { url: url } }).then(
+      function () {
+        setRemoteUrl(url);
+        alertMessage('导航已发送', false);
+        elements.viewport.focus({ preventScroll: true });
+      },
+      function (error) {
+        alertMessage(error.message, true);
+      }
+    );
   }
 
   function keyPress(key, modifiers) {
     var payload = Object.assign({ key: key }, modifiers || {});
     return request({ type: 'event', event: { type: 'keyPress', data: payload } });
+  }
+
+  function sendKeyEdge(type, event) {
+    var payload = {
+      key: event.key,
+      code: event.code,
+      ctrlKey: event.ctrlKey,
+      shiftKey: event.shiftKey,
+      altKey: event.altKey,
+      metaKey: event.metaKey,
+    };
+    return request({ type: type, data: payload });
+  }
+
+  function keyComboText(event) {
+    var parts = [];
+    if (event.ctrlKey) parts.push('Control');
+    if (event.shiftKey) parts.push('Shift');
+    if (event.altKey) parts.push('Alt');
+    if (event.metaKey) parts.push('Meta');
+    parts.push(event.key);
+    return parts.join('+');
   }
 
   function sendInputText(value) {
@@ -494,7 +655,7 @@
           clipboardCapture = null;
           setHint(elements.clipboardStatus, '远端没有返回剪贴板内容', 'bad');
         }
-      }, 2500)
+      }, 2500),
     };
     clipboardCapture = capture;
     setHint(elements.clipboardStatus, mode === 'cut' ? '等待远端剪切…' : '等待远端复制…', '');
@@ -502,15 +663,19 @@
 
   function remoteCopy(mode) {
     beginClipboardCapture(mode);
-    request({ type: 'remoteClipboard', data: { mode: mode } }).then(function () {
-      setHint(elements.clipboardStatus, mode === 'cut' ? '已发送 Ctrl+X' : '已发送 Ctrl+C', '');
-    }, function (error) {
-      if (clipboardCapture) {
-        window.clearTimeout(clipboardCapture.timer);
-        clipboardCapture = null;
+    request({ type: 'remoteClipboard', data: { mode: mode } }).then(
+      function (result) {
+        if (result && result.text) addClipboardHistory(result.text, mode);
+        setHint(elements.clipboardStatus, mode === 'cut' ? '已发送 Ctrl+X' : '已发送 Ctrl+C', '');
+      },
+      function (error) {
+        if (clipboardCapture) {
+          window.clearTimeout(clipboardCapture.timer);
+          clipboardCapture = null;
+        }
+        setHint(elements.clipboardStatus, error.message, 'bad');
       }
-      setHint(elements.clipboardStatus, error.message, 'bad');
-    });
+    );
   }
 
   function localPasteToRemote() {
@@ -518,19 +683,25 @@
       setHint(elements.clipboardStatus, '浏览器不支持读取剪贴板', 'bad');
       return;
     }
-    navigator.clipboard.readText().then(function (text) {
-      if (!text) {
-        setHint(elements.clipboardStatus, '本地剪贴板为空', 'bad');
-        return;
+    navigator.clipboard.readText().then(
+      function (text) {
+        if (!text) {
+          setHint(elements.clipboardStatus, '本地剪贴板为空', 'bad');
+          return;
+        }
+        request({ type: 'paste', data: { text: text } }).then(
+          function (result) {
+            setHint(elements.clipboardStatus, '粘贴成功，远端长度 ' + (result.lengthAfter || text.length), 'ok');
+          },
+          function (error) {
+            setHint(elements.clipboardStatus, error.message, 'bad');
+          }
+        );
+      },
+      function (error) {
+        setHint(elements.clipboardStatus, '读取剪贴板失败：' + error.message, 'bad');
       }
-      request({ type: 'paste', data: { text: text } }).then(function (result) {
-        setHint(elements.clipboardStatus, '粘贴成功，远端长度 ' + (result.lengthAfter || text.length), 'ok');
-      }, function (error) {
-        setHint(elements.clipboardStatus, error.message, 'bad');
-      });
-    }, function (error) {
-      setHint(elements.clipboardStatus, '读取剪贴板失败：' + error.message, 'bad');
-    });
+    );
   }
 
   function sendVisibleInput(replace) {
@@ -548,12 +719,15 @@
         return sendInputText(text);
       });
     }
-    action.then(function () {
-      setHint(elements.inputStatus, replace ? (text ? '替换已发送' : '清空已发送') : '插入已发送', 'ok');
-      elements.visibleInput.value = '';
-    }, function (error) {
-      setHint(elements.inputStatus, error.message, 'bad');
-    });
+    action.then(
+      function () {
+        setHint(elements.inputStatus, replace ? (text ? '替换已发送' : '清空已发送') : '插入已发送', 'ok');
+        elements.visibleInput.value = '';
+      },
+      function (error) {
+        setHint(elements.inputStatus, error.message, 'bad');
+      }
+    );
   }
 
   function setZoom(value) {
@@ -596,6 +770,10 @@
     elements.screen.addEventListener('pointerdown', function (event) {
       if (!canControl) return;
       event.preventDefault();
+      if (remotePointerDown) {
+        sendMappedEvent('mousemove', event.clientX, event.clientY);
+        return;
+      }
       if (elements.screen.setPointerCapture) {
         try {
           elements.screen.setPointerCapture(event.pointerId);
@@ -606,24 +784,31 @@
       elements.inputBridge.value = '';
       elements.inputBridge.focus({ preventScroll: true });
       sendMappedEvent('mousedown', event.clientX, event.clientY, { clickCount: 1 });
+      remotePointerDown = true;
     });
     elements.screen.addEventListener('pointerup', function (event) {
+      if (!remotePointerDown) return;
       sendMappedEvent('mouseup', event.clientX, event.clientY, { clickCount: 1 });
+      remotePointerDown = false;
     });
-    elements.viewport.addEventListener('wheel', function (event) {
-      if (!canControl) return;
-      if (event.ctrlKey) {
+    elements.viewport.addEventListener(
+      'wheel',
+      function (event) {
+        if (!canControl) return;
+        if (event.ctrlKey) {
+          event.preventDefault();
+          setZoom(zoomPercent - Math.sign(event.deltaY) * 10);
+          return;
+        }
         event.preventDefault();
-        setZoom(zoomPercent - Math.sign(event.deltaY) * 10);
-        return;
-      }
-      event.preventDefault();
-      sendPlain({
-        type: 'wheel',
-        deltaX: event.deltaMode === 1 ? event.deltaX * 16 : event.deltaX,
-        deltaY: event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY
-      });
-    }, { passive: false });
+        sendPlain({
+          type: 'wheel',
+          deltaX: event.deltaMode === 1 ? event.deltaX * 16 : event.deltaX,
+          deltaY: event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY,
+        });
+      },
+      { passive: false }
+    );
     elements.inputBridge.addEventListener('compositionstart', function () {
       elements.inputBridge.dataset.composing = 'true';
     });
@@ -632,21 +817,27 @@
       var text = event.data || '';
       elements.inputBridge.value = '';
       if (!text) return;
-      sendInputText(text).then(function () {
-        setHint(elements.inputStatus, '中文输入已发送', 'ok');
-      }, function (error) {
-        setHint(elements.inputStatus, error.message, 'bad');
-      });
+      sendInputText(text).then(
+        function () {
+          setHint(elements.inputStatus, '中文输入已发送', 'ok');
+        },
+        function (error) {
+          setHint(elements.inputStatus, error.message, 'bad');
+        }
+      );
     });
     elements.inputBridge.addEventListener('beforeinput', function (event) {
       if (elements.inputBridge.dataset.composing === 'true') return;
       if (event.inputType === 'insertText' && event.data) {
         event.preventDefault();
-        sendInputText(event.data).then(function () {
-          setHint(elements.inputStatus, '输入已发送', 'ok');
-        }, function (error) {
-          setHint(elements.inputStatus, error.message, 'bad');
-        });
+        sendInputText(event.data).then(
+          function () {
+            setHint(elements.inputStatus, '输入已发送', 'ok');
+          },
+          function (error) {
+            setHint(elements.inputStatus, error.message, 'bad');
+          }
+        );
       }
     });
     elements.inputBridge.addEventListener('input', function () {
@@ -673,25 +864,72 @@
         } else if (event.key === 'F5' || event.key === 'F') {
           event.preventDefault();
           keyPress('F5');
+        } else if (event.key.length === 1) {
+          event.preventDefault();
+          activeRawKeys.add(event.code);
+          sendKeyEdge('keydown', event).then(
+            function () {
+              setHint(elements.inputStatus, keyComboText(event) + ' keydown 已发送', 'ok');
+            },
+            function (error) {
+              setHint(elements.inputStatus, error.message, 'bad');
+            }
+          );
         }
+        return;
+      }
+      var isPrintable = event.key.length === 1;
+      var isWasd = isPrintable && /[wasd]/i.test(event.key);
+      var hasModifier = event.ctrlKey || event.shiftKey || event.altKey || event.metaKey;
+      if (isWasd || (isPrintable && hasModifier)) {
+        event.preventDefault();
+        activeRawKeys.add(event.code);
+        sendKeyEdge('keydown', event).then(
+          function () {
+            setHint(elements.inputStatus, keyComboText(event) + ' keydown 已发送', 'ok');
+          },
+          function (error) {
+            setHint(elements.inputStatus, error.message, 'bad');
+          }
+        );
         return;
       }
       if (specialKeyNames().indexOf(event.key) === -1) return;
       event.preventDefault();
-      keyPress(event.key).then(function () {
-        setHint(elements.inputStatus, event.key + ' 已发送', 'ok');
-      }, function (error) {
-        setHint(elements.inputStatus, error.message, 'bad');
-      });
+      keyPress(event.key).then(
+        function () {
+          setHint(elements.inputStatus, event.key + ' 已发送', 'ok');
+        },
+        function (error) {
+          setHint(elements.inputStatus, error.message, 'bad');
+        }
+      );
+    });
+    elements.inputBridge.addEventListener('keyup', function (event) {
+      if (activeRawKeys.has(event.code)) {
+        activeRawKeys.delete(event.code);
+        event.preventDefault();
+        sendKeyEdge('keyup', event).then(
+          function () {
+            setHint(elements.inputStatus, event.key + ' keyup 已发送', 'ok');
+          },
+          function (error) {
+            setHint(elements.inputStatus, error.message, 'bad');
+          }
+        );
+      }
     });
   }
 
   function closeTab(id) {
-    request({ type: 'tab', action: 'close', tabId: id }).then(function () {
-      alertMessage('标签页已关闭', false);
-    }, function (error) {
-      alertMessage(error.message, true);
-    });
+    request({ type: 'tab', action: 'close', tabId: id }).then(
+      function () {
+        alertMessage('标签页已关闭', false);
+      },
+      function (error) {
+        alertMessage(error.message, true);
+      }
+    );
   }
 
   function bindControls() {
@@ -709,29 +947,56 @@
       navigate(elements.omnibox.value);
     });
     elements.backButton.addEventListener('click', function () {
-      request({ type: 'goBack' }).catch(function (error) { alertMessage(error.message, true); });
+      request({ type: 'goBack' }).catch(function (error) {
+        alertMessage(error.message, true);
+      });
     });
     elements.forwardButton.addEventListener('click', function () {
-      request({ type: 'goForward' }).catch(function (error) { alertMessage(error.message, true); });
+      request({ type: 'goForward' }).catch(function (error) {
+        alertMessage(error.message, true);
+      });
     });
     elements.reloadButton.addEventListener('click', function () {
-      request({ type: 'reload' }).catch(function (error) { alertMessage(error.message, true); });
+      request({ type: 'reload' }).catch(function (error) {
+        alertMessage(error.message, true);
+      });
     });
     elements.homeButton.addEventListener('click', function () {
       navigate(HOME_URL);
     });
-    elements.zoomInButton.addEventListener('click', function () { setZoom(zoomPercent + 10); });
-    elements.zoomOutButton.addEventListener('click', function () { setZoom(zoomPercent - 10); });
-    elements.zoomResetButton.addEventListener('click', function () { setZoom(100); });
+    elements.zoomInButton.addEventListener('click', function () {
+      setZoom(zoomPercent + 10);
+    });
+    elements.zoomOutButton.addEventListener('click', function () {
+      setZoom(zoomPercent - 10);
+    });
+    elements.zoomResetButton.addEventListener('click', function () {
+      setZoom(100);
+    });
     elements.fullscreenButton.addEventListener('click', function () {
       if (document.fullscreenElement) document.exitFullscreen();
       else if (elements.viewport.requestFullscreen) elements.viewport.requestFullscreen();
     });
-    elements.copyRemoteButton.addEventListener('click', function () { remoteCopy('copy'); });
-    elements.cutRemoteButton.addEventListener('click', function () { remoteCopy('cut'); });
+    elements.copyRemoteButton.addEventListener('click', function () {
+      remoteCopy('copy');
+    });
+    elements.cutRemoteButton.addEventListener('click', function () {
+      remoteCopy('cut');
+    });
     elements.pasteRemoteButton.addEventListener('click', localPasteToRemote);
-    elements.insertTextButton.addEventListener('click', function () { sendVisibleInput(false); });
-    elements.replaceTextButton.addEventListener('click', function () { sendVisibleInput(true); });
+    elements.insertTextButton.addEventListener('click', function () {
+      sendVisibleInput(false);
+    });
+    elements.replaceTextButton.addEventListener('click', function () {
+      sendVisibleInput(true);
+    });
+    elements.clipboardHistoryButton.addEventListener('click', function () {
+      elements.clipboardHistoryPanel.hidden = !elements.clipboardHistoryPanel.hidden;
+    });
+    elements.clipboardClearButton.addEventListener('click', function () {
+      clipboardHistory = [];
+      renderClipboardHistory();
+    });
     bindScreenInput();
   }
 
@@ -740,6 +1005,7 @@
     setControlsEnabled(false);
     elements.reconnectButton.disabled = true;
     setZoom(100);
+    renderClipboardHistory();
     bindControls();
     if (autoConnect && fieldsValid()) connect();
   }

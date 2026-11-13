@@ -241,6 +241,25 @@ test.describe('Chrome viewer controls a real remote browser', () => {
       expect(clipboardText).toContain('REMOTE CLIPBOARD PAYLOAD');
     }).toPass({ timeout: 5_000 });
 
+    // 8. Clipboard history can show and resend remote copied text.
+    await page.locator('#clipboardHistoryButton').click();
+    await expect(page.locator('#clipboardHistoryPanel')).toBeVisible();
+    await expect(page.locator('.clipboard-item').first()).toContainText('REMOTE CLIPBOARD PAYLOAD');
+
+    // 9. Raw WASD edges and modified combinations reach the remote page.
+    await clickRemotePoint(page, inputAt.x, inputAt.y);
+    await page.keyboard.down('w');
+    await page.keyboard.up('w');
+    await expect.poll(async () => remoteText(remotePage, '#keyHistory'), { timeout: 10_000 }).toContain('keydown w');
+    await page.keyboard.down('d');
+    await page.keyboard.up('d');
+    await expect.poll(async () => remoteText(remotePage, '#keyHistory'), { timeout: 10_000 }).toContain('keyup d');
+    await page.keyboard.press('Control+Alt+7');
+    await expect.poll(async () => remoteText(remotePage, '#comboLog'), { timeout: 10_000 }).toContain('Control+Alt+7');
+    await expect
+      .poll(async () => remoteText(remotePage, '#keyHistory'), { timeout: 10_000 })
+      .toContain('Control+Alt+7');
+
     await page.evaluate(() => window.scrollTo(0, 0));
     await expect(page.locator('#chromeWindow')).toBeVisible();
     await page.locator('#chromeWindow').screenshot({ path: 'test-results/chrome-viewer-real-full-ui.png' });

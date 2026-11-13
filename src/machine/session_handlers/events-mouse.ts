@@ -5,6 +5,40 @@ import { logger } from '@shared/utils/logger.js';
 import { sendResponse } from './events-helpers.js';
 import type { KeyInput, MouseEventData } from './events-types.js';
 
+const pressedMouseButtons = new WeakMap<Page, Set<string>>();
+const pressedKeyboardKeys = new WeakMap<Page, Set<KeyInput>>();
+
+function markMouseButton(page: Page, button: string, pressed: boolean): void {
+  let buttons = pressedMouseButtons.get(page);
+  if (!buttons) {
+    buttons = new Set();
+    pressedMouseButtons.set(page, buttons);
+  }
+  if (pressed) {
+    buttons.add(button);
+  } else {
+    buttons.delete(button);
+  }
+}
+
+async function pressKeyboardModifier(page: Page, key: KeyInput): Promise<void> {
+  let keys = pressedKeyboardKeys.get(page);
+  if (!keys) {
+    keys = new Set();
+    pressedKeyboardKeys.set(page, keys);
+  }
+  if (keys.has(key)) return;
+  await page.keyboard.down(key);
+  keys.add(key);
+}
+
+async function releaseKeyboardModifier(page: Page, key: KeyInput): Promise<void> {
+  const keys = pressedKeyboardKeys.get(page);
+  if (!keys?.has(key)) return;
+  await page.keyboard.up(key);
+  keys.delete(key);
+}
+
 export async function handleMouseEvents(
   eventType: string,
   data: MouseEventData,
@@ -136,10 +170,25 @@ export async function handleMouseEvents(
             case 'mouseDown':
               if (!coords) throw new Error(`Coordinates required for ${eventType}`);
               await page.mouse.move(coords.tx, coords.ty, { steps: 1 });
-              await page.mouse.down();
+              if (!pressedMouseButtons.get(page)?.has('left')) {
+                try {
+                  await page.mouse.down();
+                  markMouseButton(page, 'left', true);
+                } catch (error: unknown) {
+                  if (!(error as Error).message.includes('already pressed')) throw error;
+                  markMouseButton(page, 'left', true);
+                }
+              }
               break;
             case 'mouseUp':
-              await page.mouse.up();
+              try {
+                await page.mouse.up();
+              } catch (error: unknown) {
+                if (!(error as Error).message.includes('not pressed')) throw error;
+                markMouseButton(page, 'left', false);
+              } finally {
+                markMouseButton(page, 'left', false);
+              }
               break;
             case 'mouseClick':
               if (!coords) throw new Error('Coordinates required for click');
@@ -154,25 +203,25 @@ export async function handleMouseEvents(
 
             case 'keyDown':
               if (data.key) {
-                const hasModifier = data.ctrlKey || data.metaKey || data.shiftKey || data.altKey;
-                if (hasModifier) {
-                  const parts: string[] = [];
-                  if (data.ctrlKey || data.metaKey) parts.push('Control');
-                  if (data.shiftKey) parts.push('Shift');
-                  if (data.altKey) parts.push('Alt');
-                  parts.push(data.key);
-                  await page.keyboard.press(parts.join('+') as KeyInput);
-                } else {
-                  await page.keyboard.down(data.key as KeyInput);
+                if (data.ctrlKey || data.metaKey) await pressKeyboardModifier(page, 'Control');
+                if (data.shiftKey) await pressKeyboardModifier(page, 'Shift');
+                if (data.altKey) await pressKeyboardModifier(page, 'Alt');
+                await page.keyboard.down(data.key as KeyInput);
+                let keys = pressedKeyboardKeys.get(page);
+                if (!keys) {
+                  keys = new Set();
+                  pressedKeyboardKeys.set(page, keys);
                 }
+                keys.add(data.key as KeyInput);
               }
               break;
             case 'keyUp':
               if (data.key) {
-                const hasModifier = data.ctrlKey || data.metaKey || data.shiftKey || data.altKey;
-                if (!hasModifier) {
-                  await page.keyboard.up(data.key as KeyInput);
-                }
+                await page.keyboard.up(data.key as KeyInput);
+                pressedKeyboardKeys.get(page)?.delete(data.key as KeyInput);
+                if (data.altKey) await releaseKeyboardModifier(page, 'Alt');
+                if (data.shiftKey) await releaseKeyboardModifier(page, 'Shift');
+                if (data.ctrlKey || data.metaKey) await releaseKeyboardModifier(page, 'Control');
               }
               break;
             case 'keyPress':

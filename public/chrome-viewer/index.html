@@ -1,110 +1,199 @@
 <!doctype html>
 <html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="referrer" content="no-referrer">
-  <title>Chrome Remote Browser</title>
-  <link rel="stylesheet" href="styles.css">
-</head>
-<body>
-  <main class="workspace">
-    <section id="setup" class="setup" aria-labelledby="setup-title">
-      <div>
-        <h1 id="setup-title">连接远程浏览器</h1>
-        <p>使用会话凭据连接后，下方窗口进入远程控制模式。</p>
-      </div>
-      <form id="connectionForm">
-        <label for="sessionId">Session ID
-          <input id="sessionId" name="sessionId" autocomplete="off" required placeholder="browser session id">
-        </label>
-        <label for="token">Token / API key
-          <input id="token" name="token" type="password" autocomplete="off" required placeholder="JWT token 或 apiKey">
-        </label>
-        <label for="wsHost">WebSocket host
-          <input id="wsHost" name="wsHost" autocomplete="off" placeholder="留空使用当前站点">
-        </label>
-        <div class="setup-actions">
-          <button id="connectButton" type="submit" class="primary">连接</button>
-          <button id="reconnectButton" type="button" class="ghost" disabled>重连</button>
-          <button id="disconnectButton" type="button" class="ghost" disabled>断开</button>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Chrome Remote Browser</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="workspace">
+      <section id="setup" class="setup" aria-labelledby="setup-title">
+        <div>
+          <h1 id="setup-title">连接远程浏览器</h1>
+          <p>使用会话凭据连接后，下方窗口进入远程控制模式。</p>
         </div>
-      </form>
-    </section>
-
-    <section id="chromeWindow" class="chrome-window" aria-label="Chrome 风格远程浏览器">
-      <header class="titlebar">
-        <div class="window-controls" aria-hidden="true">
-          <span class="traffic red"></span><span class="traffic yellow"></span><span class="traffic green"></span>
-        </div>
-      </header>
-
-      <nav id="tabStrip" class="tab-strip" aria-label="远程标签页"></nav>
-
-      <div class="toolbar">
-        <button id="backButton" class="round-button" type="button" title="后退" aria-label="后退" disabled>
-          <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>
-        <button id="forwardButton" class="round-button" type="button" title="前进" aria-label="前进" disabled>
-          <svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>
-        <button id="reloadButton" class="round-button" type="button" title="刷新" aria-label="刷新" disabled>
-          <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M20 4v4h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>
-        <button id="homeButton" class="round-button" type="button" title="首页" aria-label="首页" disabled>
-          <svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
-        </button>
-        <form id="omniboxForm" class="omnibox">
-          <svg class="lock" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-          <input id="omnibox" name="url" autocomplete="off" spellcheck="false" placeholder="搜索或输入网址" disabled>
-          <button id="goButton" type="submit" class="go" disabled>Go</button>
-        </form>
-        <button id="zoomOutButton" class="round-button" type="button" title="缩小" aria-label="缩小">−</button>
-        <button id="zoomInButton" class="round-button" type="button" title="放大" aria-label="放大">+</button>
-        <button id="zoomResetButton" class="zoom-label" type="button" title="重置缩放">100%</button>
-        <button id="fullscreenButton" class="round-button" type="button" title="全屏" aria-label="全屏">
-          <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>
-      </div>
-
-      <div id="viewport" class="viewport">
-        <div id="emptyState" class="empty-state visible">
-          <div class="chrome-glyph" aria-hidden="true"></div>
-          <strong>等待画面</strong>
-          <p>连接成功后会在这里渲染远程浏览器帧。</p>
-        </div>
-        <img id="screen" alt="远程浏览器画面" draggable="false" hidden>
-        <textarea id="inputBridge" class="input-bridge" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" aria-label="远程输入桥"></textarea>
-      </div>
-
-      <aside class="control-rail">
-        <div class="control-group">
-          <button id="copyRemoteButton" type="button" title="复制远端选区到本地">复制</button>
-          <button id="cutRemoteButton" type="button" title="剪切远端选区">剪切</button>
-          <button id="pasteRemoteButton" type="button" title="本地剪贴板粘贴到远端">粘贴</button>
-        </div>
-        <div id="clipboardStatus" class="hint" role="status">剪贴板待连接</div>
-        <div class="visible-input">
-          <textarea id="visibleInput" placeholder="输入后插入到远端焦点位置"></textarea>
-          <div>
-            <button id="insertTextButton" type="button">插入</button>
-            <button id="replaceTextButton" type="button">替换</button>
+        <form id="connectionForm">
+          <label for="sessionId"
+            >Session ID
+            <input id="sessionId" name="sessionId" autocomplete="off" required placeholder="browser session id" />
+          </label>
+          <label for="token"
+            >Token / API key
+            <input
+              id="token"
+              name="token"
+              type="password"
+              autocomplete="off"
+              required
+              placeholder="JWT token 或 apiKey"
+            />
+          </label>
+          <label for="wsHost"
+            >WebSocket host
+            <input id="wsHost" name="wsHost" autocomplete="off" placeholder="留空使用当前站点" />
+          </label>
+          <div class="setup-actions">
+            <button id="connectButton" type="submit" class="primary">连接</button>
+            <button id="reconnectButton" type="button" class="ghost" disabled>重连</button>
+            <button id="disconnectButton" type="button" class="ghost" disabled>断开</button>
           </div>
-        </div>
-        <div id="inputStatus" class="hint" role="status">输入桥已就绪</div>
-      </aside>
+        </form>
+      </section>
 
-      <footer class="statusbar">
-        <span id="streamStatus" class="pill">Stream: 未连接</span>
-        <span id="eventsStatus" class="pill">Events: 未连接</span>
-        <span id="fpsStatus" class="pill">FPS 0</span>
-        <span id="throughputStatus" class="pill">0 KB/s</span>
-        <span id="frameStatus" class="pill">画面 -</span>
-        <span id="urlStatus" class="url" title="远端 URL">远端 URL 等待同步</span>
-        <span id="alertStatus" class="alert" role="alert"></span>
-      </footer>
-    </section>
-  </main>
-  <script src="app.js"></script>
-</body>
+      <section id="chromeWindow" class="chrome-window" aria-label="Chrome 风格远程浏览器">
+        <header class="titlebar">
+          <div class="window-controls" aria-hidden="true">
+            <span class="traffic red"></span><span class="traffic yellow"></span><span class="traffic green"></span>
+          </div>
+        </header>
+
+        <nav id="tabStrip" class="tab-strip" aria-label="远程标签页"></nav>
+
+        <div class="toolbar">
+          <button id="backButton" class="round-button" type="button" title="后退" aria-label="后退" disabled>
+            <svg viewBox="0 0 24 24">
+              <path
+                d="M15 5l-7 7 7 7"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+          <button id="forwardButton" class="round-button" type="button" title="前进" aria-label="前进" disabled>
+            <svg viewBox="0 0 24 24">
+              <path
+                d="M9 5l7 7-7 7"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+          <button id="reloadButton" class="round-button" type="button" title="刷新" aria-label="刷新" disabled>
+            <svg viewBox="0 0 24 24">
+              <path
+                d="M20 12a8 8 0 1 1-2.3-5.6"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              />
+              <path
+                d="M20 4v4h-4"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+          <button id="homeButton" class="round-button" type="button" title="首页" aria-label="首页" disabled>
+            <svg viewBox="0 0 24 24">
+              <path
+                d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+          <form id="omniboxForm" class="omnibox">
+            <svg class="lock" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="5" y="10" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2" />
+              <path d="M8 10V7a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2" />
+            </svg>
+            <input
+              id="omnibox"
+              name="url"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="搜索或输入网址"
+              disabled
+            />
+            <button id="goButton" type="submit" class="go" disabled>Go</button>
+          </form>
+          <button id="zoomOutButton" class="round-button" type="button" title="缩小" aria-label="缩小">−</button>
+          <button id="zoomInButton" class="round-button" type="button" title="放大" aria-label="放大">+</button>
+          <button id="zoomResetButton" class="zoom-label" type="button" title="重置缩放">100%</button>
+          <button id="fullscreenButton" class="round-button" type="button" title="全屏" aria-label="全屏">
+            <svg viewBox="0 0 24 24">
+              <path
+                d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+        </div>
+
+        <div id="viewport" class="viewport">
+          <div id="emptyState" class="empty-state visible">
+            <div class="chrome-glyph" aria-hidden="true"></div>
+            <strong>等待画面</strong>
+            <p>连接成功后会在这里渲染远程浏览器帧。</p>
+          </div>
+          <img id="screen" alt="远程浏览器画面" draggable="false" hidden />
+          <textarea
+            id="inputBridge"
+            class="input-bridge"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+            aria-label="远程输入桥"
+          ></textarea>
+        </div>
+
+        <aside class="control-rail">
+          <div class="control-group">
+            <button id="copyRemoteButton" type="button" title="复制远端选区到本地">复制</button>
+            <button id="cutRemoteButton" type="button" title="剪切远端选区">剪切</button>
+            <button id="pasteRemoteButton" type="button" title="本地剪贴板粘贴到远端">粘贴</button>
+          </div>
+          <div id="clipboardStatus" class="hint" role="status">剪贴板待连接</div>
+          <div class="clipboard-tools">
+            <button id="clipboardHistoryButton" type="button">远端剪贴板历史</button>
+          </div>
+          <div id="clipboardHistoryPanel" hidden>
+            <div class="history-header">
+              <strong>远端剪贴板</strong>
+              <button id="clipboardClearButton" type="button">清空</button>
+            </div>
+            <ol id="clipboardHistoryList" class="clipboard-history"></ol>
+          </div>
+          <div class="visible-input">
+            <textarea id="visibleInput" placeholder="输入后插入到远端焦点位置"></textarea>
+            <div>
+              <button id="insertTextButton" type="button">插入</button>
+              <button id="replaceTextButton" type="button">替换</button>
+            </div>
+          </div>
+          <div id="inputStatus" class="hint" role="status">输入桥已就绪</div>
+        </aside>
+
+        <footer class="statusbar">
+          <span id="streamStatus" class="pill">Stream: 未连接</span>
+          <span id="eventsStatus" class="pill">Events: 未连接</span>
+          <span id="fpsStatus" class="pill">FPS 0</span>
+          <span id="throughputStatus" class="pill">0 KB/s</span>
+          <span id="frameStatus" class="pill">画面 -</span>
+          <span id="urlStatus" class="url" title="远端 URL">远端 URL 等待同步</span>
+          <span id="alertStatus" class="alert" role="alert"></span>
+        </footer>
+      </section>
+    </main>
+    <script src="app.js"></script>
+  </body>
 </html>

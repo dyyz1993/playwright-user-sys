@@ -96,6 +96,7 @@ describe('stream handler frame backpressure', () => {
   it('holds the frame ack until buffered data drains', async () => {
     const { cdpSession, websocket } = await setupStream('stream-backpressure-test');
     websocket.bufferedAmount = 2 * 1024 * 1024;
+    await new Promise((resolve) => setTimeout(resolve, 70));
     cdpSession.emit('Page.screencastFrame', { data: Buffer.from('new-frame').toString('base64'), sessionId: 88 });
 
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -105,6 +106,17 @@ describe('stream handler frame backpressure', () => {
     websocket.bufferedAmount = 0;
     await new Promise((resolve) => setTimeout(resolve, 120));
     expect(cdpSession.acks).toEqual([88]);
+    websocket.close();
+  });
+
+  it('throttles duplicate CDP frames to the configured stream rate', async () => {
+    const { cdpSession, websocket } = await setupStream('stream-backpressure-test');
+    cdpSession.emit('Page.screencastFrame', { data: Buffer.from('first').toString('base64'), sessionId: 1 });
+    cdpSession.emit('Page.screencastFrame', { data: Buffer.from('duplicate').toString('base64'), sessionId: 2 });
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(websocket.frames).toHaveLength(1);
+    expect(cdpSession.acks).toContain(2);
     websocket.close();
   });
 });
@@ -121,6 +133,23 @@ describe('stream adaptive quality', () => {
   afterEach(() => {
     dateNowMock.mockRestore();
     browserService.deleteSession('stream-adaptive-test');
+  });
+
+  it('treats a static zero-fps page as neutral and avoids screencast restarts', async () => {
+    const { cdpSession, websocket } = await setupStream('stream-adaptive-test');
+    (cdpSession.send as unknown as import('vitest').Mock).mockClear();
+    const stats = { fps: 0, kbps: 0, renderMs: 120, bufferedBytes: 512 * 1024 };
+
+    for (let report = 0; report < 4; report += 1) {
+      websocket.emit('message', Buffer.from(JSON.stringify({ type: 'streamStats', stats })));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      currentMs += 4001;
+    }
+
+    const starts = cdpSession.send.mock.calls.filter((call: unknown[]) => call[0] === 'Page.startScreencast');
+    expect(starts).toHaveLength(0);
+    expect(websocket.frames.some((frame) => String(frame).includes('"type":"streamAdapted"'))).toBe(false);
+    websocket.close();
   });
 
   it('degrades quality, resolution and frame interval from client stats', async () => {
@@ -173,8 +202,14 @@ describe('stream adaptive quality', () => {
     const recoveryStarts = (cdpSession.send as unknown as import('vitest').Mock).mock.calls.filter(
       (call: unknown[]) => call[0] === 'Page.startScreencast'
     );
-    const recoveryConfig = recoveryStarts.at(-1)?.[1] as { quality: number };
+    const recoveryConfig = recoveryStarts.at(-1)?.[1] as {
+      quality: number;
+      maxWidth: number;
+      maxHeight: number;
+      everyNthFrame: number;
+    };
     expect(recoveryConfig?.quality).toBe(56);
+    expect(recoveryConfig).toMatchObject({ maxWidth: 1280, maxHeight: 800, everyNthFrame: 2 });
     websocket.close();
   });
 });

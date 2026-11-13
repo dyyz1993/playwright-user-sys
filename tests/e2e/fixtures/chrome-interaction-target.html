@@ -20,6 +20,40 @@
     output { display: block; margin-top: 8px; min-height: 24px; color: #0f172a; }
     textarea { width: 620px; height: 90px; padding: 12px; border: 2px solid #059669; border-radius: 10px; }
     .log { margin-top: 8px; padding: 10px; border-radius: 8px; background: #e2e8f0; min-height: 24px; }
+    #keyMonitor {
+      position: fixed;
+      right: 20px;
+      bottom: 56px;
+      z-index: 20;
+      width: 290px;
+      padding: 10px;
+      border: 2px solid #7c3aed;
+      border-radius: 10px;
+      background: rgba(255,255,255,.96);
+      font-size: 13px;
+    }
+    #keyMonitor h2 { margin: 0 0 7px; font-size: 15px; }
+    #keyMonitor div { margin-bottom: 4px; }
+    .wasd { display: flex; gap: 5px; margin-top: 5px; }
+    .wasd span {
+      display: grid;
+      width: 32px;
+      height: 28px;
+      place-items: center;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      background: #fff;
+      font-weight: 700;
+    }
+    .wasd span.active { background: #7c3aed; color: #fff; }
+    #keyHistory {
+      max-height: 82px;
+      margin: 6px 0 0;
+      padding-left: 18px;
+      overflow: auto;
+      color: #475569;
+      font-size: 12px;
+    }
     #activity { position: fixed; right: 20px; bottom: 20px; width: 24px; height: 24px; border-radius: 50%; background: #2563eb; animation: keep-screencast-alive 0.5s linear infinite; }
     @keyframes keep-screencast-alive { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
   </style>
@@ -52,6 +86,15 @@
       <output id="copyLog">copy waiting</output>
     </section>
   </main>
+  <aside id="keyMonitor">
+    <h2>Key monitor</h2>
+    <div id="lastKey">last key waiting</div>
+    <div id="comboLog">combo waiting</div>
+    <div class="wasd">
+      <span id="key-w">W</span><span id="key-a">A</span><span id="key-s">S</span><span id="key-d">D</span>
+    </div>
+    <ol id="keyHistory"></ol>
+  </aside>
   <div id="activity" aria-hidden="true"></div>
   <script>
     document.addEventListener('click', function (event) {
@@ -106,6 +149,37 @@
     });
     document.querySelector('#copyArea').addEventListener('focus', function () {
       this.select();
+    });
+
+    var keyHistory = document.querySelector('#keyHistory');
+    function comboText(event) {
+      var parts = [];
+      if (event.ctrlKey) parts.push('Control');
+      if (event.shiftKey) parts.push('Shift');
+      if (event.altKey) parts.push('Alt');
+      if (event.metaKey) parts.push('Meta');
+      parts.push(event.key);
+      return parts.join('+');
+    }
+    function addKeyLog(event) {
+      var item = document.createElement('li');
+      item.textContent = event.type + ' ' + comboText(event) + ' code=' + event.code;
+      keyHistory.insertBefore(item, keyHistory.firstChild);
+      while (keyHistory.children.length > 12) keyHistory.removeChild(keyHistory.lastChild);
+    }
+    document.addEventListener('keydown', function (event) {
+      var key = event.key.toLowerCase();
+      if (['w', 'a', 's', 'd'].includes(key)) document.querySelector('#key-' + key).classList.add('active');
+      document.querySelector('#lastKey').textContent = 'last key ' + comboText(event);
+      if (event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) {
+        document.querySelector('#comboLog').textContent = 'combo ' + comboText(event);
+      }
+      addKeyLog(event);
+    });
+    document.addEventListener('keyup', function (event) {
+      var key = event.key.toLowerCase();
+      if (['w', 'a', 's', 'd'].includes(key)) document.querySelector('#key-' + key).classList.remove('active');
+      addKeyLog(event);
     });
   </script>
 </body>

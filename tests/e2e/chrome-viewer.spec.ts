@@ -11,6 +11,7 @@ type SentMessage = {
   key?: string;
   tabId?: string;
   ctrlKey?: boolean;
+  code?: string;
   data?: { url?: string; text?: string; value?: string };
   event?: { type?: string; data?: { value?: string; key?: string; ctrlKey?: boolean } };
   stats?: { fps?: number; kbps?: number; renderMs?: number; bufferedBytes?: number };
@@ -346,10 +347,19 @@ test.describe('Chrome style remote viewer', () => {
     await page.keyboard.press('Control+a');
     await page.keyboard.press('Control+v');
     await page.keyboard.press('F5');
+    await page.keyboard.press('Control+Alt+7');
     const messages = await sentMessages(page, '/events');
+    expect(messages.filter((message) => message.type === 'keydown')).toEqual([
+      expect.objectContaining({ data: expect.objectContaining({ key: 'a', code: 'KeyA' }) }),
+      expect.objectContaining({ data: expect.objectContaining({ key: '7', code: 'Digit7' }) }),
+    ]);
+    expect(messages.filter((message) => message.type === 'keyup')).toEqual([
+      expect.objectContaining({ data: expect.objectContaining({ key: 'a', code: 'KeyA' }) }),
+      expect.objectContaining({ data: expect.objectContaining({ key: '7', code: 'Digit7' }) }),
+    ]);
     expect(messages.filter((message) => message.type === 'event')).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ event: { type: 'input', data: { value: 'a' } } }),
+        expect.objectContaining({ event: { type: 'input', data: { value: 'b' } } }),
         expect.objectContaining({ event: { type: 'input', data: { value: 'b' } } }),
         expect.objectContaining({ event: { type: 'keyPress', data: { key: 'Enter' } } }),
         expect.objectContaining({ event: { type: 'keyPress', data: { key: 'Backspace' } } }),
@@ -442,6 +452,9 @@ test.describe('Chrome style remote viewer', () => {
     await page.locator('#pasteRemoteButton').click();
     await sendResponse(page, 'paste', { success: true, lengthAfter: 11 });
     await expect(page.locator('#clipboardStatus')).toContainText('粘贴成功');
+    await page.locator('#clipboardHistoryButton').click();
+    await expect(page.locator('#clipboardHistoryPanel')).toBeVisible();
+    await expect(page.locator('.clipboard-item').first()).toContainText('REMOTE TEXT');
   });
 
   test('controls zoom, sends heartbeats and exposes a clear reconnect state', async ({ browser }) => {

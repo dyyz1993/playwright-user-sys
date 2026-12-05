@@ -13,7 +13,13 @@ import { grpcAuthStartupWarnings, grpcServerInterceptors, withGrpcAuthMetadata }
 import { ConnectionManager } from './connection-manager.js';
 import { getDiskSpace, getLocalIpAddress } from './system-info.js';
 import { serviceImplementation } from './service-handlers.js';
-import type { RegisterRequest, RegisterResponse, MachineMessage, ManagerMessage } from '../../shared/types/grpc.js';
+import type {
+  RegisterRequest,
+  RegisterResponse,
+  MachineMessage,
+  ManagerMessage,
+  SessionCloseReason,
+} from '../../shared/types/grpc.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -88,8 +94,8 @@ export class GrpcClient extends EventEmitter {
       this.sendSessionStatus(sessionId, 'disconnected', duration);
     });
 
-    browserService.on('sessionClosed', (sessionId: string, duration: number) => {
-      this.sendSessionStatus(sessionId, 'closed', duration);
+    browserService.on('sessionClosed', (sessionId: string, duration: number, reason?: SessionCloseReason) => {
+      this.sendSessionStatus(sessionId, 'closed', duration, reason);
     });
 
     browserService.on('sessionScreenshot', (sessionId: string, screenshotUrl: string) => {
@@ -271,7 +277,8 @@ export class GrpcClient extends EventEmitter {
     }
   }
 
-  sendSessionStatus(sessionId: string, status: string, duration: number): void {
+  /** reason 只在机器主动回收（空闲超时 / 资源紧张）时带，普通关闭 / 断开 / 出错都没有 */
+  sendSessionStatus(sessionId: string, status: string, duration: number, reason?: SessionCloseReason): void {
     if (!this.connectionManager.isConnected()) {
       logger.warn(`无法发送会话状态更新，未连接到管理服务器`);
       return;
@@ -295,12 +302,14 @@ export class GrpcClient extends EventEmitter {
         }
       }
 
-      const message = {
+      // 没有原因时不要带 reason 键：管理端那边按「有没有这个字段」区分是不是主动回收
+      const message: MachineMessage = {
         machine_id: this.config.machineId,
         session_status: {
           session_id: sessionId,
           status: status,
           duration: finalDuration,
+          ...(reason ? { reason } : {}),
         },
       };
 
@@ -308,7 +317,9 @@ export class GrpcClient extends EventEmitter {
       if (writeResult === false) {
         logger.warn(`发送状态更新缓冲区已满，等待排空`);
       } else {
-        logger.info(`已发送会话状态更新 (sessionId: ${sessionId}, status: ${status}, duration: ${finalDuration}s)`);
+        logger.info(
+          `已发送会话状态更新 (sessionId: ${sessionId}, status: ${status}, duration: ${finalDuration}s${reason ? `, reason: ${reason}` : ''})`
+        );
       }
     } catch (error: unknown) {
       logger.error(`发送会话状态更新失败:`, error);

@@ -35,6 +35,8 @@ export interface SettleExpiredOptions {
   now?: Date;
   /** 是否通知机器关闭浏览器（默认 true）。机器端已自行关闭的场景传 false，避免重复关闭 */
   notifyMachine?: boolean;
+  /** 过期原因：写进会话行的 error_message 和 webhook payload（如 resource_pressure / connect_timeout） */
+  reason?: string;
 }
 
 /**
@@ -51,7 +53,11 @@ export async function settleExpiredSession(
 ): Promise<boolean> {
   const now = options.now ?? new Date();
 
-  const settled = await SessionModel.markExpired(session.id, options.duration ?? 0);
+  // 不传 reason 时保持原来的两参调用
+  const settled =
+    options.reason === undefined
+      ? await SessionModel.markExpired(session.id, options.duration ?? 0)
+      : await SessionModel.markExpired(session.id, options.duration ?? 0, options.reason);
 
   // 并发下已被其他流程结算为别的终态：不重复发事件
   if (!settled || settled.status !== SessionStatus.EXPIRED) {
@@ -72,6 +78,7 @@ export async function settleExpiredSession(
     session_id: session.id,
     duration: settled.duration ?? 0,
     expired_at: now,
+    ...(options.reason !== undefined ? { reason: options.reason } : {}),
   });
 
   return true;
@@ -101,7 +108,8 @@ export async function expireUnconnectedSessions(options: ExpireOptions = {}): Pr
 
   for (const session of sessions) {
     try {
-      const settleOptions: SettleExpiredOptions = { now };
+      // 原因写进 error_message：区分「创建后一直没接入」和「空闲被回收」等其它过期
+      const settleOptions: SettleExpiredOptions = { now, reason: 'connect_timeout' };
       if (toEpochMs(session.start_time) === null) {
         // 行里没有 start_time（启动成功后还没来得及写）：按创建时间算已占用时长，
         // 否则 markExpired 推算不出来，会把时长和点数记成 0

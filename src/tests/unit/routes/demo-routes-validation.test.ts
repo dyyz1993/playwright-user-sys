@@ -143,5 +143,27 @@ describe('demo.routes - 路由级（app.inject）', () => {
       expect(res.statusCode).toBe(201);
       expect(mockCreateSession).toHaveBeenCalledWith('127.0.0.1');
     });
+
+    it('所有机器满员 / 都过载（issue #100）→ 按「人数较多」处理：503 + Retry-After', async () => {
+      for (const name of ['NoCapacityError', 'AllMachinesOverloadedError']) {
+        vi.clearAllMocks();
+        mockCreateSession.mockRejectedValue(Object.assign(new Error('capacity'), { name, retryAfterMs: 30000 }));
+
+        const res = await app.inject({ method: 'POST', url: '/api/demo/session' });
+
+        expect(res.statusCode, name).toBe(503);
+        expect(res.headers['retry-after'], name).toBe('30');
+        expect(res.json()).toEqual({ success: false, error: 'capacity' });
+      }
+    });
+
+    it('其它错误仍然回 500、不带 Retry-After（不回归）', async () => {
+      mockCreateSession.mockRejectedValue(new Error('boom'));
+
+      const res = await app.inject({ method: 'POST', url: '/api/demo/session' });
+
+      expect(res.statusCode).toBe(500);
+      expect(res.headers['retry-after']).toBeUndefined();
+    });
   });
 });

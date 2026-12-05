@@ -139,6 +139,7 @@ curl -H "Authorization: Bearer <TOKEN>" \
 列表接口的 `page` / `limit` / `sort` / `order` 不合法时回落默认值（不报错）；`status` 参数目前不生效（model 不支持按状态过滤）。
 `upload-url` 的 `downloadTimeout` 限定 1000~600000 毫秒，缺省 60000。
 `screenshot` 会先让 machine 现截一张图（最多等 3 秒）再返回；触发实时截图失败时不影响返回已有的截图，会话从没有过截图则返回 404。
+会话结束的原因：客户端连续 `SESSION_ACTIVITY_TIMEOUT` 没有发来任何数据消息、或者资源紧张时被提前回收的会话，状态是 `expired`，详情里的 `error_message` 写着原因（`idle_timeout` / `resource_pressure`）；之后拿这个 `sessionId` 连 WebSocket 会返回 410，需要重新创建会话。
 
 #### 创建会话
 
@@ -207,6 +208,29 @@ Content-Type: application/json
   }
 }
 ```
+
+**暂时不可用（`503`）：** 下面几种情况回 `503` 并带 `Retry-After` 响应头（单位秒），表示等一会儿重试就行，不是请求写错了：
+
+| 场景 | `error` 文案 | `Retry-After` |
+|------|-------------|---------------|
+| 所有机器的并发槽都已满，且没有可回收的空闲会话 | `所有机器并发已满，请稍后再试` | `30` |
+| 当前没有在线的机器 | `当前没有在线的机器，请稍后再试` | `30` |
+| 有容量的机器 CPU 或内存压力全部超过阈值 | `所有 N 台有容量的机器都过载，请稍后再试: <机器和原因>` | `30` |
+| 所有机器都在启动失败熔断冷却中 | `所有机器都在启动失败熔断冷却中，约 N 秒后重试` | 距最早一台冷却结束的秒数 |
+
+```http
+HTTP/1.1 503 Service Unavailable
+Retry-After: 30
+```
+
+```json
+{
+  "success": false,
+  "error": "所有机器并发已满，请稍后再试"
+}
+```
+
+并发槽全满时，服务端会先尝试回收 1 个空闲会话（客户端连续 `SESSION_IDLE_RECLAIM_MIN_MS` 没有发来任何数据消息的会话，空闲最久的先来）再放行，回收不到才回 503；正在使用的会话不会被回收。过载拒绝和提前回收的开关见[环境变量](../deploy/environment-variables.md)。
 
 #### 释放会话
 

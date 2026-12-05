@@ -57,8 +57,23 @@ export const machineEnvSchema = z.object({
   SESSION_TIMEOUT: positiveIntSchema.default(300000),
   HEARTBEAT_INTERVAL: positiveIntSchema.default(30000),
   DISCONNECTION_TIMEOUT: positiveIntSchema.default(10000),
+  /**
+   * 空闲巡检间隔（毫秒），默认 3000：每隔这么久检查一遍已连接会话有没有到 SESSION_ACTIVITY_TIMEOUT
+   */
   ACTIVITY_REPORT_INTERVAL: positiveIntSchema.default(3000),
-  SESSION_ACTIVITY_TIMEOUT: positiveIntSchema.default(10000),
+  /**
+   * 已连接的会话，客户端连续多久没有发来任何数据消息就回收（毫秒），默认 30 分钟；0 = 关闭空闲回收。
+   * ping / pong / close 这类控制帧不算活动（Python websockets 等客户端默认每 20 秒 ping 一次，脚本挂住时也一直「看起来活跃」）。
+   *
+   * 2026-12 之前这个变量并不生效：原始 CDP 代理连接上有一个每秒无条件刷新活动时间的定时器，
+   * 所以 10 秒的旧默认值从没起过作用；默认值直接取 compose / .env.example 的部署配置一直在用的 30 分钟（#99）。
+   */
+  SESSION_ACTIVITY_TIMEOUT: unsetIfBlank(z.coerce.number().int().min(0).default(1_800_000)),
+  /**
+   * 提前回收（#100，资源紧张时管理端通过 gRPC ReclaimIdleSessions 发起）要求的最小空闲时长（毫秒），默认 5 分钟。
+   * gRPC 端口没配密钥时没有鉴权：这个下限保证刚停顿几秒的会话不会被回收，管理端传来的阈值只能比它长。
+   */
+  SESSION_IDLE_RECLAIM_MIN_MS: positiveIntSchema.default(300_000),
 
   // ---- 身份与连接 ----
   /** 数据目录, 默认 <cwd>/data */
@@ -123,7 +138,10 @@ export interface MachineConfig {
   heartbeatInterval: number;
   disconnectionTimeout: number;
   activityReportInterval: number;
+  /** 已连接会话的空闲回收阈值（毫秒），<= 0 = 关闭 */
   sessionActivityTimeout: number;
+  /** 提前回收的最小空闲时长（毫秒） */
+  sessionIdleReclaimMinMs: number;
   dataDir: string;
   tempDir: string;
 }
@@ -158,6 +176,8 @@ export function loadConfig(): MachineConfig {
     activityReportInterval: machineEnv.ACTIVITY_REPORT_INTERVAL,
 
     sessionActivityTimeout: machineEnv.SESSION_ACTIVITY_TIMEOUT,
+
+    sessionIdleReclaimMinMs: machineEnv.SESSION_IDLE_RECLAIM_MIN_MS,
 
     dataDir: dataDir,
 

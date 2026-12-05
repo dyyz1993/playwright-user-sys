@@ -5,7 +5,7 @@ import { ConnectionCommands } from '../../../../services/machine-grpc/connection
 import type { ConnectionPool } from '../../../../services/machine-grpc/connection-pool.js';
 
 /**
- * manager → machine 的 6 个 gRPC 调用：配置了 GRPC_AUTH_SECRET 时每次调用都带 x-grpc-auth，
+ * manager → machine 的 7 个 gRPC 调用：配置了 GRPC_AUTH_SECRET 时每次调用都带 x-grpc-auth，
  * 且原有的 machine_id 不受影响；未配置时不带这个键。
  */
 
@@ -29,6 +29,7 @@ function createFakeClient(record: Map<string, CallArgs>): FakeClient {
     TransferFile: respond('TransferFile', { session_id: 's1', success: true }),
     DownloadAndInjectFile: respond('DownloadAndInjectFile', { session_id: 's1', success: true }),
     InjectFile: respond('InjectFile', { session_id: 's1', success: true }),
+    ReclaimIdleSessions: respond('ReclaimIdleSessions', { reclaimed_session_ids: [], skipped: 0 }),
   };
 }
 
@@ -51,6 +52,7 @@ async function invokeAll(pool: ConnectionPool, record: Map<string, CallArgs>) {
     url: 'https://example.com/a.pdf',
     selector: 'input',
   });
+  await commands.reclaimIdleSessions('machine-1', { minIdleMs: 1000, maxCount: 1 });
   await commands.injectFile('machine-1', { sessionId: 's1', machineFilePath: '/tmp/a.pdf', selector: 'input' });
 
   const metadataByMethod = new Map<string, grpc.Metadata>();
@@ -69,6 +71,7 @@ const METHODS = [
   'TransferFile',
   'DownloadAndInjectFile',
   'InjectFile',
+  'ReclaimIdleSessions',
 ];
 
 describe('ConnectionCommands: gRPC 鉴权元数据（manager → machine）', () => {
@@ -86,7 +89,7 @@ describe('ConnectionCommands: gRPC 鉴权元数据（manager → machine）', ()
     }
   });
 
-  it('未配置密钥：6 个调用都不带 x-grpc-auth，machine_id 照旧', async () => {
+  it('未配置密钥：7 个调用都不带 x-grpc-auth，machine_id 照旧', async () => {
     const record = new Map<string, CallArgs>();
     const metadataByMethod = await invokeAll(createPool(createFakeClient(record)), record);
 
@@ -97,7 +100,7 @@ describe('ConnectionCommands: gRPC 鉴权元数据（manager → machine）', ()
     }
   });
 
-  it('配置密钥：6 个调用每次都带 x-grpc-auth 且值正确，machine_id 还在', async () => {
+  it('配置密钥：7 个调用每次都带 x-grpc-auth 且值正确，machine_id 还在', async () => {
     process.env.GRPC_AUTH_SECRET = SECRET;
     const record = new Map<string, CallArgs>();
     const metadataByMethod = await invokeAll(createPool(createFakeClient(record)), record);

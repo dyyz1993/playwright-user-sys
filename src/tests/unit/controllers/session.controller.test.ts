@@ -9,6 +9,14 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { UserRole, SessionStatus } from '../../../shared/types/index.js';
 
+/** session.service / machine.model 在本文件里是全量 mock，拿不到真实的错误类；
+ * 管理端按「错误类名 + retryAfterMs」识别这类错误（见 utils/response.ts 的 getCapacityRetryAfterMs），
+ * 真实错误类的形状由 session.service / machine.model 自己的测试保证。
+ */
+function capacityError(name: string, message: string, retryAfterMs: number): Error {
+  return Object.assign(new Error(message), { name, retryAfterMs });
+}
+
 // Mock 所有依赖
 vi.mock('../../../models/session/index.js', () => ({
   SessionModel: {
@@ -46,23 +54,35 @@ vi.mock('../../../services/machine-grpc/index.js', () => ({
   },
 }));
 
-vi.mock('../../../utils/response.js', () => ({
-  sendSuccess: vi.fn((reply, _data, _message, _statusCode) => {
-    reply.status = vi.fn().mockReturnValue(reply);
-    reply.send = vi.fn().mockReturnValue(reply);
-    return reply;
-  }),
-  sendError: vi.fn((reply, _message, _statusCode) => {
-    reply.status = vi.fn().mockReturnValue(reply);
-    reply.send = vi.fn().mockReturnValue(reply);
-    return reply;
-  }),
-  sendCreated: vi.fn((reply, _data, _message) => {
-    reply.status = vi.fn().mockReturnValue(reply);
-    reply.send = vi.fn().mockReturnValue(reply);
-    return reply;
-  }),
-}));
+vi.mock('../../../utils/response.js', async (importOriginal) => {
+  // 容量类错误的识别用真实实现（按错误类名 + retryAfterMs）
+  const actual = await importOriginal<typeof import('../../../utils/response.js')>();
+  return {
+    getCapacityRetryAfterMs: actual.getCapacityRetryAfterMs,
+    sendSuccess: vi.fn((reply, _data, _message, _statusCode) => {
+      reply.status = vi.fn().mockReturnValue(reply);
+      reply.send = vi.fn().mockReturnValue(reply);
+      return reply;
+    }),
+    sendError,
+    sendCreated: vi.fn((reply, _data, _message) => {
+      reply.status = vi.fn().mockReturnValue(reply);
+      reply.send = vi.fn().mockReturnValue(reply);
+      return reply;
+    }),
+    // 和真实实现保持同样的行为：先写 Retry-After 头，再走 sendError(reply, message, 503)
+    sendServiceUnavailable: vi.fn((reply, message, retryAfterMs) => {
+      reply.header = vi.fn().mockReturnValue(reply);
+      reply.header('Retry-After', actual.toRetryAfterSeconds(retryAfterMs));
+      reply.status = vi.fn().mockReturnValue(reply);
+      reply.send = vi.fn().mockReturnValue(reply);
+      sendError(reply, message, 503);
+      return reply;
+    }),
+  };
+});
+
+const sendError = vi.hoisted(() => vi.fn());
 
 vi.mock('../../../utils/webhook.js', () => ({
   createWebhookEvent: vi.fn(),
@@ -292,6 +312,50 @@ describe('SessionController', () => {
     await createSession(request as unknown as Record<string, unknown>, reply as unknown as Record<string, unknown>);
 
     expect(sendError).toHaveBeenCalledWith(reply, '所有机器都在启动失败熔断冷却中，约 12 秒后重试', 503);
+    // 只有文案、没有结构化重试时间：按默认 30 秒回
+    expect(reply.header).toHaveBeenCalledWith('Retry-After', '30');
+  });
+
+  /** 三种「暂时不可用」都要回 503 + Retry-After（秒，向上取整） */
+  async function createAndCatch(error: Error) {
+    vi.mocked(createBrowserSession).mockRejectedValue(error);
+
+    const { createSession } = await import('../../../controllers/session.controller.js');
+    const reply = { code: vi.fn(), send: vi.fn() };
+    const request = {
+      user: { id: 1, role: UserRole.USER },
+      body: {},
+      log: { info: vi.fn(), error: vi.fn() },
+    };
+
+    await createSession(request as unknown as Record<string, unknown>, reply as unknown as Record<string, unknown>);
+
+    return reply;
+  }
+
+  it('所有机器并发已满（NoCapacityError）时回 503 + Retry-After: 30', async () => {
+    const reply = await createAndCatch(capacityError('NoCapacityError', '所有机器并发已满，请稍后再试', 30000));
+
+    expect(sendError).toHaveBeenCalledWith(reply, '所有机器并发已满，请稍后再试', 503);
+    expect(reply.header).toHaveBeenCalledWith('Retry-After', '30');
+  });
+
+  it('所有候选机器都过载（AllMachinesOverloadedError）时回 503 + Retry-After: 30', async () => {
+    const reply = await createAndCatch(
+      capacityError('AllMachinesOverloadedError', '所有 1 台有容量的机器都过载', 30000)
+    );
+
+    expect(sendError).toHaveBeenCalledWith(reply, expect.stringContaining('都过载'), 503);
+    expect(reply.header).toHaveBeenCalledWith('Retry-After', '30');
+  });
+
+  it('AllMachinesTrippedError 实例按它自己的 retryAfterMs 回 Retry-After（向上取整）', async () => {
+    const reply = await createAndCatch(
+      capacityError('AllMachinesTrippedError', '所有机器都在启动失败熔断冷却中，约 13 秒后重试', 12001)
+    );
+
+    expect(sendError).toHaveBeenCalledWith(reply, expect.stringContaining('约 13 秒后重试'), 503);
+    expect(reply.header).toHaveBeenCalledWith('Retry-After', '13');
   });
 
   // ========================================

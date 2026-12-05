@@ -15,6 +15,11 @@ vi.mock('../../../utils/webhook.js', () => ({
   createWebhookEvent: vi.fn().mockResolvedValue(undefined),
 }));
 
+// ME-16 用真实的 settleExpiredSession：机器连接换成假件（那个用例不通知机器）
+vi.mock('../../../services/machine-grpc/index.js', () => ({
+  connectionManager: { isConnected: vi.fn().mockReturnValue(false), closeBrowser: vi.fn() },
+}));
+
 describe('SessionModel.markExpired', () => {
   let testUser: { id: number; credits: number };
   let testMachine: { id: string };
@@ -154,11 +159,14 @@ describe('SessionModel.markExpired', () => {
   it('ME-07: 会话没有机器时不操作 machines 表', async () => {
     const session = await createSession({ machine_id: null });
 
-    await expect(SessionModel.markExpired(session.id, 600)).resolves.toBeTruthy();
-    expect((await SessionModel.markExpired(session.id, 600))?.status).toBe(SessionStatus.EXPIRED);
+    const updated = await SessionModel.markExpired(session.id, 600);
+
+    expect(updated?.status).toBe(SessionStatus.EXPIRED);
+    const machine = await db('machines').where({ id: testMachine.id }).first();
+    expect(machine.instance_count).toBe(0);
   });
 
-  it('ME-08: 终态守卫：已是 expired 的会话重复调用幂等（不扣费、不写流水、不递减）', async () => {
+  it('ME-08: 终态守卫：已是 expired 的会话重复调用幂等（不扣费、不写流水、不递减），并返回 null', async () => {
     const session = await createSession();
     await SessionModel.markExpired(session.id, 600);
     const creditsAfterFirst = await getUserCredits();
@@ -166,10 +174,41 @@ describe('SessionModel.markExpired', () => {
     const second = await SessionModel.markExpired(session.id, 600);
     const third = await SessionModel.markExpired(session.id, 900);
 
-    expect(second?.status).toBe(SessionStatus.EXPIRED);
-    expect(third?.duration).toBe(600);
+    // 没有真的结算就不返回会话：否则调用方会把上一次的结果当成「这次结算的」
+    expect(second).toBeNull();
+    expect(third).toBeNull();
+    const row = await reloadSession(session.id);
+    expect(row.status).toBe(SessionStatus.EXPIRED);
+    expect(row.duration).toBe(600);
     expect(await getUserCredits()).toBe(creditsAfterFirst);
     expect(await db('credit_history').where({ user_id: testUser.id })).toHaveLength(1);
+  });
+
+  it('ME-16: 同一个会话被两条路径重复上报时只结算一次、事件只发一次（提前回收的流消息 + RPC 响应）', async () => {
+    // 真实的 settleExpiredSession + 真实的 markExpired
+    const { createWebhookEvent } = await import('../../../utils/webhook.js');
+    vi.mocked(createWebhookEvent).mockClear();
+    const { settleExpiredSession } = await import('../../../services/session-timeout.service.js');
+    const session = await createSession();
+    const target = { id: session.id, user_id: testUser.id, machine_id: testMachine.id };
+
+    const first = await settleExpiredSession(target, {
+      duration: 600,
+      notifyMachine: false,
+      reason: 'resource_pressure',
+    });
+    // 机器端的流消息和回收 RPC 的响应各上报一次，谁先到不确定
+    const second = await settleExpiredSession(target, {
+      duration: 600,
+      notifyMachine: false,
+      reason: 'resource_pressure',
+    });
+
+    expect(first).toBe(true);
+    expect(second).toBe(false);
+    expect(createWebhookEvent).toHaveBeenCalledTimes(1);
+    expect(await db('credit_history').where({ user_id: testUser.id })).toHaveLength(1);
+    expect((await reloadSession(session.id)).status).toBe(SessionStatus.EXPIRED);
   });
 
   // 注：当前表结构 status 枚举只有 created/connected/disconnected/expired/error，completed 落不了库，这里只测能落库的终态
@@ -182,7 +221,11 @@ describe('SessionModel.markExpired', () => {
 
     const result = await SessionModel.markExpired(session.id, 600);
 
-    expect(result?.status).toBe(status);
+    // 别的终态同样不算这次结算的
+    expect(result).toBeNull();
+    const row = await reloadSession(session.id);
+    expect(row.status).toBe(status);
+    expect(row.end_time).toBeTruthy();
     expect(await getUserCredits()).toBe(100);
     expect(await db('credit_history').where({ user_id: testUser.id })).toHaveLength(0);
     const machine = await db('machines').where({ id: testMachine.id }).first();
@@ -202,6 +245,38 @@ describe('SessionModel.markExpired', () => {
   it('ME-11: 会话不存在时返回 null', async () => {
     expect(await SessionModel.markExpired('nonexistent-id', 600)).toBeNull();
     expect(await getUserCredits()).toBe(100);
+  });
+
+  it('ME-13: 传 reason 时写入 error_message（给用户 / 管理员看为什么过期）', async () => {
+    const session = await createSession();
+
+    await SessionModel.markExpired(session.id, 600, 'resource_pressure');
+
+    const row = await reloadSession(session.id);
+    expect(row.status).toBe('expired');
+    expect(row.error_message).toBe('resource_pressure');
+  });
+
+  it('ME-14: 不传 reason 时不动 error_message（行为与之前一致）', async () => {
+    const session = await createSession();
+    await db('sessions').where({ id: session.id }).update({ error_message: '之前写下的原因' });
+
+    await SessionModel.markExpired(session.id, 600);
+
+    const row = await reloadSession(session.id);
+    expect(row.status).toBe('expired');
+    expect(row.error_message).toBe('之前写下的原因');
+  });
+
+  it('ME-15: 已是终态的会话即使带 reason 也不改 error_message', async () => {
+    const session = await createSession();
+    await SessionModel.markExpired(session.id, 600);
+
+    await SessionModel.markExpired(session.id, 900, 'resource_pressure');
+
+    const row = await reloadSession(session.id);
+    expect(row.error_message).toBeNull();
+    expect(row.duration).toBe(600);
   });
 
   it('ME-12: 负数持续时间重置为 0', async () => {

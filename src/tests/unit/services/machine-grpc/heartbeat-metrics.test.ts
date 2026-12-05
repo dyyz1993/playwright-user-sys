@@ -11,6 +11,8 @@ vi.mock('../../../../models/machine.model.js', () => ({
     update: vi.fn().mockResolvedValue(null),
     syncInstanceCount: vi.fn().mockResolvedValue(false),
   },
+  // 模块级导出：心跳末尾的过载回收判断会调它，返回空串 = 不过载
+  describeMetricOverload: vi.fn(() => ''),
 }));
 
 // touchMachineHeartbeat（心跳先写内存，防数据库卡顿误判离线）在指标落库之前执行，给个空实现

@@ -1,6 +1,6 @@
 /**
  * MachineModel.findAvailable 负载感知用例
- * 验证分配会话时会避开 CPU / 内存过载的机器，且不会因为负载保护拒绝服务
+ * 验证分配会话时会避开 CPU / 内存过载的机器（全部过载时默认拒绝，见 machine-find-available-overloaded.test.ts）
  */
 import { describe, it, expect, beforeEach, beforeAll, vi } from 'vitest';
 import { db, initDatabase } from '../../../config/database.js';
@@ -99,7 +99,9 @@ describe('MachineModel.findAvailable - 负载感知', () => {
     expect(available?.id).toBe('machine-002');
   });
 
-  it('所有机器都过载时仍返回一台（回退）并打 warn', async () => {
+  // issue #100：默认改成拒绝（见 machine-find-available-overloaded.test.ts），这里只保留
+  // 「开关关时回退到旧行为」这一条
+  it('所有机器都过载、开关关闭时仍返回一台（回退）并打 warn', async () => {
     vi.mocked(
       (await import('../../../services/machine-grpc/index.js')).connectionManager.getAllConnectedMachines
     ).mockReturnValue(['machine-001', 'machine-002']);
@@ -107,7 +109,7 @@ describe('MachineModel.findAvailable - 负载感知', () => {
     await seedMachine('machine-002', { memory: 97, instanceCount: 0 });
     const { logger } = await import('@shared/utils/logger.js');
 
-    const available = await MachineModel.findAvailable(options);
+    const available = await MachineModel.findAvailable({ ...options, rejectWhenOverloaded: false });
 
     expect(available?.id).toBe('machine-002');
     expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(expect.stringContaining('所有 2 台有容量的机器'));

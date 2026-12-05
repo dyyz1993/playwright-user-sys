@@ -46,6 +46,12 @@ services:
       - SESSION_CONNECT_TIMEOUT_MS=${SESSION_CONNECT_TIMEOUT_MS:-300000}
       - MACHINE_CPU_OVERLOAD_THRESHOLD=${MACHINE_CPU_OVERLOAD_THRESHOLD:-85}
       - MACHINE_MEMORY_OVERLOAD_THRESHOLD=${MACHINE_MEMORY_OVERLOAD_THRESHOLD:-90}
+      # 所有有容量的机器都过载时：拒绝新会话（503）。false = 回退为按实例数分配（旧行为）
+      - MACHINE_REJECT_WHEN_OVERLOADED=${MACHINE_REJECT_WHEN_OVERLOADED:-true}
+      # 资源紧张时提前回收空闲会话：并发槽全满时先回收 1 个再放行；机器持续过载时每条心跳回收 1 个。false = 不做
+      - MACHINE_RECLAIM_IDLE_UNDER_PRESSURE=${MACHINE_RECLAIM_IDLE_UNDER_PRESSURE:-true}
+      # 提前回收要求的空闲时长（毫秒），和 machine 侧配同一个值（machine 侧是下限）
+      - SESSION_IDLE_RECLAIM_MIN_MS=${SESSION_IDLE_RECLAIM_MIN_MS:-300000}
       - MACHINE_BREAKER_FAILURE_THRESHOLD=${MACHINE_BREAKER_FAILURE_THRESHOLD:-1}
       - MACHINE_BREAKER_COOLDOWN_MS=${MACHINE_BREAKER_COOLDOWN_MS:-60000}
       - MACHINE_BREAKER_MAX_COOLDOWN_MS=${MACHINE_BREAKER_MAX_COOLDOWN_MS:-600000}
@@ -102,8 +108,11 @@ services:
       - JWT_SECRET=${JWT_SECRET}
       - ADMIN_PASSWORD=${ADMIN_PASSWORD}
       # 代码默认值只有 10s：不显式配置，客户端一断开会话立刻被回收，表现为"反复掉线"。
+      # SESSION_ACTIVITY_TIMEOUT：已连接的会话，客户端连续这么久没发来任何数据消息就回收（ping/pong 不算活动，0 = 关闭）。
       - SESSION_ACTIVITY_TIMEOUT=${SESSION_ACTIVITY_TIMEOUT:-1800000}
       - DISCONNECTION_TIMEOUT=${DISCONNECTION_TIMEOUT:-600000}
+      # 提前回收空闲会话（资源紧张时）的最小空闲时长（毫秒），是管理端那个值的下限
+      - SESSION_IDLE_RECLAIM_MIN_MS=${SESSION_IDLE_RECLAIM_MIN_MS:-300000}
       - HEARTBEAT_INTERVAL=${HEARTBEAT_INTERVAL}
       - CHROME_BIN=/opt/google/chrome/chromium
       - CHROME_PATH=/opt/google/chrome/chromium
@@ -158,8 +167,11 @@ services:
       - JWT_SECRET=${JWT_SECRET}
       - ADMIN_PASSWORD=${ADMIN_PASSWORD}
       # 代码默认值只有 10s：不显式配置，客户端一断开会话立刻被回收，表现为"反复掉线"。
+      # SESSION_ACTIVITY_TIMEOUT：已连接的会话，客户端连续这么久没发来任何数据消息就回收（ping/pong 不算活动，0 = 关闭）。
       - SESSION_ACTIVITY_TIMEOUT=${SESSION_ACTIVITY_TIMEOUT:-1800000}
       - DISCONNECTION_TIMEOUT=${DISCONNECTION_TIMEOUT:-600000}
+      # 提前回收空闲会话（资源紧张时）的最小空闲时长（毫秒），是管理端那个值的下限
+      - SESSION_IDLE_RECLAIM_MIN_MS=${SESSION_IDLE_RECLAIM_MIN_MS:-300000}
       - HEARTBEAT_INTERVAL=${HEARTBEAT_INTERVAL}
       - CHROME_BIN=/opt/google/chrome/chromium
       - CHROME_PATH=/opt/google/chrome/chromium

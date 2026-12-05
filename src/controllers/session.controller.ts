@@ -5,7 +5,15 @@ import fs from 'fs/promises';
 import http from 'http';
 import { SessionModel } from '../models/session/index.js';
 import { UserModel } from '../models/user.model.js';
-import { sendSuccess, sendError, sendCreated, getSafeErrorMessage, logAndSendError } from '../utils/response.js';
+import {
+  sendSuccess,
+  sendError,
+  sendServiceUnavailable,
+  getCapacityRetryAfterMs,
+  sendCreated,
+  getSafeErrorMessage,
+  logAndSendError,
+} from '../utils/response.js';
 import { SessionStatus, SessionCreateOptions, WebhookEventType } from '@shared/types/index.js';
 import { createWebhookEvent } from '../utils/webhook.js';
 import {
@@ -103,9 +111,14 @@ export async function createSession(request: FastifyRequest, reply: FastifyReply
         return sendError(reply, errMsg, 400);
       }
 
-      // 所有机器都在启动失败熔断冷却：是暂时不可用而不是服务器出错，带上可重试时间回 503
+      // 所有机器并发已满 / 全部过载 / 都在启动失败熔断冷却：是暂时不可用而不是服务器出错，
+      // 带上可重试时间回 503（issue #100）
+      const retryAfterMs = getCapacityRetryAfterMs(serviceError);
+      if (retryAfterMs !== null) {
+        return sendServiceUnavailable(reply, errMsg, retryAfterMs);
+      }
       if (errMsg.includes('所有机器都在启动失败熔断冷却中')) {
-        return sendError(reply, errMsg, 503);
+        return sendServiceUnavailable(reply, errMsg);
       }
 
       return sendError(reply, '启动浏览器实例失败: ' + errMsg, 500);

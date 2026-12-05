@@ -9,10 +9,21 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { SessionStatus, WebhookEventType } from '../../../shared/types/index.js';
 
+/** machine.model 在本文件里是全量 mock：findAvailable 抛出的两个错误按真实错误类的形状自己造 */
+function capacityErrorFromModel(
+  name: 'AllMachinesOverloadedError' | 'AllMachinesTrippedError',
+  message: string,
+  retryAfterMs: number
+): Error {
+  return Object.assign(new Error(message), { name, retryAfterMs });
+}
+
 // Shared mock for connectionManager - used by both mock registrations
 const mockConnectionManager = {
   launchBrowser: vi.fn(),
   closeBrowser: vi.fn(),
+  // 选不到机器时用来区分「没有在线的机器」和「并发槽全满」
+  getAllConnectedMachines: vi.fn(() => ['machine-1']),
 };
 
 // Shared mock for 启动失败熔断器 - 验证 createBrowserSession 会按启动结果记账
@@ -53,8 +64,10 @@ vi.mock('../../../models/machine.model.js', () => ({
   },
 }));
 
-vi.mock('../../../services/machine-grpc/index.js', () => ({
-  connectionManager: mockConnectionManager,
+// 资源紧张时回收空闲会话（issue #100）：这里只验证 createBrowserSession 什么时候调它
+const mockReclaimIdleSessionForCapacity = vi.fn();
+vi.mock('../../../services/session-reclaim.service.js', () => ({
+  reclaimIdleSessionForCapacity: mockReclaimIdleSessionForCapacity,
 }));
 
 vi.mock('../../../services/machine-grpc/index.js', () => ({
@@ -133,8 +146,10 @@ vi.mock('../../../utils/webhook.js', () => ({
 
 vi.mock('../../../config/env.js', () => ({
   env: {
+    PUBLIC_MANAGER_URL: '',
     PUBLIC_MACHINE_ENDPOINT: '',
     MAX_SESSIONS_PER_USER: 5,
+    MACHINE_RECLAIM_IDLE_UNDER_PRESSURE: 'true',
   },
 }));
 
@@ -151,6 +166,14 @@ describe('SessionService', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    // clearAllMocks 不会清掉上一条用例没消费完的一次性返回值 / 抛错，这里重置，避免串到后面
+    mockMachineBreaker.recordLaunchFailure.mockReset();
+    mockMachineBreaker.recordLaunchSuccess.mockReset();
+    const machineModuleForReset = await import('../../../models/machine.model.js');
+    vi.mocked(machineModuleForReset.MachineModel.findAvailable).mockReset();
+    // 默认有在线机器；「没有在线机器」的用例自己改成空
+    mockConnectionManager.getAllConnectedMachines.mockReset();
+    mockConnectionManager.getAllConnectedMachines.mockReturnValue(['machine-1']);
 
     const module = await import('../../../services/session.service.js');
     createBrowserSession = module.createBrowserSession;
@@ -162,6 +185,8 @@ describe('SessionService', () => {
 
     const sessionModule = await import('../../../models/session/index.js');
     SessionModel = sessionModule.SessionModel;
+    mockReclaimIdleSessionForCapacity.mockReset();
+    mockReclaimIdleSessionForCapacity.mockResolvedValue([]);
 
     const machineModule = await import('../../../models/machine.model.js');
     MachineModel = machineModule.MachineModel;
@@ -302,12 +327,156 @@ describe('SessionService', () => {
   // ========================================
   // SS-04: 创建会话 - 无可用机器
   // ========================================
-  it('没有可用机器时应该抛出错误', async () => {
+  // issue #100：没有可用机器 → 先尝试回收 1 个空闲会话；回收不到才拒绝（NoCapacityError）
+  it('没有可用机器、也回收不到空闲会话时抛 NoCapacityError', async () => {
     vi.mocked(MachineModel.findAvailable).mockResolvedValue(null);
+    mockReclaimIdleSessionForCapacity.mockResolvedValue([]);
 
-    await expect(createBrowserSession(1, {})).rejects.toThrow('当前没有可用的实例机器');
+    await expect(createBrowserSession(1, {})).rejects.toThrow('所有机器并发已满');
 
     expect(db.transaction).not.toHaveBeenCalled();
+  });
+
+  /** 让「满员 → 回收 1 个 → 再选机器」这条路径能走到启动浏览器那一步 */
+  function arrangeReclaimThenAvailable(machine = { id: 'machine-001', ip: '192.168.1.1', proxyPort: 8082 }) {
+    vi.mocked(MachineModel.findAvailable)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(machine as never);
+    mockReclaimIdleSessionForCapacity.mockResolvedValue(['sess-idle']);
+    const trx = createCreateSessionTrx(100);
+    vi.mocked(db.transaction).mockImplementation(async (fn: Function) => fn(trx));
+    vi.mocked(connectionManager.launchBrowser).mockResolvedValue({ port: 3000, browser_ws_endpoint: 'ws://x' });
+    vi.mocked(SessionModel.update).mockResolvedValue({});
+    vi.mocked(createWebhookEvent).mockResolvedValue(undefined);
+    return trx;
+  }
+
+  it('SS-04b: 机器全部满员时先回收 1 个空闲会话，再选一次机器并照常创建', async () => {
+    arrangeReclaimThenAvailable();
+
+    const result = await createBrowserSession(1, {});
+
+    expect(mockReclaimIdleSessionForCapacity).toHaveBeenCalledTimes(1);
+    expect(MachineModel.findAvailable).toHaveBeenCalledTimes(2);
+    expect(result.sessionId).toBe('session-001');
+    expect(result.machineId).toBe('machine-001');
+    expect(connectionManager.launchBrowser).toHaveBeenCalledWith('machine-001', 'session-001', expect.any(Object));
+  });
+
+  it('SS-04c: 第一次就选到机器时不触发回收', async () => {
+    vi.mocked(MachineModel.findAvailable).mockResolvedValue({ id: 'machine-001', ip: '192.168.1.1', proxyPort: 8082 });
+    const trx = createCreateSessionTrx(100);
+    vi.mocked(db.transaction).mockImplementation(async (fn: Function) => fn(trx));
+    vi.mocked(connectionManager.launchBrowser).mockResolvedValue({ port: 3000, browser_ws_endpoint: 'ws://x' });
+    vi.mocked(SessionModel.update).mockResolvedValue({});
+    vi.mocked(createWebhookEvent).mockResolvedValue(undefined);
+
+    await createBrowserSession(1, {});
+
+    expect(mockReclaimIdleSessionForCapacity).not.toHaveBeenCalled();
+    expect(MachineModel.findAvailable).toHaveBeenCalledTimes(1);
+  });
+
+  it('SS-04d: 回收后仍选不到机器 → NoCapacityError', async () => {
+    vi.mocked(MachineModel.findAvailable).mockResolvedValue(null);
+    mockReclaimIdleSessionForCapacity.mockResolvedValue(['sess-idle']);
+
+    await expect(createBrowserSession(1, {})).rejects.toThrow('所有机器并发已满');
+    expect(MachineModel.findAvailable).toHaveBeenCalledTimes(2);
+    expect(db.transaction).not.toHaveBeenCalled();
+  });
+
+  it('SS-04e: NoCapacityError 带 retryAfterMs = 30000，供调用方回 503 + Retry-After', async () => {
+    vi.mocked(MachineModel.findAvailable).mockResolvedValue(null);
+    mockReclaimIdleSessionForCapacity.mockResolvedValue([]);
+
+    const error = await createBrowserSession(1, {}).catch((e: unknown) => e as Error);
+
+    expect(error).toBeInstanceOf(Error);
+    expect(error).toMatchObject({ name: 'NoCapacityError', retryAfterMs: 30000 });
+  });
+
+  it('SS-04f: 开关 MACHINE_RECLAIM_IDLE_UNDER_PRESSURE=false 时不回收，直接 NoCapacityError', async () => {
+    const envModule = await import('../../../config/env.js');
+    const envSpy = vi.spyOn(envModule, 'env', 'get').mockReturnValue({
+      ...(envModule.env as Record<string, unknown>),
+      MACHINE_RECLAIM_IDLE_UNDER_PRESSURE: 'false',
+    });
+    vi.mocked(MachineModel.findAvailable).mockResolvedValue(null);
+
+    await expect(createBrowserSession(1, {})).rejects.toThrow('所有机器并发已满');
+
+    // 不还原的话后面的用例都会带着「回收关闭」的开关（不能用 restoreAllMocks：它会把 uuid 等 vi.fn 的实现一起清掉）
+    envSpy.mockRestore();
+    expect(mockReclaimIdleSessionForCapacity).not.toHaveBeenCalled();
+    expect(MachineModel.findAvailable).toHaveBeenCalledTimes(1);
+  });
+
+  it('SS-04g: 回收过程抛错也不能把创建请求带崩：按回收不到处理', async () => {
+    vi.mocked(MachineModel.findAvailable).mockResolvedValue(null);
+    mockReclaimIdleSessionForCapacity.mockRejectedValue(new Error('reclaim boom'));
+
+    await expect(createBrowserSession(1, {})).rejects.toThrow('所有机器并发已满');
+  });
+
+  it('SS-04h: 所有候选机器都过载时 AllMachinesOverloadedError 原样上抛，且不触发回收', async () => {
+    const thrown = capacityErrorFromModel('AllMachinesOverloadedError', '所有 1 台有容量的机器都过载', 30000);
+    vi.mocked(MachineModel.findAvailable).mockRejectedValue(thrown);
+
+    const error = await createBrowserSession(1, {}).catch((e: unknown) => e as Error);
+
+    // 原样上抛：同一个对象，不改写、不包一层
+    expect(error).toBe(thrown);
+    expect(mockReclaimIdleSessionForCapacity).not.toHaveBeenCalled();
+    expect(db.transaction).not.toHaveBeenCalled();
+  });
+
+  it('SS-04i: 所有机器都在熔断冷却时 AllMachinesTrippedError 原样上抛，且不触发回收', async () => {
+    const thrown = capacityErrorFromModel(
+      'AllMachinesTrippedError',
+      '所有机器都在启动失败熔断冷却中，约 12 秒后重试',
+      12000
+    );
+    vi.mocked(MachineModel.findAvailable).mockRejectedValue(thrown);
+
+    const error = await createBrowserSession(1, {}).catch((e: unknown) => e as Error);
+
+    expect(error).toBe(thrown);
+    expect(mockReclaimIdleSessionForCapacity).not.toHaveBeenCalled();
+  });
+
+  it('SS-04j: 回收后第二次选机器时全部过载 → AllMachinesOverloadedError 原样上抛', async () => {
+    vi.mocked(MachineModel.findAvailable)
+      .mockResolvedValueOnce(null)
+      .mockRejectedValueOnce(
+        capacityErrorFromModel('AllMachinesOverloadedError', '所有 1 台有容量的机器都过载', 30000)
+      );
+    mockReclaimIdleSessionForCapacity.mockResolvedValue(['sess-idle']);
+
+    await expect(createBrowserSession(1, {})).rejects.toThrow('都过载');
+    expect(db.transaction).not.toHaveBeenCalled();
+  });
+
+  it('SS-04k: 没有已连接机器（findAvailable 返回 null）→ NoCapacityError，文案说明是在线机器的问题', async () => {
+    vi.mocked(MachineModel.findAvailable).mockResolvedValue(null);
+    mockReclaimIdleSessionForCapacity.mockResolvedValue([]);
+    mockConnectionManager.getAllConnectedMachines.mockReturnValue([]);
+
+    await expect(createBrowserSession(1, {}, true)).rejects.toMatchObject({
+      name: 'NoCapacityError',
+      message: '当前没有在线的机器，请稍后再试',
+    });
+  });
+
+  it('SS-04l: 有在线机器但并发槽全满、回收不到空闲会话 → NoCapacityError，文案是并发已满', async () => {
+    vi.mocked(MachineModel.findAvailable).mockResolvedValue(null);
+    mockReclaimIdleSessionForCapacity.mockResolvedValue([]);
+    mockConnectionManager.getAllConnectedMachines.mockReturnValue(['machine-1', 'machine-2']);
+
+    await expect(createBrowserSession(1, {}, true)).rejects.toMatchObject({
+      name: 'NoCapacityError',
+      message: '所有机器并发已满，请稍后再试',
+    });
   });
 
   // ========================================
@@ -351,6 +520,7 @@ describe('SessionService', () => {
     vi.spyOn(envModule, 'env', 'get').mockReturnValue({
       PUBLIC_MACHINE_ENDPOINT: 'public.example.com:8082',
       MAX_SESSIONS_PER_USER: 5,
+      MACHINE_RECLAIM_IDLE_UNDER_PRESSURE: 'true',
     } as unknown as Record<string, unknown>);
 
     vi.mocked(MachineModel.findAvailable).mockResolvedValue({
@@ -742,6 +912,7 @@ describe('SessionService', () => {
       PUBLIC_MANAGER_URL: 'manager.example.com',
       PUBLIC_MACHINE_ENDPOINT: '',
       MAX_SESSIONS_PER_USER: 5,
+      MACHINE_RECLAIM_IDLE_UNDER_PRESSURE: 'true',
     } as unknown as Record<string, unknown>);
 
     vi.mocked(MachineModel.findAvailable).mockResolvedValue({

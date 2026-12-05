@@ -7,6 +7,13 @@ import type { ConnectionCommands } from './connection-commands.js';
 import type { MachineMessage, Heartbeat, SessionScreenshot, SessionStatusUpdate } from '../../shared/types/grpc.js';
 import { heartbeatSchema, sessionScreenshotSchema, sessionStatusUpdateSchema, describeZodError } from './schemas.js';
 
+/**
+ * 机器端「主动回收 / 空闲超时」关闭会话时上报的原因，取值见 src/shared/types/grpc.ts 的 SessionCloseReason。
+ * 这些关闭和「客户端断开」不同：浏览器是被管理端 / 机器端为了腾资源关掉的，会话应按过期结算。
+ * 不在这个集合里的原因按普通关闭处理（见 closed 分支）。
+ */
+const RECLAIM_REASONS: readonly string[] = ['idle_timeout', 'resource_pressure'];
+
 export class ConnectionMessageHandler {
   constructor(private commands: ConnectionCommands) {}
 
@@ -112,6 +119,14 @@ export class ConnectionMessageHandler {
     } catch (error: unknown) {
       logger.error(`按心跳校正实例数失败 (${machineId}):`, error);
     }
+
+    // 机器持续过载时回收空闲会话（issue #100）。放在最后：它是附加动作，出错不能影响上面的指标落库和实例数校正
+    try {
+      const { handleHeartbeatOverload } = await import('../session-reclaim.service.js');
+      await handleHeartbeatOverload(machineId, heartbeat);
+    } catch (error: unknown) {
+      logger.error(`心跳触发空闲会话回收失败 (${machineId}):`, error);
+    }
   }
 
   private async handleSessionScreenshot(machineId: string, screenshot: SessionScreenshot): Promise<void> {
@@ -144,7 +159,8 @@ export class ConnectionMessageHandler {
     try {
       let duration = reportedDuration;
       logger.info(
-        `收到会话状态更新 (${machineId}, ${session_id}): ${sessionStatus}, 持续时间: ${duration}秒, 数据源: 机器端`
+        `收到会话状态更新 (${machineId}, ${session_id}): ${sessionStatus}, 持续时间: ${duration}秒, 数据源: 机器端` +
+          (status.reason ? `, 原因: ${status.reason}` : '')
       );
 
       const session = await SessionModel.findById(session_id);
@@ -260,6 +276,9 @@ export class ConnectionMessageHandler {
           break;
 
         case 'closed':
+          const closeReason = status.reason;
+          const isReclaimed = closeReason !== undefined && RECLAIM_REASONS.includes(closeReason);
+
           // 任意终态都已是结算完毕的会话：不再重复扣费，也不重复递减机器实例计数
           if (
             session.status === SessionStatus.DISCONNECTED ||
@@ -267,11 +286,26 @@ export class ConnectionMessageHandler {
             session.status === SessionStatus.EXPIRED ||
             session.status === SessionStatus.COMPLETED
           ) {
+            // 例外：刚被回收的会话。机器端回收时会关浏览器，客户端连接先断，disconnected 可能先到一步
+            // （apiKey 直连路径上是管理端自己结算的）。带回收原因的 closed 说明它其实是被回收的：
+            // 改记为 expired + 原因并补发 session.expired；计费和实例计数保持断开结算时的值
+            if (session.status === SessionStatus.DISCONNECTED && isReclaimed) {
+              const reclaimed = await SessionModel.markReclaimedAfterDisconnect(session_id, closeReason);
+              if (reclaimed) {
+                await createWebhookEvent(session.user_id, WebhookEventType.SESSION_EXPIRED, {
+                  session_id,
+                  duration: reclaimed.duration ?? 0,
+                  expired_at: new Date(),
+                  reason: closeReason,
+                });
+                logger.info(`会话断开后确认是被回收的（${closeReason}），已改记为过期 (${session_id})`);
+              }
+            }
             logger.info(`会话已是终态，跳过重复处理 (${session_id}), 当前状态: ${session.status}`);
             break;
           }
 
-          if (session.status === SessionStatus.CREATED) {
+          if (session.status === SessionStatus.CREATED && !isReclaimed) {
             // 从未接入过就关闭：与管理端巡检保持同一结果（expired + session.expired）。
             // 机器端已自行关闭，不再通知关浏览器；动态 import 避免 machine-grpc ↔ session-timeout 的循环加载
             const { settleExpiredSession } = await import('../session-timeout.service.js');
@@ -280,6 +314,22 @@ export class ConnectionMessageHandler {
               { duration, notifyMachine: false }
             );
             logger.info(`从未接入的浏览器实例已关闭，已按过期结算完成扣费 (${session_id})`);
+            break;
+          }
+
+          if (isReclaimed) {
+            // 空闲被回收（含从未接入就被回收的）：浏览器已经关了，会话按过期结算并记下原因
+            // （expired + session.expired(带 reason)），
+            // 不走下面的「客户端断开」。duration 传 0 = 按 start_time 算墙钟时长，和点数监控的口径一致；
+            // 不用机器上报的「客户端附着时长」，那个通常更短。
+            // 回收 RPC 的响应也会结算同一个会话（session-reclaim.service）：两条路径谁先到不确定，
+            // 靠 markExpired 的终态守卫保证只结算一次、只发一次事件
+            const { settleExpiredSession } = await import('../session-timeout.service.js');
+            await settleExpiredSession(
+              { id: session_id, user_id: session.user_id, machine_id: session.machine_id },
+              { duration: 0, notifyMachine: false, reason: closeReason }
+            );
+            logger.info(`会话因 ${closeReason} 被回收，已按过期结算完成扣费 (${session_id})`);
             break;
           }
 

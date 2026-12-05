@@ -156,7 +156,8 @@ describe('SessionTimeoutService', () => {
 
       expect(count).toBe(1);
       expect(mockMarkExpired).toHaveBeenCalledTimes(1);
-      expect(mockMarkExpired).toHaveBeenCalledWith('old-created', 0);
+      // issue #100：这条路径带上原因 connect_timeout（写进 error_message 和 webhook）
+      expect(mockMarkExpired).toHaveBeenCalledWith('old-created', 0, 'connect_timeout');
     });
 
     it('ST-02: connected / 已终态的会话即使超龄也不处理', async () => {
@@ -266,6 +267,7 @@ describe('SessionTimeoutService', () => {
         session_id: 'webhook-session',
         duration: 1800,
         expired_at: now,
+        reason: 'connect_timeout',
       });
     });
 
@@ -341,7 +343,7 @@ describe('SessionTimeoutService', () => {
       const count = await expireUnconnectedSessions({ timeoutMs, now });
 
       expect(count).toBe(1);
-      expect(mockMarkExpired).toHaveBeenCalledWith('no-start-time', 2 * 60 * 60);
+      expect(mockMarkExpired).toHaveBeenCalledWith('no-start-time', 2 * 60 * 60, 'connect_timeout');
     });
   });
 
@@ -809,6 +811,48 @@ describe('SessionTimeoutService', () => {
       expect(settled).toBe(false);
       expect(mockCreateWebhookEvent).not.toHaveBeenCalled();
       expect(mockCloseBrowser).not.toHaveBeenCalled();
+    });
+
+    it('ST-49: 会话已被别的路径结算过（markExpired 返回 null）时返回 false，不重复发 webhook、不关浏览器', async () => {
+      // 提前回收的流消息和 RPC 响应各上报一次：第二次 markExpired 什么都没改
+      mockMarkExpired.mockResolvedValue(null);
+      const { settleExpiredSession } = await import('../../../services/session-timeout.service.js');
+
+      const settled = await settleExpiredSession(session, {
+        duration: 0,
+        now,
+        notifyMachine: true,
+        reason: 'resource_pressure',
+      });
+
+      expect(settled).toBe(false);
+      expect(mockCreateWebhookEvent).not.toHaveBeenCalled();
+      expect(mockCloseBrowser).not.toHaveBeenCalled();
+    });
+
+    it('ST-47: reason 透传给 markExpired 并加进 webhook payload', async () => {
+      const { settleExpiredSession } = await import('../../../services/session-timeout.service.js');
+
+      await settleExpiredSession(session, { duration: 0, now, notifyMachine: false, reason: 'resource_pressure' });
+
+      expect(mockMarkExpired).toHaveBeenCalledWith('sess-exp', 0, 'resource_pressure');
+      expect(mockCreateWebhookEvent).toHaveBeenCalledWith(5, WebhookEventType.SESSION_EXPIRED, {
+        session_id: 'sess-exp',
+        duration: 60,
+        expired_at: now,
+        reason: 'resource_pressure',
+      });
+    });
+
+    it('ST-48: 不传 reason 时 markExpired 只带两个参数、webhook payload 没有 reason 字段（不回归）', async () => {
+      const { settleExpiredSession } = await import('../../../services/session-timeout.service.js');
+
+      await settleExpiredSession(session, { duration: 60, now });
+
+      expect(mockMarkExpired).toHaveBeenCalledWith('sess-exp', 60);
+      expect(mockMarkExpired.mock.calls[0]).toHaveLength(2);
+      const payload = mockCreateWebhookEvent.mock.calls[0][2] as Record<string, unknown>;
+      expect(payload).not.toHaveProperty('reason');
     });
 
     it('ST-32: 关闭浏览器失败只记 warn，仍算结算成功', async () => {

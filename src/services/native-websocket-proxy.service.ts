@@ -22,6 +22,7 @@ import { ConnectionManager } from './websocket-proxy/connection-manager.js';
 import { validateOrigin } from './websocket-proxy/origin-validator.js';
 import { handleViewerWebSocketProxy } from './websocket-proxy/viewer-bridge.js';
 import { rejectUpgrade } from './websocket-proxy/error-handler.js';
+import { getCapacityRetryAfterMs, toRetryAfterSeconds } from '../utils/response.js';
 
 export class NativeWebSocketProxyService {
   private proxy: httpProxy;
@@ -270,13 +271,7 @@ export class NativeWebSocketProxyService {
 
       this.connectionManager.add(sessionId);
 
-      // 「连接已结束」和「释放连接计数」是两件事：socket 关闭才是前者；心跳超时只是客户端有一阵子没发数据，
-      // socket 并没有关（它可能只是连着看），所以只释放计数、不能记成连接已结束
-      const releaseSlotOnly = (reason: string) => {
-        if (!this.connectionManager.has(sessionId)) return;
-        this.connectionManager.remove(sessionId);
-        logger.info(`${reason}，释放连接计数，会话交给机器保活期管理`, cid);
-      };
+      const releaseSlotOnly = (reason: string) => this.releaseSlotOnly(sessionId, connId, reason);
 
       const hbHandle = startHeartbeat(socket, sessionId, () => {
         releaseSlotOnly(`客户端 ${WS_HEARTBEAT_TIMEOUT_MS / 1000} 秒没有发来数据（socket 未关闭）`);
@@ -315,6 +310,19 @@ export class NativeWebSocketProxyService {
       logger.error(`已有会话代理失败:`, { ...cid, error: (error as Error).message });
       rejectUpgrade(socket, 500);
     }
+  }
+
+  /**
+   * 只释放连接计数，不结算会话：「连接已结束」和「释放连接计数」是两件事。socket 关闭才是前者；
+   * 心跳超时只是客户端有一阵子没发数据，socket 并没有关（它可能只是连着看），所以只释放计数、
+   * 不能记成连接已结束——会话交给机器端按自己的空闲 / 断开超时处理。
+   * sessionId 路径和 apiKey 路径共用（apiKey 路径以前在心跳超时时就结算会话并关浏览器，
+   * 静默 60 秒的客户端会被杀掉，issue #101）。
+   */
+  private releaseSlotOnly(sessionId: string, connId: string, reason: string): void {
+    if (!this.connectionManager.has(sessionId)) return;
+    this.connectionManager.remove(sessionId);
+    logger.info(`${reason}，释放连接计数，会话交给机器端超时管理`, { connectionId: connId, sessionId });
   }
 
   private async handleNewSessionProxy(
@@ -395,10 +403,15 @@ export class NativeWebSocketProxyService {
 
       const hbHandle = startHeartbeat(socket, sessionId, () => {
         if (!sessionId) return;
-        this.cleanupConnection(sessionId, connId);
+        this.releaseSlotOnly(
+          sessionId,
+          connId,
+          `客户端 ${WS_HEARTBEAT_TIMEOUT_MS / 1000} 秒没有发来数据（socket 未关闭）`
+        );
       });
       this.connectionManager.setHeartbeat(sessionId, hbHandle);
 
+      // socket 真正关闭才结算会话（和心跳超时区分开，见 releaseSlotOnly）
       const cleanupHandler = () => {
         if (!sessionId) return;
         hbHandle.stop();
@@ -437,6 +450,13 @@ export class NativeWebSocketProxyService {
         return;
       }
       logger.error('处理WebSocket连接失败:', { ...cid(), error: (error as Error).message });
+
+      // 所有机器满员 / 都过载是暂时不可用：回 503 + Retry-After（issue #100），不混成 500
+      const retryAfterMs = getCapacityRetryAfterMs(error);
+      if (retryAfterMs !== null && !sessionId) {
+        rejectUpgrade(socket, 503, (error as Error).message, { 'Retry-After': toRetryAfterSeconds(retryAfterMs) });
+        return;
+      }
 
       if (sessionId) {
         this.cleanupConnection(sessionId, connId);

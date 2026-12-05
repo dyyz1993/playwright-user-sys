@@ -202,7 +202,32 @@ export const statusMethods = {
     return crudMethods.findById(id);
   },
 
-  async markExpired(id: string, duration: number): Promise<Session | null> {
+  /**
+   * 会话刚被按「客户端断开」结算（disconnected），随后机器端报告它其实是被回收的（closed + 回收原因）：
+   * 机器端回收时会关浏览器，客户端连接会先断，disconnected 可能先到一步（端到端实测）。
+   * 这里只把结果改成「已过期 + 原因」，计费、时长、机器实例计数都保持断开结算时的值（那一步已经做过）。
+   * 只对 status = disconnected 的行生效：返回更新后的会话；已被别的流程改走或不存在时返回 null。
+   */
+  async markReclaimedAfterDisconnect(id: string, reason: string): Promise<Session | null> {
+    const updateResult = await db('sessions')
+      .where({ id, status: SessionStatus.DISCONNECTED })
+      .update({ status: SessionStatus.EXPIRED, error_message: reason, updated_at: new Date() });
+
+    const rowsAffected = Array.isArray(updateResult) ? updateResult[0] : updateResult;
+    return rowsAffected > 0 ? crudMethods.findById(id) : null;
+  },
+
+  /**
+   * 把会话结算为 expired（事务内改状态、递减机器实例计数、按差额扣点）。
+   *
+   * 返回结算后的会话；**这次没有真的结算时返回 null**（会话不存在、已是终态、或被别的流程抢先一步）。
+   * 调用方要靠它决定发不发事件：不能改成「读回来是 expired 就算结算过」——重复上报时读到的
+   * 是上一次结算的结果，那样同一个会话的事件会发两遍（提前回收的流消息和 RPC 响应各上报一次）。
+   *
+   * @param reason 过期原因（如 resource_pressure / connect_timeout）。传了才写 error_message，
+   *   给用户 / 管理员看「为什么过期」；不传时行为与之前完全一致
+   */
+  async markExpired(id: string, duration: number, reason?: string): Promise<Session | null> {
     const { logger } = await import('@shared/utils/logger.js');
 
     const session = await crudMethods.findById(id);
@@ -237,18 +262,19 @@ export const statusMethods = {
       `标记会话已过期 (${id}): 持续时间=${finalDuration}秒, 消耗点数=${creditsUsed}点, 初始消耗=${previousCreditsUsed}点`
     );
 
-    // 使用事务确保状态更新和积分扣减的原子性
-    await db.transaction(async (trx) => {
+    // 使用事务确保状态更新和积分扣减的原子性。
+    // 事务的返回值 = 这次有没有真的结算：守卫拦下或一行没改都算没有，外层据此返回 null
+    const settled = await db.transaction(async (trx) => {
       const current = await trx('sessions').where({ id }).first();
       if (!current) {
         logger.error(`标记会话已过期失败: 会话不存在 (${id})`);
-        return;
+        return false;
       }
 
       // 终态守卫：已是终态的会话不重复结算、不重复扣费
       if (TERMINAL_SESSION_STATUSES.includes(current.status)) {
         logger.info(`会话已是终态 (${current.status})，跳过过期结算 (${id})`);
-        return;
+        return false;
       }
 
       try {
@@ -261,13 +287,15 @@ export const statusMethods = {
             duration: finalDuration,
             credits_used: creditsUsed,
             updated_at: new Date(),
+            // 只在传了原因时写：不传不能把已有的 error_message 抹成 null
+            ...(reason !== undefined ? { error_message: reason } : {}),
           });
 
         const rowsAffected = Array.isArray(updateResult) ? updateResult[0] : updateResult;
 
         if (rowsAffected === 0) {
           logger.info(`会话已是终态或已被其他请求更新 (${id}), 跳过后续扣费`);
-          return;
+          return false;
         }
 
         logger.info(`数据库更新成功 (${id}), 影响行数: ${rowsAffected}`);
@@ -325,11 +353,17 @@ export const statusMethods = {
         } else {
           logger.info(`无需额外扣费 (${id}), credits_used 未增加`);
         }
+
+        return true;
       } catch (error: unknown) {
         logger.error(`标记会话已过期失败 (${id}):`, error);
         throw error;
       }
     });
+
+    if (!settled) {
+      return null;
+    }
 
     const updatedSession = await crudMethods.findById(id);
 

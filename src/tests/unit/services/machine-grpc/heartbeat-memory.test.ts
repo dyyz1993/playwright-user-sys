@@ -12,6 +12,8 @@ vi.mock('../../../../models/machine.model.js', () => ({
     update: vi.fn(),
     syncInstanceCount: vi.fn().mockResolvedValue(false),
   },
+  // 模块级导出：心跳末尾的过载回收判断会调它，返回空串 = 不过载
+  describeMetricOverload: vi.fn(() => ''),
 }));
 
 vi.mock('../../../../services/machine-offline.service.js', () => ({

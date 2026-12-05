@@ -159,6 +159,7 @@ export async function handleEventsConnection(ws: WebSocket, sessionId: string): 
 
     ws.on('message', (message: RawData) => {
       browserService.updateSessionActivity(sessionId);
+      browserService.updateActivity(sessionId); // 空闲巡检看的是 connection.lastActivity（#99）
       handleIncomingEventMessage(ws, message);
     });
 

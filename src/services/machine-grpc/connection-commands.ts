@@ -12,6 +12,7 @@ import type {
   MachineStatusResponse,
   TransferFileResponse,
   FileInjectResponse,
+  ReclaimIdleSessionsResponse,
 } from '../../shared/types/grpc.js';
 
 export class ConnectionCommands {
@@ -191,6 +192,49 @@ export class ConnectionCommands {
       }),
       30000,
       `CloseBrowser ${machineId}`
+    );
+  }
+
+  /**
+   * 让机器按「最久没有客户端消息」的顺序回收最多 maxCount 个空闲会话（issue #100）。
+   * 旧版本机器端没有这个 RPC，会回 UNIMPLEMENTED 错误，由调用方按「一个都没回收」处理。
+   */
+  async reclaimIdleSessions(
+    machineId: string,
+    params: { minIdleMs: number; maxCount: number }
+  ): Promise<ReclaimIdleSessionsResponse> {
+    if (!this.pool.has(machineId)) {
+      throw new Error(`机器未连接: ${machineId}`);
+    }
+
+    const client = await this.pool.getClient(machineId);
+    if (!client) {
+      throw new Error(`无法获取机器的 gRPC 客户端: ${machineId}`);
+    }
+
+    logger.info(
+      `向机器 ${machineId} 发送回收空闲会话请求 (空闲阈值 ${params.minIdleMs}ms, 最多 ${params.maxCount} 个)`
+    );
+
+    const request = { min_idle_ms: params.minIdleMs, max_count: params.maxCount };
+    const metadata = this.buildMetadata(machineId);
+
+    return withDeadline(
+      new Promise((resolve, reject) => {
+        client.ReclaimIdleSessions(request, metadata, (error: unknown, response: ReclaimIdleSessionsResponse) => {
+          if (error) {
+            logger.error(`回收空闲会话失败 (${machineId}):`, error);
+            reject(error);
+            return;
+          }
+          logger.info(
+            `回收空闲会话请求完成 (${machineId}, 回收 ${response.reclaimed_session_ids.length} 个, 跳过 ${response.skipped} 个)`
+          );
+          resolve(response);
+        });
+      }),
+      30000,
+      `ReclaimIdleSessions ${machineId}`
     );
   }
 

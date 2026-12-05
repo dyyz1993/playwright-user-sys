@@ -201,6 +201,53 @@ describe('manager env schema: 超时 / 间隔类变量', () => {
   });
 });
 
+describe('manager env schema: 过载拒绝 / 空闲回收开关（issue #100）', () => {
+  it('MACHINE_REJECT_WHEN_OVERLOADED / MACHINE_RECLAIM_IDLE_UNDER_PRESSURE 缺省为 true', () => {
+    const data = parseEnv({ ...baseEnv });
+    expect(data.MACHINE_REJECT_WHEN_OVERLOADED).toBe('true');
+    expect(data.MACHINE_RECLAIM_IDLE_UNDER_PRESSURE).toBe('true');
+  });
+
+  it('两个开关只认字面量 true / false', () => {
+    const data = parseEnv({
+      ...baseEnv,
+      MACHINE_REJECT_WHEN_OVERLOADED: 'false',
+      MACHINE_RECLAIM_IDLE_UNDER_PRESSURE: 'false',
+    });
+    expect(data.MACHINE_REJECT_WHEN_OVERLOADED).toBe('false');
+    expect(data.MACHINE_RECLAIM_IDLE_UNDER_PRESSURE).toBe('false');
+  });
+
+  it.each(['TRUE', '1', 'yes', 'on', 'off'])('两个开关的非法值 %p 启动即报错', (value) => {
+    for (const name of ['MACHINE_REJECT_WHEN_OVERLOADED', 'MACHINE_RECLAIM_IDLE_UNDER_PRESSURE']) {
+      const result = envSchema.safeParse({ ...baseEnv, [name]: value });
+      expect(result.success, `${name}=${value}`).toBe(false);
+    }
+  });
+
+  it('SESSION_IDLE_RECLAIM_MIN_MS 缺省 300000（5 分钟），接受正整数', () => {
+    expect(parseEnv({ ...baseEnv }).SESSION_IDLE_RECLAIM_MIN_MS).toBe(300000);
+    expect(parseEnv({ ...baseEnv, SESSION_IDLE_RECLAIM_MIN_MS: '600000' }).SESSION_IDLE_RECLAIM_MIN_MS).toBe(600000);
+  });
+
+  it.each(['0', '-1', '1.5', 'abc'])('SESSION_IDLE_RECLAIM_MIN_MS=%p 启动即报错', (value) => {
+    const result = envSchema.safeParse({ ...baseEnv, SESSION_IDLE_RECLAIM_MIN_MS: value });
+    expect(result.success).toBe(false);
+  });
+
+  it('三个变量为空串 / 纯空白时按未设置处理，取默认值', () => {
+    const data = parseEnv({
+      ...baseEnv,
+      MACHINE_REJECT_WHEN_OVERLOADED: '',
+      MACHINE_RECLAIM_IDLE_UNDER_PRESSURE: '   ',
+      SESSION_IDLE_RECLAIM_MIN_MS: '',
+    });
+    expect(data.MACHINE_REJECT_WHEN_OVERLOADED).toBe('true');
+    expect(data.MACHINE_RECLAIM_IDLE_UNDER_PRESSURE).toBe('true');
+    expect(data.SESSION_IDLE_RECLAIM_MIN_MS).toBe(300000);
+  });
+});
+
 describe('manager env schema: 连接池 DB_POOL_MIN / DB_POOL_MAX', () => {
   it('接受非负整数', () => {
     const result = envSchema.safeParse({ ...baseEnv, DB_POOL_MIN: '0', DB_POOL_MAX: '50' });

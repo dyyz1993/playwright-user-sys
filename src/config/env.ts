@@ -144,6 +144,12 @@ export const envObjectSchema = z.object({
   MACHINE_CPU_OVERLOAD_THRESHOLD: unsetIfBlank(z.coerce.number().min(0).max(100).default(85)),
   /** 机器内存压力过载阈值(%), 分配会话时超过的机器会被优先避开, 默认 90 */
   MACHINE_MEMORY_OVERLOAD_THRESHOLD: unsetIfBlank(z.coerce.number().min(0).max(100).default(90)),
+  /** 所有候选机器的 CPU / 内存都超过阈值时：'true' 拒绝新会话（回 503），'false' 回退为按实例数分配（2026-12 之前的旧行为）。默认 'true' */
+  MACHINE_REJECT_WHEN_OVERLOADED: unsetIfBlank(booleanEnvSchema.default('true')),
+  /** 资源紧张时提前回收空闲会话：并发槽全满时先回收 1 个空闲会话再放行；机器持续过载时每条心跳回收 1 个。'false' 完全不做。默认 'true' */
+  MACHINE_RECLAIM_IDLE_UNDER_PRESSURE: unsetIfBlank(booleanEnvSchema.default('true')),
+  /** 提前回收要求的空闲时长(毫秒)：客户端连续这么久没有任何数据消息的会话才算候选，默认 300000 (5min)。机器端另有下限，实际取两者较大值 */
+  SESSION_IDLE_RECLAIM_MIN_MS: unsetIfBlank(positiveIntSchema.default(300000)),
   /** 同一台机器连续启动浏览器失败多少次后熔断(暂停分配), 0 表示不熔断, 默认 1 */
   MACHINE_BREAKER_FAILURE_THRESHOLD: unsetIfBlank(nonNegativeIntSchema.default(1)),
   /** 首次熔断的冷却时长(毫秒), 冷却期内再失败则翻倍, 0 表示不熔断, 默认 60000 */

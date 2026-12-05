@@ -6,6 +6,7 @@ import { DemoService } from '../services/demo.service.js';
 import { zodToRequestSchema } from '../schemas/route-schema.js';
 import { clientIpSchema, demoSessionBodySchema, demoSessionIdParamSchema } from '../schemas/demo.schema.js';
 import { env, isDemoEnabled } from '../config/env.js';
+import { getCapacityRetryAfterMs, toRetryAfterSeconds } from '../utils/response.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -61,7 +62,13 @@ export default async function demoRoutes(fastify: FastifyInstance) {
         return reply.code(201).send({ success: true, data: result });
       } catch (error: unknown) {
         const rawMsg = error instanceof Error ? error.message : '创建会话失败';
-        const code = rawMsg.includes('较多') ? 503 : 500;
+        // 所有机器满员 / 都过载（issue #100）和「体验人数较多」一样是暂时不可用：503 + Retry-After
+        const retryAfterMs = getCapacityRetryAfterMs(error);
+        const temporarilyUnavailable = retryAfterMs !== null || rawMsg.includes('较多');
+        const code = temporarilyUnavailable ? 503 : 500;
+        if (retryAfterMs !== null) {
+          reply.header('Retry-After', toRetryAfterSeconds(retryAfterMs));
+        }
         const clientMsg =
           process.env.NODE_ENV === 'production'
             ? code === 503

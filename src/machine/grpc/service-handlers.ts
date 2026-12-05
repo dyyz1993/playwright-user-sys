@@ -12,6 +12,7 @@ import {
   createInjectFileRequestSchema,
   downloadAndInjectFileRequestSchema,
   transferFileRequestSchema,
+  reclaimIdleSessionsRequestSchema,
 } from './request.schema.js';
 import type { BrowserLaunchOptions } from '../types.js';
 import type {
@@ -27,6 +28,8 @@ import type {
   RegisterResponse,
   TransferFileRequest,
   TransferFileResponse,
+  ReclaimIdleSessionsRequest,
+  ReclaimIdleSessionsResponse,
   DownloadAndInjectFileRequest,
   InjectFileRequest,
   FileInjectResponse,
@@ -150,6 +153,55 @@ export const serviceImplementation = {
     } catch (error: unknown) {
       const errMsg = error instanceof Error ? error.message : '处理关闭浏览器请求失败';
       logger.error('处理关闭浏览器请求失败:', error);
+      callback({
+        code: grpc.status.INTERNAL,
+        message: errMsg,
+      });
+    }
+  },
+
+  /**
+   * 提前回收空闲会话（#100）：资源紧张时由 manager 发起，关闭客户端最久没发消息的已连接会话。
+   * 真正的回收逻辑在 browserService.reclaimIdleSessions（本机下限、逐个关闭、关闭前复核都在那里）。
+   */
+  ReclaimIdleSessions: async (
+    call: ServerUnaryCall<ReclaimIdleSessionsRequest, ReclaimIdleSessionsResponse>,
+    callback: sendUnaryData<ReclaimIdleSessionsResponse>
+  ) => {
+    const parsed = reclaimIdleSessionsRequestSchema.safeParse(call.request);
+    if (!parsed.success) {
+      logger.warn(`提前回收请求参数无效: ${formatZodIssues(parsed.error)}`);
+      callback(invalidArgument('提前回收请求', parsed.error));
+      return;
+    }
+    const { min_idle_ms, max_count } = parsed.data;
+
+    try {
+      const result = await browserService.reclaimIdleSessions({ minIdleMs: min_idle_ms, maxCount: max_count });
+      if (result.disabled) {
+        callback({
+          code: grpc.status.FAILED_PRECONDITION,
+          message: '本机已关闭空闲回收 (SESSION_ACTIVITY_TIMEOUT=0)',
+        });
+        return;
+      }
+
+      // 真回收到了才用 warn；一个都没回收是常态（管理端每条过载心跳都会问一次），用 info
+      const summary =
+        `提前回收空闲会话 (空闲阈值: ${result.effectiveMinIdleMs}ms, 请求阈值: ${min_idle_ms}ms, 最多: ${max_count}个, ` +
+        `已回收: [${result.reclaimed.join(', ')}], 跳过: ${result.skipped})`;
+      if (result.reclaimed.length > 0) {
+        logger.warn(summary);
+      } else {
+        logger.info(summary);
+      }
+      callback(null, {
+        reclaimed_session_ids: result.reclaimed,
+        skipped: result.skipped,
+      });
+    } catch (error: unknown) {
+      const errMsg = error instanceof Error ? error.message : '提前回收空闲会话失败';
+      logger.error(`提前回收空闲会话失败 (请求阈值: ${min_idle_ms}ms, 最多: ${max_count}个):`, error);
       callback({
         code: grpc.status.INTERNAL,
         message: errMsg,

@@ -33,6 +33,65 @@ const TERMINAL_STATUSES: SessionStatus[] = [
   SessionStatus.COMPLETED,
 ];
 
+/**
+ * 没有任何机器能接新会话（没有已连接的机器，或并发槽全部已满且回收不到空闲会话）。
+ * 是暂时不可用而不是服务器出错：调用方回 503 + Retry-After，由 SDK 重试。
+ */
+export class NoCapacityError extends Error {
+  /** 建议调用方多久后重试（毫秒） */
+  readonly retryAfterMs = 30000;
+
+  /** 没有已连接的机器和并发槽全满是两种情况，文案要能区分，排障时一眼看出是哪一种 */
+  constructor(message: string = '所有机器并发已满，请稍后再试') {
+    super(message);
+    this.name = 'NoCapacityError';
+  }
+}
+
+/**
+ * 选一台能接新会话的机器（issue #100）：
+ * 1. findAvailable 拿到就用；全部熔断 / 全部过载的错误原样上抛（调用方回 503）
+ * 2. 没有已连接机器或全部满员 → 提前回收开着时，先在满员的机器上回收 1 个空闲会话再选一次
+ * 3. 还是没有 → NoCapacityError
+ */
+async function pickMachineForNewSession(): Promise<{ id: string; ip: string; proxyPort?: number }> {
+  // 抛出的 AllMachinesOverloadedError / AllMachinesTrippedError 不接：原样往上抛
+  const machine = await MachineModel.findAvailable();
+  if (machine) {
+    return machine;
+  }
+
+  // 开关调用时读取
+  if (env.MACHINE_RECLAIM_IDLE_UNDER_PRESSURE !== 'false') {
+    // 回收只是尽力腾位置：出错按回收不到处理，最终由 NoCapacityError 统一表达
+    let reclaimed: string[] = [];
+    try {
+      const { reclaimIdleSessionForCapacity } = await import('./session-reclaim.service.js');
+      reclaimed = await reclaimIdleSessionForCapacity();
+    } catch (error: unknown) {
+      logger.error('并发槽已满时回收空闲会话失败:', error);
+    }
+
+    if (reclaimed.length > 0) {
+      // 回收后第二次选择可能抛过载 / 熔断错误，同样原样上抛
+      const machine = await MachineModel.findAvailable();
+      if (machine) {
+        return machine;
+      }
+    }
+  }
+
+  // 一台机器都没连上时说「并发已满」会误导排障，区分开
+  const { connectionManager } = await import('./machine-grpc/index.js');
+  if (connectionManager.getAllConnectedMachines().length === 0) {
+    logger.error('没有可用的实例机器（当前没有在线的机器）');
+    throw new NoCapacityError('当前没有在线的机器，请稍后再试');
+  }
+
+  logger.error('没有可用的实例机器（所有机器并发槽已满，且没有可回收的空闲会话）');
+  throw new NoCapacityError();
+}
+
 export async function releaseSession(options: ReleaseSessionOptions): Promise<ReleaseSessionResult> {
   const { sessionId, userId, machineId } = options;
 
@@ -183,11 +242,7 @@ export async function createBrowserSession(
   logger.info(`创建会话的选项: ${JSON.stringify(options)}`);
 
   logger.info('开始查找可用的实例机器');
-  const machine = await MachineModel.findAvailable();
-  if (!machine) {
-    logger.error('没有找到可用的实例机器');
-    throw new Error('当前没有可用的实例机器，请稍后再试');
-  }
+  const machine = await pickMachineForNewSession();
 
   const machineId = machine.id;
   logger.info(`找到可用的实例机器: ${machineId}`);

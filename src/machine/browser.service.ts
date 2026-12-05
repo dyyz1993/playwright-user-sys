@@ -2,6 +2,7 @@ import { Page, Browser } from 'puppeteer-core';
 import { EventEmitter } from 'events';
 import { logger } from '@shared/utils/logger.js';
 import { formatZodIssues } from '@shared/utils/validation.js';
+import { CONFIG } from './config.js';
 import { clipShapeSchema } from './schemas/ws-events.schema.js';
 import type { SessionConfig, BrowserLaunchOptions, BrowserInstance, SessionInfo } from './types.js';
 import { takeScreenshot as takeScreenshotFn } from './session_handlers/screenshot.js';
@@ -12,7 +13,11 @@ import {
   handleDisconnection as handleDisconnectionFn,
   startActivityReporting as startActivityReportingFn,
   stopActivityReporting as stopActivityReportingFn,
+  reclaimIdleSessions as reclaimIdleSessionsFn,
+  listIdleSessions as listIdleSessionsFn,
 } from './browser-connection.js';
+import type { ReclaimIdleResult } from './browser-connection.js';
+import type { SessionCloseReason } from '@shared/types/grpc.js';
 import {
   launchBrowser as launchBrowserFn,
   closeBrowser as closeBrowserFn,
@@ -34,8 +39,8 @@ export class BrowserService extends EventEmitter {
 
   private constructor() {
     super();
-    this.activityReportInterval = startActivityReportingFn(this.getState(), (sessionId) =>
-      this.handleDisconnection(sessionId)
+    this.activityReportInterval = startActivityReportingFn(this.getState(), (sessionId, reason) =>
+      this.closeBrowser(sessionId, reason)
     );
   }
 
@@ -56,7 +61,7 @@ export class BrowserService extends EventEmitter {
       closingSessions: this.closingSessions,
       emit: this.emit.bind(this),
       takeScreenshot: (sessionId: string) => this.takeScreenshot(sessionId),
-      closeBrowser: (sessionId: string) => this.closeBrowser(sessionId),
+      closeBrowser: (sessionId: string, reason?: SessionCloseReason) => this.closeBrowser(sessionId, reason),
     };
   }
 
@@ -66,8 +71,8 @@ export class BrowserService extends EventEmitter {
     return launchBrowserFn(this.getState(), sessionId, options);
   }
 
-  async closeBrowser(sessionId: string): Promise<boolean> {
-    return closeBrowserFn(this.getState(), sessionId);
+  async closeBrowser(sessionId: string, reason?: SessionCloseReason): Promise<boolean> {
+    return closeBrowserFn(this.getState(), sessionId, reason);
   }
 
   async closeAllBrowsers(): Promise<void> {
@@ -94,6 +99,40 @@ export class BrowserService extends EventEmitter {
 
   handleDisconnection(sessionId: string): void {
     handleDisconnectionFn(this.getState(), sessionId, (sid) => this.closeBrowser(sid));
+  }
+
+  // ===== 空闲回收 =====
+
+  /** 当前已连接会话的空闲情况（心跳、日志、调试用） */
+  listIdleSessions() {
+    return listIdleSessionsFn(this.getState());
+  }
+
+  /**
+   * 资源紧张时提前回收空闲会话（#100，管理端通过 gRPC ReclaimIdleSessions 发起）。
+   * 管理端传来的阈值只能比本机下限 SESSION_IDLE_RECLAIM_MIN_MS 长：
+   * gRPC 端口没配密钥时没有鉴权，这个下限保证刚停顿几秒的会话不会被回收。
+   */
+  async reclaimIdleSessions(options: {
+    minIdleMs: number;
+    maxCount: number;
+  }): Promise<ReclaimIdleResult & { effectiveMinIdleMs: number; disabled: boolean }> {
+    const disabled = !(CONFIG.sessionActivityTimeout > 0);
+    const effectiveMinIdleMs = Math.max(options.minIdleMs, CONFIG.sessionIdleReclaimMinMs);
+    if (disabled) {
+      return { reclaimed: [], skipped: 0, effectiveMinIdleMs, disabled: true };
+    }
+    if (options.minIdleMs < CONFIG.sessionIdleReclaimMinMs) {
+      logger.info(
+        `提前回收：请求的空闲阈值 ${options.minIdleMs}ms 低于本机下限 ${CONFIG.sessionIdleReclaimMinMs}ms (SESSION_IDLE_RECLAIM_MIN_MS)，按下限执行`
+      );
+    }
+    const { reclaimed, skipped } = await reclaimIdleSessionsFn(
+      this.getState(),
+      { minIdleMs: effectiveMinIdleMs, maxCount: options.maxCount },
+      (sessionId, reason) => this.closeBrowser(sessionId, reason)
+    );
+    return { reclaimed, skipped, effectiveMinIdleMs, disabled: false };
   }
 
   stopActivityReporting() {

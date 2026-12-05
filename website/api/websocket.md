@@ -79,21 +79,27 @@ WebSocket 消息以二进制帧传输 CDP 协议数据，格式为 **WebSocket �
 | `disconnected` | 连接已断开 |
 | `error` | 连接出错 |
 
-### 心跳机制
+### 心跳与空闲回收
 
-连接建立后，服务端每 30 秒发送心跳帧，客户端需在 60 秒内响应，否则连接将被关闭。
+服务端**不发送** WebSocket ping 帧。管理端代理每 30 秒检查一次：客户端连续 60 秒没有发来任何数据（连 pong 都没有），就释放这个连接占用的并发计数。socket 不会被关，会话也不会被结算，之后照常可以收发。
 
-## 错误码
+会话是否还在用由机器端判断：客户端连续 `SESSION_ACTIVITY_TIMEOUT`（默认 30 分钟）没有发来 CDP 数据消息，浏览器才会被关闭，会话结算为 `expired`。**WebSocket 的 ping / pong 不算数据消息**，只维持心跳、不发指令的连接一样会被回收；一有消息就重新计时。资源紧张时，空闲超过 `SESSION_IDLE_RECLAIM_MIN_MS`（默认 5 分钟）的会话还可能被提前回收，空闲最久的先来（详见[环境变量](../deploy/environment-variables.md)）。
 
-| 错误码 | 说明 |
-|--------|------|
-| `AUTH_FAILED` | 认证失败，API Key 或 Token 无效 |
-| `SESSION_NOT_FOUND` | 会话不存在或已释放 |
-| `MACHINE_UNAVAILABLE` | 无可用的机器节点 |
-| `CREDITS_INSUFFICIENT` | 积分不足 |
-| `CONNECTION_TIMEOUT` | 连接超时 |
-| `SESSION_EXPIRED` | 会话已过期 |
-| `INTERNAL_ERROR` | 内部错误 |
+## 握手失败
+
+握手阶段的错误直接用 HTTP 状态码拒绝连接，响应体是原因（纯文本）：
+
+| HTTP 状态码 | 响应体 | 什么时候 |
+|------------|--------|----------|
+| `400` | 具体的字段错误 / `Missing sessionId or apiKey` | 连接参数不合法，或者两个参数都没带 |
+| `401` | `Invalid API Key` / `Missing authentication` / `Invalid token` / `User not found` | apiKey 或 token 无效 |
+| `403` | `Forbidden` /（空） | 会话不属于当前用户，或者 `Origin` 不在允许列表里 |
+| `404` | `Session not found` | 会话不存在（可能已被释放） |
+| `410` | `Session is not active` | 会话已经结束（`expired` 等），需要重新创建 |
+| `500` | `No machine assigned` /（空） | 服务端出错 |
+| `503` | 见下 | 暂时不可用，稍后重试 |
+
+`503` 有三种：`Machine not found`（会话所在的机器已经不在线）、`Max connections reached`（管理端的 WebSocket 连接数达到上限），以及带着 apiKey 直连时所有机器并发已满 / 都过载 / 都在熔断冷却——这一种会带 `Retry-After` 响应头（秒）。
 
 ## 使用 Playwright 连接
 

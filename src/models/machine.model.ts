@@ -39,6 +39,55 @@ export class AllMachinesTrippedError extends Error {
   }
 }
 
+/**
+ * 只看指标数值：cpu / memory 超过阈值返回原因（如 `cpu 96%, memory 93.2%`），否则返回空串。
+ * 刚好等于阈值不算超。不传阈值时用 env 的默认阈值（调用时读取）。
+ * 指标是否新鲜由调用方判断（分配时看心跳追踪器；心跳路径的读数本身就是刚到的）。
+ */
+export function describeMetricOverload(
+  cpuUsage: number,
+  memoryUsage: number,
+  thresholds: { cpuThreshold: number; memoryThreshold: number } = {
+    cpuThreshold: env.MACHINE_CPU_OVERLOAD_THRESHOLD,
+    memoryThreshold: env.MACHINE_MEMORY_OVERLOAD_THRESHOLD,
+  }
+): string {
+  const reasons: string[] = [];
+  if (cpuUsage > thresholds.cpuThreshold) {
+    reasons.push(`cpu ${cpuUsage}%`);
+  }
+  if (memoryUsage > thresholds.memoryThreshold) {
+    reasons.push(`memory ${memoryUsage}%`);
+  }
+  return reasons.join(', ');
+}
+
+/**
+ * 有容量的机器全部 CPU / 内存超阈值（issue #100）。
+ * 以前这种情况回退成「按实例数挑一台照常分配」，理由是不因为负载保护而拒绝服务；但做这个改动时的生产调研里，
+ * 有一台小内存机器的内存读数长期在 92~94%，回退等于把新会话继续压到已经过载的机器上，拖慢它上面所有会话，还容易触发启动超时。
+ * 现在默认直接拒绝（调用方回 503 + Retry-After），由 MACHINE_REJECT_WHEN_OVERLOADED=false 一键恢复旧行为。
+ * 与熔断不同，过载读数是会自己回落的，所以重试时间给固定值而不是按冷却期推算。
+ */
+export class AllMachinesOverloadedError extends Error {
+  /** 过载的候选机器 id */
+  readonly machineIds: string[];
+  /** 每台机器的过载原因，如 `cpu 96%, memory 93.2%` */
+  readonly reasons: Record<string, string>;
+  /** 建议调用方多久后重试（毫秒） */
+  readonly retryAfterMs = 30000;
+
+  constructor(machineIds: string[], reasons: Record<string, string>) {
+    const sortedIds = [...machineIds].sort();
+    const detail = sortedIds.map((id) => `${id} (${reasons[id] ?? '未知原因'})`).join(', ');
+    super(`所有 ${sortedIds.length} 台有容量的机器都过载，请稍后再试: ${detail}`);
+    this.name = 'AllMachinesOverloadedError';
+    // 按 id 排序：候选顺序会随实例数变化，日志 / 错误文案要稳定可比
+    this.machineIds = [...machineIds].sort();
+    this.reasons = reasons;
+  }
+}
+
 export interface CreateMachineInput {
   id: string;
   hostname: string;
@@ -196,13 +245,16 @@ export class MachineModel {
   // 指标超过这个时长没有更新，视为未知（心跳 30s 一次，允许连续丢 2 次）
   static readonly MAX_METRIC_AGE_MS = 90000;
 
-  // 获取可用机器（实例数量最少的；CPU / 内存过载的机器优先避开；全部熔断时抛 AllMachinesTrippedError）
+  // 获取可用机器（实例数量最少的；CPU / 内存过载的机器优先避开；全部熔断时抛 AllMachinesTrippedError；
+  // 候选全部过载时抛 AllMachinesOverloadedError，除非 rejectWhenOverloaded 为 false）
   static async findAvailable(
     options: {
       cpuThreshold?: number;
       memoryThreshold?: number;
       now?: number;
       maxMetricAgeMs?: number;
+      /** 候选全部过载时是否拒绝；默认取 env.MACHINE_REJECT_WHEN_OVERLOADED */
+      rejectWhenOverloaded?: boolean;
     } = {}
   ): Promise<MachineInfo | null> {
     try {
@@ -210,6 +262,7 @@ export class MachineModel {
 
       const cpuThreshold = options.cpuThreshold ?? env.MACHINE_CPU_OVERLOAD_THRESHOLD;
       const memoryThreshold = options.memoryThreshold ?? env.MACHINE_MEMORY_OVERLOAD_THRESHOLD;
+      const rejectWhenOverloaded = options.rejectWhenOverloaded ?? env.MACHINE_REJECT_WHEN_OVERLOADED === 'true';
       const now = options.now ?? Date.now();
       const maxMetricAgeMs = options.maxMetricAgeMs ?? MachineModel.MAX_METRIC_AGE_MS;
 
@@ -280,7 +333,17 @@ export class MachineModel {
       }
 
       if (candidates.length === 0) {
-        // 不因为负载保护而拒绝服务：所有候选都过载时回退到原有行为
+        if (rejectWhenOverloaded) {
+          const reasonList = overloaded.map((item) => `${item.id} (${item.reason})`).join(', ');
+          logger.warn(
+            `所有 ${healthy.length} 台有容量的机器 CPU 或内存都超过阈值 (cpu>${cpuThreshold}%, memory>${memoryThreshold}%)，拒绝本次分配: ${reasonList}`
+          );
+          throw new AllMachinesOverloadedError(
+            overloaded.map((item) => item.id),
+            Object.fromEntries(overloaded.map((item) => [item.id, item.reason]))
+          );
+        }
+        // 开关关闭：不因为负载保护而拒绝服务，所有候选都过载时回退到原有行为
         logger.warn(
           `所有 ${healthy.length} 台有容量的机器 CPU 或内存都超过阈值 (cpu>${cpuThreshold}%, memory>${memoryThreshold}%)，回退为按实例数分配`
         );
@@ -292,13 +355,32 @@ export class MachineModel {
 
       return mapMachineRow(machine);
     } catch (error: unknown) {
-      // 全部熔断是有意的拒绝，要把原因带给调用方，不能和"查找出错"一样吞成 null
-      if (error instanceof AllMachinesTrippedError) {
+      // 全部熔断 / 全部过载是有意的拒绝，要把原因带给调用方，不能和"查找出错"一样吞成 null
+      if (error instanceof AllMachinesTrippedError || error instanceof AllMachinesOverloadedError) {
         throw error;
       }
       logger.error('查找可用机器失败:', error);
       return null;
     }
+  }
+
+  /**
+   * 已连接、且并发槽已满（instance_count >= max_instances）的机器 id，按 id 排序。
+   * 给「并发槽全满时找机器回收空闲会话」用：只收已连接的，没连接的发了回收请求也没人处理。
+   */
+  static async findFullMachineIds(): Promise<string[]> {
+    const { connectionManager } = await import('../services/machine-grpc/index.js');
+    const connectedMachineIds = connectionManager.getAllConnectedMachines();
+    if (connectedMachineIds.length === 0) {
+      return [];
+    }
+
+    const machines = await db('machines')
+      .whereIn('id', connectedMachineIds)
+      .whereRaw('instance_count >= max_instances')
+      .orderBy('id', 'asc')
+      .select('id');
+    return machines.map((machine) => machine.id);
   }
 
   // 判断机器是否过载，返回过载原因（未过载或指标未知时返回空字符串）
@@ -315,14 +397,7 @@ export class MachineModel {
       return '';
     }
 
-    const reasons: string[] = [];
-    if (machine.cpu_usage > thresholds.cpuThreshold) {
-      reasons.push(`cpu ${machine.cpu_usage}%`);
-    }
-    if (machine.memory_usage > thresholds.memoryThreshold) {
-      reasons.push(`memory ${machine.memory_usage}%`);
-    }
-    return reasons.join(', ');
+    return describeMetricOverload(machine.cpu_usage, machine.memory_usage, thresholds);
   }
 
   // 增加实例计数

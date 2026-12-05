@@ -10,7 +10,7 @@
 | `GRPC_PORT` | gRPC 服务端口 | 否 | `50051` |
 | `PROXY_PORT` | 浏览器 WebSocket 代理端口 | 否 | `8081` |
 | `MACHINE_MONITOR_INTERVAL` | 机器健康监控轮询间隔（毫秒） | 否 | `30000` |
-| `SESSION_TIMEOUT` | 会话空闲超时（**秒**；machine 侧同名变量是毫秒） | 否 | `60` |
+| `SESSION_TIMEOUT` | **目前不生效**：manager 侧只解析并写进配置（秒），没有任何代码读取它。想调整会话回收，用 machine 侧的 `SESSION_ACTIVITY_TIMEOUT` / `DISCONNECTION_TIMEOUT`（见下） | 否 | `60` |
 | `CORS_ORIGINS` | 允许的 CORS 来源，逗号分隔，空项忽略。未设置时：生产环境不放行任何来源，其它环境为 `http://localhost:3000`、`http://localhost:5173` | 否 | - |
 | `HTTPS` | 是否启用 HSTS，只认 `true` / `false`，且只在 `NODE_ENV=production` 时生效 | 否 | `false` |
 
@@ -50,7 +50,7 @@
 
 | 变量 | 说明 | 必填 | 默认值 |
 |------|------|------|--------|
-| `INSTANCE_TIMEOUT` | 实例超时（毫秒） | 否 | `60000` |
+| `INSTANCE_TIMEOUT` | **目前不生效**：只做了环境变量校验，没有任何代码读取它。实例回收看 machine 侧的 `SESSION_ACTIVITY_TIMEOUT` / `DISCONNECTION_TIMEOUT`（见下） | 否 | `60000` |
 | `MAX_SESSIONS_PER_USER` | 每用户最大同时活跃会话数 | 否 | `20` |
 | `MAX_INSTANCES` | 最大并发实例数 | 否 | `10` |
 | `PUBLIC_MACHINE_ENDPOINT` | 公网机器端点 | 否 | - |
@@ -69,11 +69,13 @@
 | `DATA_DIR` | 机器数据目录 | 否 | `<工作目录>/data` |
 | `CHROME_PATH` | Chrome 可执行文件路径 | 否 | 按平台取默认路径 |
 | `MAX_SESSIONS` | 本机最大会话数 | 否 | `10` |
-| `SESSION_TIMEOUT` | 会话超时（**毫秒**；manager 侧同名变量是秒） | 否 | `300000` |
+| `SESSION_TIMEOUT` | **目前不生效**：只解析并写进配置（毫秒），没有任何代码读取它；manager 侧的同名变量同样不生效 | 否 | `300000` |
 | `HEARTBEAT_INTERVAL` | 心跳间隔（毫秒） | 否 | `30000` |
 | `DISCONNECTION_TIMEOUT` | 断连回收等待（毫秒） | 否 | `10000` |
 | `ACTIVITY_REPORT_INTERVAL` | 活跃度上报间隔（毫秒） | 否 | `3000` |
 | `SESSION_ACTIVITY_TIMEOUT` | 会话无活跃回收时间（毫秒） | 否 | `10000` |
+
+> 会话什么时候被回收，实际由上面两个变量决定（`SESSION_TIMEOUT` 和 manager 侧的 `INSTANCE_TIMEOUT` 目前都没有代码读取）：已连接但超过 `SESSION_ACTIVITY_TIMEOUT` 没有任何活动 → 按断开处理；断开后超过 `DISCONNECTION_TIMEOUT` 没有重新接入 → 关闭浏览器。
 
 > 旧文档在这里还列过 `MANAGEMENT_SERVER_URL`、`STATUS_REPORT_INTERVAL`、`MACHINE_PORT`、`MAX_INSTANCES`，代码里并不读取，已移除；上面的"必填"列以代码为准，这些机器变量都有默认值。
 

@@ -110,6 +110,11 @@ export interface RestartCommand {
   timestamp: number;
 }
 
+/**
+ * 不在线上传输：proto 的 ManagerMessage oneof 里没有 shutdown 这个分支，
+ * manager 发出去序列化后是 0 字节，machine 收到的是空对象。保留类型只是为了不改动 deleteMachine 的现有行为；
+ * 要让它真正生效得先补 proto，那属于"删除在线机器会关掉 machine 上所有会话"的行为变更，需要单独决定。
+ */
 export interface ShutdownCommand {
   timestamp: number;
   permanent: boolean;
@@ -138,16 +143,21 @@ export interface MachineMessage {
   session_screenshot?: SessionScreenshot;
 }
 
+/** 实时截图命令：machine 截图后通过 MachineMessage.session_screenshot 回报 */
 export interface RequestScreenshotCommand {
   session_id: string;
 }
 
+// 手写类型，不从 proto 生成：新增分支必须同时写进 machine_service.proto 的 ManagerMessage oneof，
+// 否则序列化时会被静默丢掉。哪些分支在线上、哪些不在，见 proto 里 ManagerMessage 上方的说明。
 export interface ManagerMessage {
   heartbeat_request?: HeartbeatRequest;
   close_browser?: CloseBrowserCommand;
   restart?: RestartCommand;
-  shutdown?: ShutdownCommand;
   request_screenshot?: RequestScreenshotCommand;
+  /** 不在线上传输（proto 里没有这个分支），machine 也没有对应的处理逻辑 */
+  shutdown?: ShutdownCommand;
+  /** 不在线上传输（proto 里没有这个分支），machine 也没有对应的处理分支 */
   error?: { message: string };
 }
 

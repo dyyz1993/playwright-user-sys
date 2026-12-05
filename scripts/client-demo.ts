@@ -2,7 +2,7 @@ import puppeteer from 'puppeteer-core';
 import fetch from 'node-fetch';
 import fs from 'fs';
 import path from 'path';
-import playwright, { Route, Request } from 'playwright';
+import playwright, { Route, Request, type Browser } from 'playwright';
 
 // 配置
 const API_KEY = process.env.API_KEY || ''; // 从环境变量获取 API Key
@@ -142,7 +142,7 @@ async function demoUsingWebSocket() {
 /**
  * 使用浏览器执行通用操作
  */
-async function useBrowser(browser, sessionId = null) {
+async function useBrowser(browser: Browser, sessionId = null) {
   // 步骤 3：打开页面
   console.log('\n步骤 3：打开页面...');
   const page = await browser.contexts()[0].newPage();

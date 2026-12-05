@@ -240,6 +240,11 @@ export function isDemoEnabled(): boolean {
   return readBooleanEnv('DEMO_ENABLED').value !== 'false';
 }
 
+/** WEBHOOK_ALLOW_PRIVATE_NETWORKS=true：允许 webhook 发往内网 / 回环 / 云元数据地址（默认拦截，防 SSRF） */
+export function isWebhookPrivateNetworkAllowed(): boolean {
+  return readBooleanEnv('WEBHOOK_ALLOW_PRIVATE_NETWORKS').value === 'true';
+}
+
 /** LOG_LEVEL：调用时读取，非法取值直接抛错（以前是 pino 创建 logger 时抛，现在提前到读配置时） */
 export function resolveLogLevel(): string {
   const parsed = envObjectSchema.shape.LOG_LEVEL.safeParse(process.env.LOG_LEVEL);
@@ -264,7 +269,9 @@ export function getGrpcAuthSecret(): string | undefined {
   return parsed.data;
 }
 
-function readBooleanEnv(name: 'HTTPS' | 'DEMO_ENABLED'): { value: 'true' | 'false' | undefined } {
+function readBooleanEnv(name: 'HTTPS' | 'DEMO_ENABLED' | 'WEBHOOK_ALLOW_PRIVATE_NETWORKS'): {
+  value: 'true' | 'false' | undefined;
+} {
   const parsed = booleanEnvSchema.safeParse(process.env[name]);
   if (!parsed.success) {
     // 历史行为：只有字面量 'false' / 'true' 有意义，其它写法静默忽略；这里补一条告警便于排查

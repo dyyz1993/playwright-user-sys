@@ -59,6 +59,11 @@
 - **machine `/events` WebSocket**：入站消息先过 schema（热路径的鼠标 / 按键消息不合法就忽略，控制类消息回 `Invalid message`）；`fileId`、`sessionId` 不能带路径分隔符；`browseDir` / `getThumbnail` 由字符串前缀判断改为根目录包含性判断并复查真实路径（之前 `/tmp-evil`、指向 `/etc` 的软链接都能绕过）；`cleanupSessionFiles` 递归删除前先校验 session id；分片上传必须按顺序、累计不超过声明的大小
 - **`navigate` 只放行 `http:` / `https:` / `about:blank`**：以前任意字符串都会交给浏览器打开，包括 `file://`（能读到 machine 本地文件）和 `chrome://` 页面
 - **webhook**：发送前只放行 http(s) 地址（`file://`、`gopher://` 这类协议不再由服务端请求）
+- **webhook 目标地址校验（防 SSRF）**：`webhook_url` 现在只能指向公网地址。服务端发送前会解析主机名，解析结果里只要有一个不是公网地址（`127.0.0.0/8`、`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`100.64.0.0/10`、`169.254.0.0/16`、组播 / 保留段，以及 IPv6 的回环 / ULA / 链路本地 / IPv4 映射地址）就拒绝发送；之前可以把地址填成 `http://127.0.0.1:3000/api/admin/...` 或云元数据 `http://169.254.169.254/...`，让服务端替自己去请求
+  - 连接用的是校验时解析出的地址，不被 DNS 重绑定绕过；重定向不再自动跟随：307 / 308 最多跟 3 跳且每一跳重新校验，301 / 302 / 303 直接失败（事件错误里写明跳到了哪里，请改用最终地址）
+  - 被拒绝的事件按发送失败处理（最多尝试 3 次，与其它失败一致），错误原因在 webhook 事件记录里能看到
+  - webhook 消费者部署在内网时，设置 `WEBHOOK_ALLOW_PRIVATE_NETWORKS=true` 关闭这项校验
+  - 环境变量：新增 `WEBHOOK_ALLOW_PRIVATE_NETWORKS`（manager，默认不设置）
 
 环境变量：
 

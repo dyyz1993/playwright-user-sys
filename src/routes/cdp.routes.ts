@@ -5,6 +5,7 @@ import { createBrowserSession, releaseSession } from '../services/session.servic
 import { logger } from '@shared/utils/logger.js';
 import { UserStatus, SessionStatus } from '@shared/types/index.js';
 import { env } from '../config/env.js';
+import { getCapacityRetryAfterMs, toRetryAfterSeconds } from '../utils/response.js';
 import {
   apiKeyHeaderSchema,
   apiKeyQuerySchema,
@@ -90,6 +91,12 @@ export default async function cdpRoutes(fastify: FastifyInstance): Promise<void>
     } catch (error: unknown) {
       const errMsg = error instanceof Error ? error.message : String(error);
       logger.error('CDP /json/version error:', error);
+      // 所有机器满员 / 都过载：暂时不可用，回 503 + Retry-After 而不是 500（issue #100）
+      const retryAfterMs = getCapacityRetryAfterMs(error);
+      if (retryAfterMs !== null) {
+        reply.header('Retry-After', toRetryAfterSeconds(retryAfterMs));
+        return reply.status(503).send({ error: errMsg });
+      }
       return reply.status(500).send({ error: errMsg });
     }
   };
@@ -168,6 +175,12 @@ export default async function cdpRoutes(fastify: FastifyInstance): Promise<void>
     } catch (error: unknown) {
       const errMsg = error instanceof Error ? error.message : String(error);
       logger.error('CDP /json/new error:', error);
+      // 所有机器满员 / 都过载：暂时不可用，回 503 + Retry-After 而不是 500（issue #100）
+      const retryAfterMs = getCapacityRetryAfterMs(error);
+      if (retryAfterMs !== null) {
+        reply.header('Retry-After', toRetryAfterSeconds(retryAfterMs));
+        return reply.status(503).send({ error: errMsg });
+      }
       return reply.status(500).send({ error: errMsg });
     }
   });

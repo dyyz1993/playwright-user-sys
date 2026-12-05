@@ -150,6 +150,38 @@ describe('cdp.routes - 路由级（app.inject）', () => {
     });
   });
 
+  describe('暂时不可用（所有机器满员 / 都过载）→ 503 + Retry-After（issue #100）', () => {
+    /** session.service 在本文件里是 mock：按真实错误类的形状造（类名 + retryAfterMs） */
+    function capacityError(name: string) {
+      return Object.assign(new Error('capacity'), { name, retryAfterMs: 30000 });
+    }
+
+    it.each([
+      ['GET /json/version', '/json/version', 'GET'],
+      ['PUT /json/new', '/json/new', 'PUT'],
+    ])('%s：NoCapacityError / AllMachinesOverloadedError 都回 503，带 Retry-After', async (_label, url, method) => {
+      for (const name of ['NoCapacityError', 'AllMachinesOverloadedError']) {
+        vi.clearAllMocks();
+        mockCreateBrowserSession.mockRejectedValue(capacityError(name));
+
+        const res = await app.inject({ method: method as 'GET', url, headers: { 'x-api-key': API_KEY } });
+
+        expect(res.statusCode, name).toBe(503);
+        expect(res.headers['retry-after'], name).toBe('30');
+        expect(res.json()).toEqual({ error: 'capacity' });
+      }
+    });
+
+    it('已知坏样本：其它错误仍然回 500、不带 Retry-After（不回归）', async () => {
+      mockCreateBrowserSession.mockRejectedValue(new Error('boom'));
+
+      const res = await app.inject({ method: 'GET', url: '/json/version', headers: { 'x-api-key': API_KEY } });
+
+      expect(res.statusCode).toBe(500);
+      expect(res.headers['retry-after']).toBeUndefined();
+    });
+  });
+
   describe('GET /json/close/:sessionId', () => {
     it('已知坏样本：sessionId 不是 uuid → 404 Session not found（原行为）', async () => {
       const res = await app.inject({ method: 'GET', url: '/json/close/not-a-uuid', headers: { 'x-api-key': API_KEY } });

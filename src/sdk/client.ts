@@ -47,6 +47,32 @@ export interface SessionData {
 }
 
 /**
+ * 请求失败时抛的错误：文案用服务端的 error，另带 HTTP 状态码；
+ * 503（并发已满 / 都过载）这类「稍后重试」的响应还带 Retry-After（秒）
+ */
+export interface ApiRequestError extends Error {
+  status: number;
+  retryAfterSeconds?: number;
+}
+
+export function isApiRequestError(error: unknown): error is ApiRequestError {
+  return error instanceof Error && typeof (error as { status?: unknown }).status === 'number';
+}
+
+function toRequestError(
+  response: { status: number; headers: { get(name: string): string | null } },
+  message: string
+): ApiRequestError {
+  const error = new Error(message) as ApiRequestError;
+  error.status = response.status;
+  const retryAfter = Number(response.headers.get('retry-after'));
+  if (Number.isFinite(retryAfter) && retryAfter > 0) {
+    error.retryAfterSeconds = retryAfter;
+  }
+  return error;
+}
+
+/**
  * 分页响应接口
  */
 export interface PaginatedResponse<T> {
@@ -121,7 +147,7 @@ export class Client {
         // Intentionally empty — use default errorMessage if response body is not JSON
       }
 
-      throw new Error(errorMessage);
+      throw toRequestError(response, errorMessage);
     }
 
     return response.json();

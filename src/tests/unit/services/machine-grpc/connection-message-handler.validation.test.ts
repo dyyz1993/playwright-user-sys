@@ -5,6 +5,7 @@ const mockMachineModel = vi.hoisted(() => ({
   update: vi.fn().mockResolvedValue(undefined),
   incrementInstanceCount: vi.fn().mockResolvedValue(undefined),
   decrementInstanceCount: vi.fn().mockResolvedValue(undefined),
+  syncInstanceCount: vi.fn().mockResolvedValue(false),
 }));
 
 vi.mock('../../../../models/machine.model.js', () => ({ MachineModel: mockMachineModel }));
@@ -104,10 +105,12 @@ describe('ConnectionMessageHandler —— 非法消息 warn + 忽略', () => {
       expect(mockUpdateMachineStatus).toHaveBeenCalledWith(
         expect.objectContaining({ cpu_usage: 45.5, active_sessions: 3 })
       );
+      // 实例数不再随指标无条件覆盖，改为落库后用机器上报值单独校正
       expect(mockMachineModel.update).toHaveBeenCalledWith(
         'machine-001',
-        expect.objectContaining({ instanceCount: 3 })
+        expect.objectContaining({ cpuUsage: 45.5, memoryUsage: 62.3 })
       );
+      expect(mockMachineModel.syncInstanceCount).toHaveBeenCalledWith('machine-001', 3);
       expect(mockLogger.warn).not.toHaveBeenCalled();
     });
 

@@ -265,6 +265,36 @@ describe('SessionController', () => {
   });
 
   // ========================================
+  // SESS-03b: 创建会话-所有机器都在启动失败熔断冷却
+  // ========================================
+  it('所有机器都在熔断冷却时创建会话应该回 503 并带上可重试时间', async () => {
+    vi.mocked(createBrowserSession).mockRejectedValue(new Error('所有机器都在启动失败熔断冷却中，约 12 秒后重试'));
+
+    const { createSession } = await import('../../../controllers/session.controller.js');
+
+    const request = {
+      user: {
+        id: 1,
+        role: UserRole.USER,
+      },
+      body: {},
+      log: {
+        info: vi.fn(),
+        error: vi.fn(),
+      },
+    };
+
+    const reply = {
+      code: vi.fn(),
+      send: vi.fn(),
+    };
+
+    await createSession(request as unknown as Record<string, unknown>, reply as unknown as Record<string, unknown>);
+
+    expect(sendError).toHaveBeenCalledWith(reply, '所有机器都在启动失败熔断冷却中，约 12 秒后重试', 503);
+  });
+
+  // ========================================
   // SESS-04: 获取会话详情成功
   // ========================================
   it('应该成功获取会话详情', async () => {

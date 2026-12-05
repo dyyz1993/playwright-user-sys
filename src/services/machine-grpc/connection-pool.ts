@@ -1,6 +1,7 @@
 import * as grpc from '@grpc/grpc-js';
 import { logger } from '@shared/utils/logger.js';
 import { MachineModel } from '../../models/machine.model.js';
+import { forgetMachine } from '../machine-heartbeat-tracker.service.js';
 import type {
   MachineMessage,
   ManagerMessage,
@@ -47,6 +48,8 @@ export class ConnectionPool {
     }
 
     this.connections.delete(machineId);
+    // 机器断线，心跳记录作废
+    forgetMachine(machineId);
 
     const client = this.clients.get(machineId);
     if (client) {

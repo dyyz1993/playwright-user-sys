@@ -8,6 +8,7 @@ import { env } from '../config/env.js';
 import { db } from '../config/database.js';
 import { calculateCreditsUsed } from '@shared/utils/credits-calculator.js';
 import { v4 as uuidv4 } from 'uuid';
+import { machineBreaker } from './machine-circuit-breaker.service.js';
 // Dynamic import to avoid import-time side effects (gRPC/proto loading)
 // machine-grpc/index.ts creates connectionManager and loads proto at import time
 
@@ -245,12 +246,17 @@ export async function createBrowserSession(
 
   logger.info(`创建会话成功: ${sessionId}`);
 
+  // 浏览器是否已启动成功：用来区分"启动失败"和"启动成功后落库 / 建连失败"，只有前者算机器启动失败
+  let launchSucceeded = false;
   try {
     logger.info(`向机器 ${machineId} 发送启动浏览器请求 (sessionId: ${sessionId})`);
 
     const { connectionManager } = await import('./machine-grpc/index.js');
     const launchOptions = { ...options, userId };
     const result = await connectionManager.launchBrowser(machineId, sessionId, launchOptions);
+    // 启动成功：清掉这台机器的启动失败计数
+    machineBreaker.recordLaunchSuccess(machineId);
+    launchSucceeded = true;
     logger.info(`启动浏览器结果: ${JSON.stringify(result)}`);
 
     const now = new Date();
@@ -300,6 +306,11 @@ export async function createBrowserSession(
       created_at: createdAt,
     };
   } catch (error: unknown) {
+    // 按启动结果记一笔（会话级错误由熔断器忽略，不计数）。
+    // 浏览器已经起来、只是后面落库 / 建连出错时不算机器启动失败
+    if (!launchSucceeded) {
+      machineBreaker.recordLaunchFailure(machineId, error);
+    }
     const errMsg = error instanceof Error ? error.message : String(error);
     const errorCode = (error as { code?: string }).code;
     if (

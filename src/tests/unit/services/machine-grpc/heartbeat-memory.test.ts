@@ -10,6 +10,7 @@ vi.mock('../../../../models/machine.model.js', () => ({
   MachineModel: {
     findById: vi.fn(),
     update: vi.fn(),
+    syncInstanceCount: vi.fn().mockResolvedValue(false),
   },
 }));
 
@@ -142,9 +143,11 @@ describe('handleHeartbeat：心跳时刻先写内存', () => {
     expect(MachineModel.update).toHaveBeenCalledWith('m1', {
       cpuUsage: 41.5,
       memoryUsage: 55.25,
-      instanceCount: 3,
+      diskUsage: 63,
       status: 'online',
     });
+    // 实例数不再随指标无条件覆盖，改为在落库之后单独校正
+    expect(MachineModel.syncInstanceCount).toHaveBeenCalledWith('m1', 3);
     const machine = memoryStore.getAllMachines().find((m) => m.machine_id === 'm1');
     expect(Date.now() - machine!.last_heartbeat.getTime()).toBeLessThan(5000);
     expect(machine!.active_sessions).toBe(3);

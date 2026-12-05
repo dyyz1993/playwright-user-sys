@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import { FastifyRequest, FastifyReply, RouteGenericInterface } from 'fastify';
 
 export type {

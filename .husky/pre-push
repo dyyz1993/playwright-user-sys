@@ -8,44 +8,13 @@
 HOOK_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$HOOK_DIR/.." && pwd)
 
-# node 由 nvm 管理时，git 从 IDE / 图形界面被调用会拿不到交互 shell 的 PATH。
-# 这里只做一次保守的 PATH 补充：优先 .nvmrc 指定的版本，否则取最高的、同时带 node 和 pnpm 的版本；
-# 找不到就保持原样，走下面的跳过提示。不去 source nvm.sh（慢，且会改动当前 shell 环境）。
-hook_ensure_node_path() {
-  if command -v node >/dev/null 2>&1 && command -v pnpm >/dev/null 2>&1; then
-    return
-  fi
-  nvm_dir="${NVM_DIR:-$HOME/.nvm}"
-  [ -d "$nvm_dir/versions/node" ] || return
-  candidate=""
-  if [ -f "$REPO_ROOT/.nvmrc" ]; then
-    requested=$(tr -d 'v \t\r\n' < "$REPO_ROOT/.nvmrc" 2>/dev/null)
-    candidate=$(ls -d "$nvm_dir/versions/node/v$requested" "$nvm_dir/versions/node/v$requested."* 2>/dev/null | tail -1 || true)
-  fi
-  if [ -z "$candidate" ] || [ ! -x "$candidate/bin/pnpm" ]; then
-    candidate=$(for dir in "$nvm_dir"/versions/node/*; do
-      [ -x "$dir/bin/node" ] && [ -x "$dir/bin/pnpm" ] && echo "$dir"
-    done | tail -1)
-  fi
-  if [ -n "$candidate" ]; then
-    PATH="$candidate/bin:$PATH"
-    export PATH
-  fi
-}
-
-# 用法：hook_check_deps "<步骤名>"；可执行返回 0，需跳过返回 1（已打印原因）
-hook_check_deps() {
-  if ! command -v node >/dev/null 2>&1 || ! command -v pnpm >/dev/null 2>&1; then
-    echo "⚠️  未找到 pnpm / node，已跳过 $1。"
-    echo "   node 由 nvm 管理时，钩子可能拿不到交互 shell 的 PATH：请在项目目录的终端里重新推送；CI 仍会检查"
-    return 1
-  fi
-  if [ ! -d "$REPO_ROOT/node_modules" ]; then
-    echo "⚠️  依赖未安装（node_modules 不存在），已跳过 $1，请先 pnpm install；CI 仍会检查"
-    return 1
-  fi
-  return 0
-}
+# 公共函数（hook_ensure_node_path / hook_check_deps）在 hook-common.sh 里。
+# 加载不了就直接失败：否则下面每个 hook_check_deps 调用都会 command not found 并走跳过分支，等于悄悄放行。
+if [ ! -f "$HOOK_DIR/hook-common.sh" ]; then
+  echo "❌ 找不到 $HOOK_DIR/hook-common.sh，钩子中止"
+  exit 1
+fi
+. "$HOOK_DIR/hook-common.sh"
 
 hook_ensure_node_path
 
@@ -63,7 +32,7 @@ SKIPPED=""
 
 # 1. 完整 ESLint（不仅是 staged 文件）
 echo "1️⃣  ESLint 全量检查..."
-if hook_check_deps "lint"; then
+if hook_check_deps "lint" "推送"; then
   pnpm lint || FAILED=1
 else
   SKIPPED="$SKIPPED lint"
@@ -72,7 +41,7 @@ fi
 # 2. TypeScript 类型检查（生产代码 + 测试 + 脚本）
 echo ""
 echo "2️⃣  TypeScript 类型检查..."
-if hook_check_deps "typecheck"; then
+if hook_check_deps "typecheck" "推送"; then
   pnpm typecheck || FAILED=1
 else
   SKIPPED="$SKIPPED typecheck"
@@ -81,7 +50,7 @@ fi
 # 3. 单元测试
 echo ""
 echo "3️⃣  单元测试..."
-if hook_check_deps "test:unit"; then
+if hook_check_deps "test:unit" "推送"; then
   pnpm test:unit || FAILED=1
 else
   SKIPPED="$SKIPPED test:unit"

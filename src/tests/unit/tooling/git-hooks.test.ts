@@ -2,8 +2,9 @@
  * TOOLING: git 钩子与 package.json scripts 的一致性
  *
  * 两类测试：
- * - 静态：读 .husky/*.ts 钩子文本，断言它引用的脚本都存在、步骤内容符合约定（防止以后被改坏）
- * - 行为：把钩子复制到临时目录，用桩 node / pnpm 真实执行，验证"依赖缺失时跳过并提示"和"nvm PATH 回退"
+ * - 静态：读 .husky/ 下两个钩子和公共函数文件的文本，断言它们引用的脚本都存在、步骤内容符合约定（防止以后被改坏）
+ * - 行为：把钩子复制到临时目录，用桩 node / pnpm 真实执行，验证"依赖缺失时跳过并提示"、"nvm PATH 回退"
+ *   和"公共函数文件缺失时直接失败"
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -14,6 +15,8 @@ import { spawnSync } from 'node:child_process';
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('../../../../', import.meta.url)));
 const HOOKS = ['pre-commit', 'pre-push'] as const;
+/** 两个钩子共用的函数（hook_ensure_node_path / hook_check_deps），由钩子 source 进来 */
+const HOOK_COMMON = 'hook-common.sh';
 
 const packageJson = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')) as {
   scripts: Record<string, string>;
@@ -118,6 +121,23 @@ describe('钩子步骤约定', () => {
     expect(ci).toContain('pnpm typecheck');
     expect(ci).not.toContain('pnpm build');
   });
+
+  it.each(HOOKS)('%s 从 hook-common.sh 加载公共函数，自己不再定义', (name) => {
+    const text = hookText(name);
+    // 公共函数在加载失败时会 command not found；钩子必须先检查文件存在并直接失败，不能落到跳过分支
+    const guardIndex = text.indexOf('if [ ! -f "$HOOK_DIR/hook-common.sh" ]; then');
+    const sourceIndex = text.indexOf('. "$HOOK_DIR/hook-common.sh"');
+    expect(guardIndex).toBeGreaterThan(-1);
+    expect(sourceIndex).toBeGreaterThan(guardIndex);
+    expect(text.slice(guardIndex, sourceIndex)).toContain('exit 1');
+    expect(text).not.toMatch(/^hook_\w+\(\) \{/m);
+  });
+
+  it('hook-common.sh 定义了两个钩子共用的函数', () => {
+    const common = hookText(HOOK_COMMON);
+    expect(common).toMatch(/^hook_ensure_node_path\(\) \{/m);
+    expect(common).toMatch(/^hook_check_deps\(\) \{/m);
+  });
 });
 
 // ========================================
@@ -131,10 +151,16 @@ beforeAll(() => {
 });
 
 /**
- * 搭一个最小仓库：只有钩子、门禁脚本和空 src/。
- * deps 控制 node / pnpm / node_modules 是否"装了"；stubPnpm 记录被调用的脚本名。
+ * 搭一个最小仓库：只有钩子、公共函数文件、门禁脚本和空 src/。
+ * deps 控制 node / pnpm / node_modules 是否"装了"；stubPnpm 记录被调用的脚本名；
+ * withoutCommon 模拟只拷了钩子、没带上 hook-common.sh 的情况。
  */
-function makeRepo(id: string, hook: string, deps: { bin: string | null; nodeModules: boolean; nvmrc?: string }): Repo {
+function makeRepo(
+  id: string,
+  hook: string,
+  deps: { bin: string | null; nodeModules: boolean; nvmrc?: string },
+  options: { withoutCommon?: boolean } = {}
+): Repo {
   const dir = join(tmpRoot, id);
   const home = join(dir, 'home');
   mkdirSync(home, { recursive: true });
@@ -142,6 +168,9 @@ function makeRepo(id: string, hook: string, deps: { bin: string | null; nodeModu
   mkdirSync(join(repo, 'src'), { recursive: true });
   mkdirSync(join(repo, '.husky'));
   cpSync(join(REPO_ROOT, '.husky', hook), join(repo, '.husky', hook));
+  if (!options.withoutCommon) {
+    cpSync(join(REPO_ROOT, '.husky', HOOK_COMMON), join(repo, '.husky', HOOK_COMMON));
+  }
   cpSync(join(REPO_ROOT, 'scripts'), join(repo, 'scripts'), {
     recursive: true,
     filter: (src) => !src.endsWith('.ts') && !src.endsWith('.mjs') && !src.endsWith('.js'),
@@ -175,7 +204,8 @@ function makeRepo(id: string, hook: string, deps: { bin: string | null; nodeModu
 }
 
 function runHook(repo: Repo, name: string, env: Record<string, string> = {}) {
-  return spawnSync('sh', [join('.husky', name)], {
+  // -e 与 husky 的真实执行方式一致（.husky/_/h 里是 sh -e <钩子>）：任何一步意外失败都会直接退出
+  return spawnSync('sh', ['-e', join('.husky', name)], {
     cwd: repo.repo,
     // 模拟 git 从图形界面被调用：PATH 里只有系统目录，也没有 NVM_DIR
     env: {
@@ -223,6 +253,15 @@ describe('钩子在依赖缺失时的行为', () => {
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain('依赖未安装');
     expect(result.stdout).not.toContain('未找到 pnpm / node');
+  });
+
+  it.each(HOOKS)('%s 缺少 hook-common.sh 时直接失败，不会把检查悄悄跳过', (name) => {
+    const repo = makeRepo(`no-common-${name}`, name, { bin: null, nodeModules: false }, { withoutCommon: true });
+    const result = runHook(repo, name);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('找不到');
+    expect(result.stdout).toContain('hook-common.sh');
+    expect(result.stdout).not.toMatch(/✅/);
   });
 });
 

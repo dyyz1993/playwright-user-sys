@@ -46,9 +46,11 @@ describe('CI workflow configuration', () => {
       expect(data.yaml.on?.pull_request?.branches).toContain('develop');
     });
 
-    it('should contain build step', () => {
+    // CI 只做类型检查；产物构建在 docker-build.yml 的 Dockerfile 里，不在这里重复
+    it('should type-check instead of building', () => {
       if (!data?.content) return;
-      expect(data.content).toContain('pnpm build');
+      expect(data.content).toContain('pnpm typecheck');
+      expect(data.content).not.toContain('pnpm build');
     });
 
     it('should contain test:unit step', () => {

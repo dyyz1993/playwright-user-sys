@@ -400,7 +400,8 @@ export async function getSessionFiles(request: FastifyRequest, reply: FastifyRep
       return sendError(reply, '会话不存在或不属于该用户', 404);
     }
 
-    const sessionTempDir = path.join(tempDir, sessionId);
+    // 路径用查到的那条记录的 id 来拼，不用请求参数：两者相同，但这样能一眼看出（静态扫描也认得出）路径不依赖外部输入
+    const sessionTempDir = path.join(tempDir, session.id);
 
     if (!fs.existsSync(sessionTempDir)) {
       return sendSuccess(reply, { files: [] });

@@ -33,13 +33,29 @@ export const statusMethods = {
     return crudMethods.findById(id);
   },
 
-  async markDisconnected(id: string, duration: number): Promise<Session | null> {
+  /**
+   * 结算会话并写入终态。
+   *
+   * - 不传 options：最终状态为 DISCONNECTED（行为与之前完全一致）。
+   * - 传 `{ status: SessionStatus.ERROR }`：最终状态为 ERROR，记录 error_message，不写 disconnected_at；
+   *   用于机器离线等异常结束的场景；终态守卫、时长计算、差额扣点、点数不足扣到 0、
+   *   credit_history、instance_count 递减都不变。
+   */
+  async markDisconnected(
+    id: string,
+    duration: number,
+    options?: { status?: SessionStatus.DISCONNECTED | SessionStatus.ERROR; error?: string }
+  ): Promise<Session | null> {
     const { logger } = await import('@shared/utils/logger.js');
+
+    const finalStatus = options?.status === SessionStatus.ERROR ? SessionStatus.ERROR : SessionStatus.DISCONNECTED;
+    const isError = finalStatus === SessionStatus.ERROR;
+    const actionLabel = isError ? '标记会话为错误' : '标记会话已断开';
 
     await db.transaction(async (trx) => {
       const session = await trx('sessions').where({ id }).first();
       if (!session) {
-        logger.error(`标记会话已断开失败: 会话不存在 (${id})`);
+        logger.error(`${actionLabel}失败: 会话不存在 (${id})`);
         return;
       }
 
@@ -73,10 +89,15 @@ export const statusMethods = {
       const creditsUsed = calculateCreditsUsed(finalDuration);
 
       logger.info(
-        `标记会话已断开 (${id}): 持续时间=${finalDuration}秒, 消耗点数=${creditsUsed}点, 初始消耗=${initialCreditsUsed}点`
+        `${actionLabel} (${id}): 持续时间=${finalDuration}秒, 消耗点数=${creditsUsed}点, 初始消耗=${initialCreditsUsed}点` +
+          (isError ? `, 原因=${options?.error ?? '未提供'}` : '')
       );
 
       try {
+        // 与之前一致：不写 disconnected_at；异常结束时额外记录 error_message
+        const statusFields: Record<string, unknown> =
+          isError && options?.error !== undefined ? { error_message: options.error } : {};
+
         const updateResult = await trx('sessions')
           .where({ id })
           .whereNotIn('status', [
@@ -86,11 +107,12 @@ export const statusMethods = {
             SessionStatus.COMPLETED,
           ])
           .update({
-            status: SessionStatus.DISCONNECTED,
+            status: finalStatus,
             end_time: new Date(),
             duration: finalDuration,
             credits_used: creditsUsed,
             updated_at: new Date(),
+            ...statusFields,
           });
 
         const rowsAffected = Array.isArray(updateResult) ? updateResult[0] : updateResult;
@@ -139,7 +161,9 @@ export const statusMethods = {
                 amount: creditsToDeduct,
                 action: 'use',
                 balance_after: balanceAfter,
-                description: `Session usage: ${id.substring(0, 8)}... (${finalDuration}s)`,
+                description: isError
+                  ? `Session ended with error: ${id.substring(0, 8)}... (${finalDuration}s) - ${options?.error ?? 'unknown'}`
+                  : `Session usage: ${id.substring(0, 8)}... (${finalDuration}s)`,
                 metadata: { session_id: id, duration: finalDuration },
               },
               trx
@@ -153,7 +177,7 @@ export const statusMethods = {
           logger.info(`无需额外扣费 (${id}), credits_used 未增加`);
         }
       } catch (error: unknown) {
-        logger.error(`标记会话已断开失败 (${id}):`, error);
+        logger.error(`${actionLabel}失败 (${id}):`, error);
         throw error;
       }
     });

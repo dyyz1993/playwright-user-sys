@@ -17,6 +17,7 @@
  * INT-LIFECYCLE-013: 活跃会话监控
  * INT-LIFECYCLE-014: 会话详情
  * INT-LIFECYCLE-015: 会话清理
+ * INT-LIFECYCLE-016: 机器离线时的会话结算（issue #69）
  */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
@@ -447,6 +448,7 @@ describe('会话生命周期集成测试', () => {
 
   /**
    * INT-LIFECYCLE-015: 会话清理
+   * INT-LIFECYCLE-016: 机器离线时的会话结算（issue #69）
    * 测试能够清理超时会话
    */
   it('INT-LIFECYCLE-015: 应该能清理超时会话', { timeout: 70000 }, async () => {
@@ -471,5 +473,77 @@ describe('会话生命周期集成测试', () => {
     // 验证会话已被标记为过期
     const expiredSession = await SessionModel.findById(session!.id);
     expect(expiredSession).toHaveProperty('status', SessionStatus.EXPIRED);
+  });
+
+  /**
+   * INT-LIFECYCLE-016: 机器离线时的会话结算
+   * 活跃会话（created / connected）被结算为 error 且写入 end_time，
+   * 早已结束的历史会话一字未改，用户点数只按差额扣一次
+   */
+  it('INT-LIFECYCLE-016: 机器离线应只结算活跃会话且只扣一次点', async () => {
+    const offlineModule = await import('../../src/services/machine-offline.service.js');
+    const handleMachineOfflineSessions = offlineModule.handleMachineOfflineSessions;
+    const REASON = '机器离线：集成测试';
+
+    const created = await SessionModel.create({
+      user_id: testUser.id,
+      machine_id: testMachine.id,
+      port: await getFreePort(),
+    });
+    const connected = await SessionModel.create({
+      user_id: testUser.id,
+      machine_id: testMachine.id,
+      port: await getFreePort(),
+    });
+    await SessionModel.markConnected(connected!.id);
+    // 早已 error 的历史会话
+    const historical = await SessionModel.create({
+      user_id: testUser.id,
+      machine_id: testMachine.id,
+      port: await getFreePort(),
+    });
+    await SessionModel.markError(historical!.id, 60);
+
+    // 把两条活跃会话的开始时间拨到过去，保证有时长和点数可结算
+    const past = new Date(Date.now() - 120000);
+    await db('sessions').whereIn('id', [created!.id, connected!.id]).update({ start_time: past });
+
+    const historyBefore = await db('sessions').where({ id: historical!.id }).first();
+    const creditsBefore = Number((await db('users').where({ id: testUser.id }).first()).credits);
+    const lastHistoryId = (await db('credit_history').max('id as maxId').first()).maxId || 0;
+
+    const count = await handleMachineOfflineSessions(testMachine.id, REASON);
+
+    expect(count).toBe(2);
+
+    for (const id of [created!.id, connected!.id]) {
+      const row = await db('sessions').where({ id }).first();
+      expect(row.status).toBe(SessionStatus.ERROR);
+      expect(row.error_message).toBe(REASON);
+      expect(row.end_time).toBeTruthy();
+      expect(row.disconnected_at).toBeNull();
+      expect(Number(row.credits_used)).toBeGreaterThanOrEqual(1);
+    }
+
+    // 历史会话一字未改
+    const historyAfter = await db('sessions').where({ id: historical!.id }).first();
+    expect(historyAfter).toEqual(historyBefore);
+
+    // 点数 = 扣除两条会话的 credits_used 之和，且 credit_history 恰好新增两条
+    const settledRows = await db('sessions').whereIn('id', [created!.id, connected!.id]);
+    const expectedDeducted = settledRows.reduce(
+      (sum: number, r: { credits_used: number | string }) => sum + Number(r.credits_used),
+      0
+    );
+    const creditsAfter = Number((await db('users').where({ id: testUser.id }).first()).credits);
+    expect(creditsBefore - creditsAfter).toBe(expectedDeducted);
+
+    const newHistory = await db('credit_history').where('id', '>', lastHistoryId);
+    expect(newHistory.length).toBe(2);
+
+    // 幂等：再次触发没有新的结算、没有新的扣点
+    expect(await handleMachineOfflineSessions(testMachine.id, REASON)).toBe(0);
+    expect(Number((await db('users').where({ id: testUser.id }).first()).credits)).toBe(creditsAfter);
+    expect((await db('credit_history').where('id', '>', lastHistoryId)).length).toBe(2);
   });
 });

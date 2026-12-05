@@ -1,4 +1,5 @@
 import { db } from '../config/database.js';
+import { env } from '../config/env.js';
 import { logger } from '@shared/utils/logger.js';
 
 export interface MetricsMemory {
@@ -106,7 +107,7 @@ export async function getHealthStatus(deps?: {
   getRegisteredMachineCount?: () => Promise<number>;
   getSqliteClient?: () => string;
 }): Promise<HealthResponse> {
-  const getSqliteClient = deps?.getSqliteClient ?? (() => process.env.DB_DRIVER || 'better-sqlite3');
+  const getSqliteClient = deps?.getSqliteClient ?? (() => env.DB_DRIVER);
 
   const [database, grpc] = await Promise.all([
     checkDatabase(),
@@ -123,7 +124,7 @@ export async function getHealthStatus(deps?: {
     timestamp: new Date().toISOString(),
     uptime: Math.floor((Date.now() - startTime) / 1000),
     dbDriver: getSqliteClient(),
-    dbType: process.env.DB_TYPE || 'sqlite',
+    dbType: env.DB_TYPE,
     components,
   };
 }

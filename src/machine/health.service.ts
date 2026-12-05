@@ -3,7 +3,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { logger } from '@shared/utils/logger.js';
 import { browserService } from './browser.service.js';
-import { CONFIG } from './config.js';
+import { CONFIG, machineEnv } from './config.js';
 
 const startTime = Date.now();
 
@@ -30,8 +30,8 @@ function buildHealthResponse() {
 }
 
 export function startHealthServer(port?: number): void {
-  const healthPort = port || parseInt(process.env.MACHINE_HEALTH_PORT || '9100', 10);
-  const healthHost = process.env.MACHINE_HEALTH_HOST || '0.0.0.0';
+  const healthPort = port || machineEnv.MACHINE_HEALTH_PORT;
+  const healthHost = machineEnv.MACHINE_HEALTH_HOST;
 
   if (server) {
     logger.warn(`Health server already running on port ${healthPort}`);

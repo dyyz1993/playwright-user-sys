@@ -22,6 +22,8 @@ function capacityErrorFromModel(
 const mockConnectionManager = {
   launchBrowser: vi.fn(),
   closeBrowser: vi.fn(),
+  // 选不到机器时用来区分「没有在线的机器」和「并发槽全满」
+  getAllConnectedMachines: vi.fn(() => ['machine-1']),
 };
 
 // Shared mock for 启动失败熔断器 - 验证 createBrowserSession 会按启动结果记账
@@ -66,10 +68,6 @@ vi.mock('../../../models/machine.model.js', () => ({
 const mockReclaimIdleSessionForCapacity = vi.fn();
 vi.mock('../../../services/session-reclaim.service.js', () => ({
   reclaimIdleSessionForCapacity: mockReclaimIdleSessionForCapacity,
-}));
-
-vi.mock('../../../services/machine-grpc/index.js', () => ({
-  connectionManager: mockConnectionManager,
 }));
 
 vi.mock('../../../services/machine-grpc/index.js', () => ({
@@ -173,6 +171,9 @@ describe('SessionService', () => {
     mockMachineBreaker.recordLaunchSuccess.mockReset();
     const machineModuleForReset = await import('../../../models/machine.model.js');
     vi.mocked(machineModuleForReset.MachineModel.findAvailable).mockReset();
+    // 默认有在线机器；「没有在线机器」的用例自己改成空
+    mockConnectionManager.getAllConnectedMachines.mockReset();
+    mockConnectionManager.getAllConnectedMachines.mockReturnValue(['machine-1']);
 
     const module = await import('../../../services/session.service.js');
     createBrowserSession = module.createBrowserSession;
@@ -456,11 +457,26 @@ describe('SessionService', () => {
     expect(db.transaction).not.toHaveBeenCalled();
   });
 
-  it('SS-04k: 没有已连接机器（findAvailable 返回 null）→ NoCapacityError', async () => {
+  it('SS-04k: 没有已连接机器（findAvailable 返回 null）→ NoCapacityError，文案说明是在线机器的问题', async () => {
     vi.mocked(MachineModel.findAvailable).mockResolvedValue(null);
     mockReclaimIdleSessionForCapacity.mockResolvedValue([]);
+    mockConnectionManager.getAllConnectedMachines.mockReturnValue([]);
 
-    await expect(createBrowserSession(1, {}, true)).rejects.toMatchObject({ name: 'NoCapacityError' });
+    await expect(createBrowserSession(1, {}, true)).rejects.toMatchObject({
+      name: 'NoCapacityError',
+      message: '当前没有在线的机器，请稍后再试',
+    });
+  });
+
+  it('SS-04l: 有在线机器但并发槽全满、回收不到空闲会话 → NoCapacityError，文案是并发已满', async () => {
+    vi.mocked(MachineModel.findAvailable).mockResolvedValue(null);
+    mockReclaimIdleSessionForCapacity.mockResolvedValue([]);
+    mockConnectionManager.getAllConnectedMachines.mockReturnValue(['machine-1', 'machine-2']);
+
+    await expect(createBrowserSession(1, {}, true)).rejects.toMatchObject({
+      name: 'NoCapacityError',
+      message: '所有机器并发已满，请稍后再试',
+    });
   });
 
   // ========================================

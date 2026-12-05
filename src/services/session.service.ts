@@ -41,8 +41,9 @@ export class NoCapacityError extends Error {
   /** 建议调用方多久后重试（毫秒） */
   readonly retryAfterMs = 30000;
 
-  constructor() {
-    super('所有机器并发已满，请稍后再试');
+  /** 没有已连接的机器和并发槽全满是两种情况，文案要能区分，排障时一眼看出是哪一种 */
+  constructor(message: string = '所有机器并发已满，请稍后再试') {
+    super(message);
     this.name = 'NoCapacityError';
   }
 }
@@ -80,7 +81,14 @@ async function pickMachineForNewSession(): Promise<{ id: string; ip: string; pro
     }
   }
 
-  logger.error('没有可用的实例机器（没有已连接机器或并发槽全部已满）');
+  // 一台机器都没连上时说「并发已满」会误导排障，区分开
+  const { connectionManager } = await import('./machine-grpc/index.js');
+  if (connectionManager.getAllConnectedMachines().length === 0) {
+    logger.error('没有可用的实例机器（当前没有在线的机器）');
+    throw new NoCapacityError('当前没有在线的机器，请稍后再试');
+  }
+
+  logger.error('没有可用的实例机器（所有机器并发槽已满，且没有可回收的空闲会话）');
   throw new NoCapacityError();
 }
 

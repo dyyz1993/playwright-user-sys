@@ -266,6 +266,9 @@ export class ConnectionManager {
         return;
       }
 
+      // 死代码：proto 的 ManagerMessage oneof 里没有 shutdown，这条分支在线上永远走不到
+      //（manager 发的 shutdown 序列化后是 0 字节，到这里是空对象，会被下面按未知消息处理）。
+      // 保留是因为补进 proto 属于行为变更，需要单独决定。
       if (message.shutdown) {
         logger.info(`收到永久关闭命令，准备停止机器服务并退出`);
 

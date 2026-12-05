@@ -347,13 +347,14 @@ export async function deleteMachine(request: FastifyRequest<IdParamRoute>, reply
       return sendError(reply, '机器不存在', 404);
     }
 
-    // 如果机器在线，先发送关闭命令并断开连接
+    // 如果机器在线，断开连接后再删记录。注意：这里不会停止 machine 进程，它上面的浏览器会话也不受影响
     if (machine.status === 'online') {
       try {
         const { connectionManager } = await import('../services/machine-grpc/index.js');
         if (connectionManager.isConnected(machineId)) {
-          // 先发送永久关闭命令，告诉机器端不要重连
-          request.log.info(`发送永久关闭命令: ${machineId}`);
+          // 调用保留（不改变现有行为），但这条命令不在 proto 的 ManagerMessage oneof 里，machine 收不到；
+          // 它只写进流里占 500ms，不会被当成"不要重连"的指令
+          request.log.info(`写入关闭命令: ${machineId}（该分支不在 proto 里，machine 不会收到）`);
           connectionManager.sendShutdownCommand(machineId);
 
           // 等待一小段时间，确保命令被发送

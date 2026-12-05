@@ -1,13 +1,30 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as protoLoader from '@grpc/proto-loader';
 import { fileURLToPath } from 'url';
 import { readFileSync } from 'fs';
 import type { ManagerMessage } from '@shared/types/grpc.js';
 
+vi.mock('../../../../machine/grpc/system-info.js', () => ({
+  getCpuUsage: vi.fn().mockReturnValue(45.5),
+  getMemoryUsage: vi.fn().mockReturnValue(62.3),
+  getDiskUsage: vi.fn().mockResolvedValue(55.1),
+}));
+
+vi.mock('../../../../machine/health.service.js', () => ({ setGrpcConnected: vi.fn() }));
+
+const mockBrowserService = vi.hoisted(() => ({
+  takeScreenshot: vi.fn().mockResolvedValue('/screenshots/a.jpeg'),
+  closeAllBrowsers: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock('../../../../machine/browser.service.js', () => ({ browserService: mockBrowserService }));
+
+const { ConnectionManager } = await import('@machine/grpc/connection-manager.js');
+
 /**
- * 疑点核实：TS 类型 ManagerMessage 里有 shutdown / request_screenshot / error 三个分支，
- * 但 proto 的 oneof 只有 heartbeat_request / close_browser / restart。
- * 这里用 proto-loader 真实序列化 + 反序列化走一遍，看这三个分支经过线上之后还剩什么。
+ * TS 类型是手写的，不从 proto 生成，两边可能对不上。
+ * 这里用 proto-loader 真实序列化 + 反序列化走一遍，看 ManagerMessage 的每个分支经过线上之后还剩什么：
+ * 不在 oneof 里的分支序列化出来是 0 字节，machine 只会收到一个空对象。
  */
 const protoPath = fileURLToPath(new URL('../../../../shared/protos/machine_service.proto', import.meta.url));
 // 与 src/machine/grpc/index.ts 的加载参数保持一致
@@ -32,8 +49,8 @@ function remaining(message: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(message).filter(([, value]) => value !== null && value !== undefined));
 }
 
-describe('ManagerMessage 线上往返 —— proto oneof 只有三个分支', () => {
-  it('proto 源文件里 ManagerMessage 的 oneof 确实只有 heartbeat_request / close_browser / restart', () => {
+describe('ManagerMessage 线上往返', () => {
+  it('proto 源文件里 ManagerMessage 的 oneof 有哪四个分支（shutdown / error 有意不放进来）', () => {
     const protoSource = readFileSync(protoPath, 'utf-8');
     const block = protoSource.match(/message ManagerMessage \{[\s\S]*?oneof message \{([\s\S]*?)\}/);
     expect(block).not.toBeNull();
@@ -42,9 +59,9 @@ describe('ManagerMessage 线上往返 —— proto oneof 只有三个分支', ()
       .map((line) => line.trim().split(/\s+/)[1])
       .filter(Boolean)
       .sort();
-    expect(names).toEqual(['close_browser', 'heartbeat_request', 'restart']);
+    expect(names).toEqual(['close_browser', 'heartbeat_request', 'request_screenshot', 'restart']);
+    // 这两个是 TS 类型里留着但不在线上传输的分支；要补进 oneof 属于行为变更，得单独决定
     expect(names).not.toContain('shutdown');
-    expect(names).not.toContain('request_screenshot');
     expect(names).not.toContain('error');
   });
 
@@ -52,6 +69,7 @@ describe('ManagerMessage 线上往返 —— proto oneof 只有三个分支', ()
     ['heartbeat_request', { heartbeat_request: { timestamp: 1700000000000 } }],
     ['close_browser', { close_browser: { session_id: 'sess-1' } }],
     ['restart', { restart: { timestamp: 1700000000000 } }],
+    ['request_screenshot', { request_screenshot: { session_id: 'sess-1' } }],
   ] as const)('proto 里有的分支 %s 线上往返后保留', (_label, message) => {
     const received = remaining(overTheWire(message as ManagerMessage));
     expect(received[Object.keys(message)[0]]).toBeDefined();
@@ -60,9 +78,8 @@ describe('ManagerMessage 线上往返 —— proto oneof 只有三个分支', ()
   });
 
   it.each([
-    // 已知坏样本：这三个分支只在 TS 类型里存在
+    // 已知坏样本：这两个分支只在 TS 类型里存在
     ['shutdown', { shutdown: { timestamp: 1700000000000, permanent: true } }],
-    ['request_screenshot', { request_screenshot: { session_id: 'sess-1' } }],
     ['error', { error: { message: '缺少机器 ID' } }],
   ] as const)('proto 里没有的分支 %s 线上往返后丢失', (field, message) => {
     const received = remaining(overTheWire(message as ManagerMessage));
@@ -70,6 +87,12 @@ describe('ManagerMessage 线上往返 —— proto oneof 只有三个分支', ()
     // 序列化出来就是 0 字节：等价于一条空消息，machine 那边只会收到一个空对象
     expect(Buffer.from(ManagerMessageType.serialize(message as never)).length).toBe(0);
     expect(received).toEqual(remaining(overTheWire({} as ManagerMessage)));
+  });
+
+  it('request_screenshot 往返后 session_id 不丢', () => {
+    const received = remaining(overTheWire({ request_screenshot: { session_id: 'sess-1' } }));
+    // proto-loader 开了 oneofs: true：反序列化的结果里多一个 oneof 的判别字段 message，值是被选中的分支名
+    expect(received).toEqual({ request_screenshot: { session_id: 'sess-1' }, message: 'request_screenshot' });
   });
 
   it('空消息往返后是一个没有任何分支的空对象', () => {
@@ -83,5 +106,51 @@ describe('ManagerMessage 线上往返 —— proto oneof 只有三个分支', ()
     );
     expect(received).toHaveProperty('restart');
     expect(received).not.toHaveProperty('shutdown');
+  });
+});
+
+describe('真实 proto 往返之后交给 machine 的 handleManagerMessage', () => {
+  let dataHandler: (_message: unknown) => void;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    const handlers: Record<string, (_message: unknown) => void> = {};
+    const mockCall = {
+      on: vi.fn((event: string, handler: (_message: unknown) => void) => {
+        handlers[event] = handler;
+      }),
+      write: vi.fn().mockReturnValue(true),
+      end: vi.fn(),
+    };
+    const cm = new ConnectionManager('machine-001', vi.fn(), vi.fn());
+    cm.setConnected(true);
+    cm.setupStreamHandlers(mockCall as unknown as Record<string, unknown>);
+    dataHandler = handlers['data'];
+  });
+
+  /** handleManagerMessage 是异步的，等微任务 + 定时器跑完再看结果 */
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+  it('manager 发的 request_screenshot 过线后 machine 会按同一个 session id 截图', async () => {
+    const sessionId = '6f1c1a2e-3b4d-4c5e-8f90-a1b2c3d4e5f6';
+    const received = overTheWire({ request_screenshot: { session_id: sessionId } });
+
+    dataHandler(received);
+    await settle();
+
+    expect(mockBrowserService.takeScreenshot).toHaveBeenCalledTimes(1);
+    expect(mockBrowserService.takeScreenshot).toHaveBeenCalledWith(sessionId);
+  });
+
+  it('manager 发的 shutdown 过线后 machine 什么也不做（命令到不了）', async () => {
+    const received = overTheWire({ shutdown: { timestamp: 1, permanent: true } });
+    // 过线之后 machine 收到的是空对象：它会打一条"未知类型的消息"的 warn，然后什么都不做
+    expect(received).toEqual({});
+
+    dataHandler(received);
+    await settle();
+
+    expect(mockBrowserService.closeAllBrowsers).not.toHaveBeenCalled();
+    expect(mockBrowserService.takeScreenshot).not.toHaveBeenCalled();
   });
 });

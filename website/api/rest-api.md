@@ -138,6 +138,7 @@ curl -H "Authorization: Bearer <TOKEN>" \
 
 列表接口的 `page` / `limit` / `sort` / `order` 不合法时回落默认值（不报错）；`status` 参数目前不生效（model 不支持按状态过滤）。
 `upload-url` 的 `downloadTimeout` 限定 1000~600000 毫秒，缺省 60000。
+`screenshot` 会先让 machine 现截一张图（最多等 3 秒）再返回；触发实时截图失败时不影响返回已有的截图，会话从没有过截图则返回 404。
 
 #### 创建会话
 

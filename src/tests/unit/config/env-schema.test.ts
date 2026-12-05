@@ -80,6 +80,7 @@ describe('manager env schema: 导出的 env 对象形状', () => {
       'MACHINE_MONITOR_INTERVAL',
       'MAX_SESSIONS_PER_USER',
       'SESSION_TIMEOUT',
+      'SESSION_CONNECT_TIMEOUT_MS',
       'DEMO_MAX_SESSIONS',
       'DEMO_IDLE_TIMEOUT',
     ] as const) {
@@ -105,6 +106,7 @@ describe('manager env schema: 缺省值与改造前的手工兜底一致', () =>
       MACHINE_MONITOR_INTERVAL: 30000,
       MAX_SESSIONS_PER_USER: 20,
       SESSION_TIMEOUT: 60,
+      SESSION_CONNECT_TIMEOUT_MS: 300000,
       DB_TYPE: 'sqlite',
       DB_NAME: 'playwright_user_sys',
       DB_DRIVER: 'better-sqlite3',

@@ -50,6 +50,10 @@ export const machineEnvSchema = z.object({
 
   // ---- 会话 / 心跳（毫秒）----
   MAX_SESSIONS: positiveIntSchema.default(10),
+  /**
+   * 浏览器启动后等待客户端接入的超时（毫秒），默认 5 分钟，与管理端 SESSION_CONNECT_TIMEOUT_MS 对齐；
+   * 必须是正数，0（关闭过期）仅管理端 SESSION_CONNECT_TIMEOUT_MS 支持
+   */
   SESSION_TIMEOUT: positiveIntSchema.default(300000),
   HEARTBEAT_INTERVAL: positiveIntSchema.default(30000),
   DISCONNECTION_TIMEOUT: positiveIntSchema.default(10000),

@@ -1,6 +1,5 @@
 import { SessionModel, Session } from '../models/session/index.js';
 import { UserModel } from '../models/user.model.js';
-import { MachineModel } from '../models/machine.model.js';
 import { WebhookEventType } from '@shared/types/index.js';
 import { createWebhookEvent } from '../utils/webhook.js';
 import { handleMachineOfflineSessions } from './machine-offline.service.js';
@@ -201,10 +200,7 @@ export async function checkSessionCredits(): Promise<void> {
             // 标记会话为已断开
             await SessionModel.markDisconnected(session.id, duration);
             logger.debug(`已标记会话为已断开 (sessionId: ${session.id}, duration: ${duration}s)`);
-
-            // 减少机器的实例计数
-            await MachineModel.decrementInstanceCount(machineId);
-            logger.debug(`已减少机器 ${machineId} 的实例计数`);
+            // 机器实例计数已在 markDisconnected 事务内递减，这里不再额外递减
           }
 
           // 触发点数不足事件（只触发一次）

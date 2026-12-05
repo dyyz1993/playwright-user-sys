@@ -84,6 +84,14 @@ export class ConnectionMessageHandler {
       });
 
       logger.debug(`机器状态已更新 (${machineId})`);
+
+      // 心跳对账：机器上已不存在的会话由管理端兜底结算（旧机器端心跳不带列表，内部会跳过）
+      try {
+        const { reconcileMachineSessions } = await import('../session-timeout.service.js');
+        await reconcileMachineSessions(machineId, heartbeat);
+      } catch (error: unknown) {
+        logger.error(`心跳对账失败 (${machineId}):`, error);
+      }
     } catch (error: unknown) {
       logger.error(`处理心跳时出错 (${machineId}):`, error);
     }
@@ -235,13 +243,31 @@ export class ConnectionMessageHandler {
           break;
 
         case 'closed':
-          if (session.status === SessionStatus.DISCONNECTED || session.status === SessionStatus.ERROR) {
-            logger.info(`会话已断开，跳过重复处理 (${session_id}), 当前状态: ${session.status}`);
+          // 任意终态都已是结算完毕的会话：不再重复扣费，也不重复递减机器实例计数
+          if (
+            session.status === SessionStatus.DISCONNECTED ||
+            session.status === SessionStatus.ERROR ||
+            session.status === SessionStatus.EXPIRED ||
+            session.status === SessionStatus.COMPLETED
+          ) {
+            logger.info(`会话已是终态，跳过重复处理 (${session_id}), 当前状态: ${session.status}`);
             break;
           }
 
+          if (session.status === SessionStatus.CREATED) {
+            // 从未接入过就关闭：与管理端巡检保持同一结果（expired + session.expired）。
+            // 机器端已自行关闭，不再通知关浏览器；动态 import 避免 machine-grpc ↔ session-timeout 的循环加载
+            const { settleExpiredSession } = await import('../session-timeout.service.js');
+            await settleExpiredSession(
+              { id: session_id, user_id: session.user_id, machine_id: session.machine_id },
+              { duration, notifyMachine: false }
+            );
+            logger.info(`从未接入的浏览器实例已关闭，已按过期结算完成扣费 (${session_id})`);
+            break;
+          }
+
+          // 实例计数由 markDisconnected 事务内递减，这里不再额外递减
           await SessionModel.markDisconnected(session_id, duration);
-          await MachineModel.decrementInstanceCount(machineId);
 
           await createWebhookEvent(session.user_id, WebhookEventType.SESSION_DISCONNECTED, {
             session_id,

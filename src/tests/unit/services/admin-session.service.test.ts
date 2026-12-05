@@ -96,7 +96,8 @@ describe('AdminSessionService', () => {
     expect(result.released).toContain('session-001');
     expect(result.failed).toHaveLength(0);
     expect(connectionManager.closeBrowser).toHaveBeenCalledWith('machine-001', 'session-001');
-    expect(MachineModel.decrementInstanceCount).toHaveBeenCalledWith('machine-001');
+    // 实例计数由 markDisconnected 事务内递减，这里不应再显式递减
+    expect(MachineModel.decrementInstanceCount).not.toHaveBeenCalled();
     expect(createWebhookEvent).toHaveBeenCalledWith(
       1,
       WebhookEventType.SESSION_DISCONNECTED,

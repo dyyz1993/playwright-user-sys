@@ -97,6 +97,10 @@ export async function startManager() {
     const creditsMonitorTimer = startCreditsMonitor(5000);
     logger.info('✅ 点数监控服务已启动，检查间隔: 5秒');
 
+    // 启动会话接入超时监控（结算创建后从未接入的会话）
+    const { startSessionTimeoutMonitor } = await import('../services/session-timeout.service.js');
+    const sessionTimeoutTimer = startSessionTimeoutMonitor(30000);
+
     // 启动临时文件定时清理（每6小时）
     const tempCleanupInterval = setInterval(
       async () => {
@@ -140,6 +144,8 @@ export async function startManager() {
 
       const { stopCreditsMonitor } = await import('../services/credits-monitor.service.js');
       stopCreditsMonitor(creditsMonitorTimer);
+
+      clearInterval(sessionTimeoutTimer);
 
       clearInterval(tempCleanupInterval);
       clearInterval(sharedCleanupInterval);

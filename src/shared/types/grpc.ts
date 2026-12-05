@@ -26,6 +26,8 @@ export interface Heartbeat {
   memory_usage: number;
   disk_usage?: number;
   active_sessions: number;
+  /** 机器上当前存活的会话 ID 列表（旧机器端不发送，此时为 undefined） */
+  active_session_ids?: string[];
 }
 
 export interface HeartbeatRequest {

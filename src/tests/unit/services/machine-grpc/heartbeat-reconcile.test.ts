@@ -1,0 +1,204 @@
+/**
+ * ConnectionMessageHandler 心跳对账 / closed 分支终态守卫 单元测试
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { SessionStatus, WebhookEventType } from '@shared/types/index.js';
+
+const mockMachineFindById = vi.fn();
+const mockMachineUpdate = vi.fn().mockResolvedValue(undefined);
+const mockMachineDecrement = vi.fn().mockResolvedValue(undefined);
+const mockSessionFindById = vi.fn();
+const mockSessionUpdate = vi.fn().mockResolvedValue(undefined);
+const mockMarkDisconnected = vi.fn().mockResolvedValue(undefined);
+const mockMarkExpired = vi.fn();
+const mockReconcileMachineSessions = vi.fn().mockResolvedValue(0);
+const mockCreateWebhookEvent = vi.fn().mockResolvedValue(undefined);
+const mockUpdateMachineStatus = vi.fn();
+
+vi.mock('../../../../models/machine.model.js', () => ({
+  MachineModel: {
+    findById: mockMachineFindById,
+    update: mockMachineUpdate,
+    decrementInstanceCount: mockMachineDecrement,
+    // 按心跳校正实例数（按负载调度分支引入），与对账无关
+    syncInstanceCount: vi.fn().mockResolvedValue(false),
+  },
+}));
+
+vi.mock('../../../../models/session/index.js', () => ({
+  SessionModel: {
+    findById: mockSessionFindById,
+    update: mockSessionUpdate,
+    markDisconnected: mockMarkDisconnected,
+    markExpired: mockMarkExpired,
+  },
+}));
+
+vi.mock('../../../../models/user.model.js', () => ({
+  UserModel: { findById: vi.fn() },
+}));
+
+vi.mock('../../../../utils/webhook.js', () => ({
+  createWebhookEvent: mockCreateWebhookEvent,
+}));
+
+// touchMachineHeartbeat（心跳先写内存，防数据库卡顿误判离线）与对账无关，给个空实现，
+// 避免 handleHeartbeat 在走到对账之前就抛错
+vi.mock('../../../../services/memory-store.service.js', () => ({
+  memoryStore: { updateMachineStatus: mockUpdateMachineStatus, touchMachineHeartbeat: vi.fn().mockReturnValue(true) },
+}));
+
+vi.mock('@shared/utils/logger.js', () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}));
+
+// 只替换对账；settleExpiredSession（closed 分支按过期结算）用真实实现
+vi.mock('../../../../services/session-timeout.service.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../../services/session-timeout.service.js')>();
+  return { ...actual, reconcileMachineSessions: mockReconcileMachineSessions };
+});
+
+describe('ConnectionMessageHandler - heartbeat reconcile', () => {
+  let ConnectionMessageHandler: new (
+    _commands: unknown
+  ) => import('../../../../services/machine-grpc/connection-message-handler.js').ConnectionMessageHandler;
+  let sendCloseBrowserCommand: ReturnType<typeof vi.fn>;
+  let handler: { handle(_machineId: string, _message: unknown): Promise<void> };
+
+  function webhookTypes(): string[] {
+    return mockCreateWebhookEvent.mock.calls.map((c) => c[1] as string);
+  }
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    mockMachineUpdate.mockResolvedValue(undefined);
+    mockMachineDecrement.mockResolvedValue(undefined);
+    mockSessionUpdate.mockResolvedValue(undefined);
+    mockMarkDisconnected.mockResolvedValue(undefined);
+    mockMarkExpired.mockResolvedValue({ id: 'sess-1', status: SessionStatus.EXPIRED, duration: 60 });
+    mockReconcileMachineSessions.mockResolvedValue(0);
+    mockCreateWebhookEvent.mockResolvedValue(undefined);
+    mockMachineFindById.mockResolvedValue({
+      id: 'machine-1',
+      hostname: 'h1',
+      ip: '127.0.0.1',
+      grpcPort: 50052,
+      proxyPort: 8082,
+      maxInstances: 10,
+    });
+
+    const mod = await import('../../../../services/machine-grpc/connection-message-handler.js');
+    ConnectionMessageHandler = mod.ConnectionMessageHandler;
+    sendCloseBrowserCommand = vi.fn();
+    handler = new ConnectionMessageHandler({ sendCloseBrowserCommand } as unknown as Record<string, unknown>);
+  });
+
+  it('HR-01: 心跳到达后用 (machineId, heartbeat) 触发对账', async () => {
+    const heartbeat = { timestamp: 1, cpu_usage: 10, memory_usage: 20, active_sessions: 1, active_session_ids: ['s1'] };
+
+    await handler.handle('machine-1', { heartbeat });
+
+    expect(mockReconcileMachineSessions).toHaveBeenCalledTimes(1);
+    expect(mockReconcileMachineSessions).toHaveBeenCalledWith('machine-1', heartbeat);
+    // 对账是追加步骤，不影响原有心跳处理
+    expect(mockMachineUpdate).toHaveBeenCalledWith(
+      'machine-1',
+      expect.objectContaining({ instanceCount: 1, status: 'online' })
+    );
+  });
+
+  it('HR-02: 旧机器端心跳（不带 active_session_ids）原样透传给对账，且不触发任何会话结算', async () => {
+    const heartbeat = { timestamp: 1, cpu_usage: 10, memory_usage: 20, active_sessions: 2 };
+
+    await handler.handle('machine-1', { heartbeat });
+
+    expect(mockReconcileMachineSessions).toHaveBeenCalledWith('machine-1', heartbeat);
+    expect('active_session_ids' in mockReconcileMachineSessions.mock.calls[0][1]).toBe(false);
+    // closed 分支不会被心跳触发：没有任何结算与实例计数变动
+    expect(mockMarkDisconnected).not.toHaveBeenCalled();
+    expect(mockMachineDecrement).not.toHaveBeenCalled();
+  });
+
+  it('HR-03: 对账抛错只记 error 日志，心跳处理不中断', async () => {
+    const logger = (await import('@shared/utils/logger.js')).logger;
+    mockReconcileMachineSessions.mockRejectedValueOnce(new Error('reconcile failed'));
+
+    await expect(
+      handler.handle('machine-1', { heartbeat: { timestamp: 1, cpu_usage: 10, memory_usage: 20, active_sessions: 0 } })
+    ).resolves.toBeUndefined();
+
+    expect(mockMachineUpdate).toHaveBeenCalledTimes(1);
+    expect(logger.error).toHaveBeenCalledWith('心跳对账失败 (machine-1):', expect.any(Error));
+  });
+
+  describe('closed 分支', () => {
+    const session = (status: SessionStatus) => ({
+      id: 'sess-1',
+      user_id: 1,
+      machine_id: 'machine-1',
+      status,
+      duration: 0,
+      credits_used: 0,
+      start_time: new Date(Date.now() - 60000),
+    });
+
+    it('HR-04: 会话已是 expired（管理端先行结算）时跳过：不扣费、不递减 instance_count、不发 webhook', async () => {
+      mockSessionFindById.mockResolvedValue(session(SessionStatus.EXPIRED));
+
+      await handler.handle('machine-1', { session_status: { session_id: 'sess-1', status: 'closed', duration: 60 } });
+
+      expect(mockMarkDisconnected).not.toHaveBeenCalled();
+      expect(mockMachineDecrement).not.toHaveBeenCalled();
+      expect(mockCreateWebhookEvent).not.toHaveBeenCalled();
+    });
+
+    it.each([SessionStatus.DISCONNECTED, SessionStatus.ERROR, SessionStatus.COMPLETED])(
+      'HR-05: 会话已是终态 %s 时同样跳过',
+      async (status) => {
+        mockSessionFindById.mockResolvedValue(session(status));
+
+        await handler.handle('machine-1', { session_status: { session_id: 'sess-1', status: 'closed', duration: 60 } });
+
+        expect(mockMarkDisconnected).not.toHaveBeenCalled();
+        expect(mockMachineDecrement).not.toHaveBeenCalled();
+        expect(mockCreateWebhookEvent).not.toHaveBeenCalled();
+      }
+    );
+
+    it('HR-06: connected 会话收到 closed → 按断开结算；instance_count 由 markDisconnected 事务内递减，不再额外递减', async () => {
+      mockSessionFindById.mockResolvedValue(session(SessionStatus.CONNECTED));
+
+      await handler.handle('machine-1', { session_status: { session_id: 'sess-1', status: 'closed', duration: 60 } });
+
+      expect(mockMarkDisconnected).toHaveBeenCalledWith('sess-1', 60);
+      expect(mockMarkExpired).not.toHaveBeenCalled();
+      expect(mockMachineDecrement).not.toHaveBeenCalled();
+      expect(mockCreateWebhookEvent).toHaveBeenCalledWith(1, WebhookEventType.SESSION_DISCONNECTED, expect.any(Object));
+      expect(webhookTypes()).toEqual([WebhookEventType.SESSION_DISCONNECTED]);
+    });
+
+    it('HR-07: created（从未接入）会话收到 closed → 按过期结算，只发 SESSION_EXPIRED，不递减 instance_count', async () => {
+      mockSessionFindById.mockResolvedValue(session(SessionStatus.CREATED));
+
+      await handler.handle('machine-1', { session_status: { session_id: 'sess-1', status: 'closed', duration: 60 } });
+
+      expect(mockMarkExpired).toHaveBeenCalledWith('sess-1', 60);
+      expect(mockMarkDisconnected).not.toHaveBeenCalled();
+      expect(mockMachineDecrement).not.toHaveBeenCalled();
+      expect(webhookTypes()).toEqual([WebhookEventType.SESSION_EXPIRED]);
+      expect(mockCreateWebhookEvent).toHaveBeenCalledWith(
+        1,
+        WebhookEventType.SESSION_EXPIRED,
+        expect.objectContaining({ session_id: 'sess-1', duration: 60 })
+      );
+    });
+
+    it('HR-08: created 会话收到 closed 时不通知机器再关一次浏览器', async () => {
+      mockSessionFindById.mockResolvedValue(session(SessionStatus.CREATED));
+
+      await handler.handle('machine-1', { session_status: { session_id: 'sess-1', status: 'closed', duration: 60 } });
+
+      expect(sendCloseBrowserCommand).not.toHaveBeenCalled();
+    });
+  });
+});

@@ -149,13 +149,14 @@ describe('ConnectionMessageHandler —— 非法消息 warn + 忽略', () => {
       expect(mockLogger.warn).not.toHaveBeenCalled();
     });
 
-    it('合法的 closed 状态：扣费并递减实例计数', async () => {
+    it('合法的 closed 状态：扣费（实例计数由 markDisconnected 在事务内递减一次）', async () => {
       await handler.handle('machine-001', {
         ...valid,
         session_status: { session_id: SESSION_ID, status: 'closed', duration: 60 },
       } as never);
       expect(mockSessionModel.markDisconnected).toHaveBeenCalledWith(SESSION_ID, 60);
-      expect(mockMachineModel.decrementInstanceCount).toHaveBeenCalledWith('machine-001');
+      // 以前这里还会再显式减一次，等于每个会话减了两次
+      expect(mockMachineModel.decrementInstanceCount).not.toHaveBeenCalled();
     });
 
     it.each([

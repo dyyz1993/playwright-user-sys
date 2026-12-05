@@ -18,6 +18,7 @@
  * INT-LIFECYCLE-014: 会话详情
  * INT-LIFECYCLE-015: 会话清理
  * INT-LIFECYCLE-016: 机器离线时的会话结算（issue #69）
+ * INT-LIFECYCLE-017: 创建后从未接入的会话超时结算
  */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
@@ -545,5 +546,62 @@ describe('会话生命周期集成测试', () => {
     expect(await handleMachineOfflineSessions(testMachine.id, REASON, { force: true })).toBe(0);
     expect(Number((await db('users').where({ id: testUser.id }).first()).credits)).toBe(creditsAfter);
     expect((await db('credit_history').where('id', '>', lastHistoryId)).length).toBe(2);
+  });
+
+  /**
+   * INT-LIFECYCLE-017: 创建后从未接入的会话超时结算
+   * expireUnconnectedSessions 把超龄的 created 会话结算为 expired，且只结算一次
+   */
+  it('INT-LIFECYCLE-017: 创建后从未接入的会话超时后应被结算为 expired 且只结算一次', async () => {
+    const sessionModule = await import('../../src/models/session/index.js');
+    const timeoutModule = await import('../../src/services/session-timeout.service.js');
+    const typesModule = await import('../../src/shared/types/index.js');
+    const SessionStatusTyped = typesModule.SessionStatus;
+
+    // 前面的用例留下了一些 created 状态的会话。本用例是最后一个，直接把它们标成已完成（不走结算、不扣点），
+    // 这样巡检只会命中下面这一条，断言不受本文件跑了多久影响
+    await db('sessions')
+      .where({ user_id: testUser.id, status: SessionStatusTyped.CREATED })
+      .update({ status: SessionStatusTyped.COMPLETED, updated_at: new Date() });
+
+    const session = await SessionModel.create({
+      user_id: testUser.id,
+      machine_id: testMachine.id,
+      port: await getFreePort(),
+    });
+    // 手动把创建时间和开始时间一起挪到过去（模拟从未接入的超时会话）。
+    // 只挪 created_at 不行：结算时长按 start_time 算，start_time 还是「刚刚」时只有零点几秒；
+    // 而 MySQL 存 datetime 会四舍五入到秒，start_time 甚至可能比结算时刻还晚，时长和点数都会被算成 0
+    const pastTime = new Date(Date.now() - 20 * 1000); // 20 秒前
+    await db('sessions').where({ id: session!.id }).update({ created_at: pastTime, start_time: pastTime });
+
+    // 先把查询执行完再取 length（查询构造器上没有 length）
+    const countHistory = async () => (await db('credit_history').where({ user_id: testUser.id })).length;
+
+    // 超时阈值显式传 15 秒：会话只回拨 20 秒，心跳对账（3 分钟宽限）和后台巡检（默认 5 分钟）都碰不到它，
+    // 结果不受正在运行的定时器影响
+    const expiredCount = await timeoutModule.expireUnconnectedSessions({ timeoutMs: 15000 });
+
+    expect(expiredCount).toBe(1);
+
+    const expiredSession = await sessionModule.SessionModel.findById(session!.id);
+    expect(expiredSession?.status).toBe(SessionStatusTyped.EXPIRED);
+    expect(expiredSession?.end_time).toBeTruthy();
+    // 时长按开始时间算（库里只精确到秒），20 秒的会话收 1 点
+    expect(expiredSession?.duration).toBeGreaterThanOrEqual(19);
+    expect(expiredSession?.duration).toBeLessThanOrEqual(22);
+    expect(expiredSession?.credits_used).toBe(1);
+    // 点数监控（每 5 秒）可能刚好先按墙钟记过这 1 点：那时结算不再重复扣，也就没有新的流水。
+    // 这里只保证「只结算一次」，不依赖流水一定新增一行
+    const historyAfterFirst = await countHistory();
+
+    // 只结算一次：再次巡检不再命中，结束时间与积分流水都不变
+    const expiredAgain = await timeoutModule.expireUnconnectedSessions({ timeoutMs: 15000 });
+    expect(expiredAgain).toBe(0);
+
+    const settledSession = await sessionModule.SessionModel.findById(session!.id);
+    expect(settledSession?.status).toBe(SessionStatusTyped.EXPIRED);
+    expect(settledSession?.end_time).toEqual(expiredSession?.end_time);
+    expect(await countHistory()).toBe(historyAfterFirst);
   });
 });

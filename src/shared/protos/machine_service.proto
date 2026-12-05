@@ -87,6 +87,7 @@ message Heartbeat {
   double memory_usage = 3;
   int32 active_sessions = 4;
   double disk_usage = 5;  // 磁盘使用率百分比 (0-100)
+  repeated string active_session_ids = 6;  // 机器上当前存活的会话 ID 列表（管理端据此对账，旧机器端不发送该字段）
 }
 
 // 心跳请求

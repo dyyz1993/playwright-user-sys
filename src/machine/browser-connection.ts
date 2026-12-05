@@ -6,7 +6,51 @@ export interface ConnectionState {
   sessions: Map<string, SessionInfo>;
   connections: Map<string, ConnectionInfo>;
   disconnectionTimers: Map<string, NodeJS.Timeout>;
+  /** 会话创建后等待客户端接入的超时定时器（按会话 ID），客户端接入或会话关闭时清除 */
+  connectTimers: Map<string, NodeJS.Timeout>;
   emit(event: string, ...args: unknown[]): boolean;
+}
+
+/**
+ * 清除会话的"等待客户端接入"超时定时器（如有）
+ */
+export function clearConnectTimer(state: ConnectionState, sessionId: string): void {
+  if (state.connectTimers?.has(sessionId)) {
+    clearTimeout(state.connectTimers?.get(sessionId));
+    state.connectTimers?.delete(sessionId);
+  }
+}
+
+/**
+ * 会话注册后启动"等待客户端接入"超时定时器（CONFIG.sessionTimeout 毫秒，<= 0 表示关闭）
+ * 到期时会话仍无任何客户端接入过且仍存活，则关闭浏览器释放并发槽；
+ * 定时器 unref，不阻止进程退出
+ */
+export function scheduleConnectTimeout(
+  state: ConnectionState,
+  sessionId: string,
+  closeBrowserFn: (sessionId: string) => Promise<boolean>
+): void {
+  clearConnectTimer(state, sessionId);
+
+  if (!(CONFIG.sessionTimeout > 0)) {
+    return;
+  }
+
+  const timer = setTimeout(() => {
+    state.connectTimers.delete(sessionId);
+    if (!state.sessions.has(sessionId) || state.connections.has(sessionId)) {
+      return;
+    }
+    logger.info(
+      `会话创建后超时无客户端接入，关闭浏览器 (sessionId: ${sessionId}, 超时时间: ${CONFIG.sessionTimeout}ms)`
+    );
+    closeBrowserFn(sessionId)
+      .then((success) => logger.info(`超时会话浏览器关闭 ${success ? '成功' : '失败'} (sessionId: ${sessionId})`))
+      .catch((error: unknown) => logger.error(`关闭超时会话浏览器出错 (sessionId: ${sessionId}):`, error));
+  }, CONFIG.sessionTimeout);
+  timer.unref();
+  state.connectTimers.set(sessionId, timer);
 }
 
 export function updateSessionActivity(state: ConnectionState, sessionId: string): void {
@@ -29,6 +73,9 @@ export function handleConnection(state: ConnectionState, sessionId: string): voi
     state.disconnectionTimers.delete(sessionId);
     logger.info(`已清除断开连接计时器 (sessionId: ${sessionId})`);
   }
+
+  // 客户端已接入，不再适用"从未接入超时"
+  clearConnectTimer(state, sessionId);
 
   const previousTotalTime = state.connections.has(sessionId) ? state.connections.get(sessionId)!.totalConnectedTime : 0;
 

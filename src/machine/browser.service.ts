@@ -27,6 +27,7 @@ export class BrowserService extends EventEmitter {
   private sessions: Map<string, SessionInfo> = new Map();
   private connections: Map<string, import('./types.js').ConnectionInfo> = new Map();
   private disconnectionTimers: Map<string, NodeJS.Timeout> = new Map();
+  private connectTimers: Map<string, NodeJS.Timeout> = new Map();
   private activityReportInterval: NodeJS.Timeout | null = null;
   private userSharedBrowsers: Map<number, string> = new Map();
 
@@ -49,6 +50,7 @@ export class BrowserService extends EventEmitter {
       sessions: this.sessions,
       connections: this.connections,
       disconnectionTimers: this.disconnectionTimers,
+      connectTimers: this.connectTimers,
       userSharedBrowsers: this.userSharedBrowsers,
       emit: this.emit.bind(this),
       takeScreenshot: (sessionId: string) => this.takeScreenshot(sessionId),

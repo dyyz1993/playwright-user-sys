@@ -26,7 +26,9 @@ function failedResponse(status: number, body: unknown, headers: Record<string, s
 }
 
 async function createError(): Promise<unknown> {
-  return createManager().create().catch((error: unknown) => error);
+  return createManager()
+    .create()
+    .catch((error: unknown) => error);
 }
 
 describe('SDK —— 请求失败', () => {

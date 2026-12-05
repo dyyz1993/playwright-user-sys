@@ -153,16 +153,18 @@ describe('session-reclaim.service', () => {
       expect(mockSettleExpiredSession).toHaveBeenCalledTimes(2);
     });
 
-    it('SR-07: 机器一个都没回收时打 warn 日志（触发原因 / 机器 / 跳过数），不结算', async () => {
+    it('SR-07: 机器一个都没回收时只打 info 日志（触发原因 / 机器 / 跳过数），不结算、不打 warn', async () => {
       mockReclaimIdleSessions.mockResolvedValue({ reclaimed_session_ids: [], skipped: 4 });
       const { logger } = await import('@shared/utils/logger.js');
 
       await mod.reclaimIdleSessionsOnMachine('machine-1', { maxCount: 1, trigger: 'capacity' });
 
       expect(mockSettleExpiredSession).not.toHaveBeenCalled();
-      expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(expect.stringContaining('并发槽已满'));
-      expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(expect.stringContaining('machine-1'));
-      expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(expect.stringContaining('跳过 4 个'));
+      // 机器持续过载时每条心跳都会走到这里，没有可回收的不是异常，不能刷 warn
+      expect(vi.mocked(logger.warn)).not.toHaveBeenCalled();
+      expect(vi.mocked(logger.info)).toHaveBeenCalledWith(expect.stringContaining('并发槽已满'));
+      expect(vi.mocked(logger.info)).toHaveBeenCalledWith(expect.stringContaining('machine-1'));
+      expect(vi.mocked(logger.info)).toHaveBeenCalledWith(expect.stringContaining('跳过 4 个'));
     });
 
     it('SR-08: 回收到会话时打一条 warn，带触发原因、机器、会话列表', async () => {

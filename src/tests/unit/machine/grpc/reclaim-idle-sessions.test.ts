@@ -75,10 +75,18 @@ function overTheWire(value: Record<string, unknown>): ReclaimIdleSessionsRequest
   return MessageType.deserialize(Buffer.from(MessageType.serialize(value)), MessageType) as ReclaimIdleSessionsRequest;
 }
 
-function warnTexts(): string[] {
-  return mockLogger.warn.mock.calls.map((call) =>
+function logTexts(level: 'info' | 'warn'): string[] {
+  return mockLogger[level].mock.calls.map((call) =>
     call.map((part) => (typeof part === 'string' ? part : JSON.stringify(part))).join(' ')
   );
+}
+
+function warnTexts(): string[] {
+  return logTexts('warn');
+}
+
+function infoTexts(): string[] {
+  return logTexts('info');
 }
 
 beforeEach(() => {
@@ -193,9 +201,11 @@ describe('machine gRPC service-handlers —— ReclaimIdleSessions', () => {
 
     expect(err).toBeNull();
     expect(mockBrowserService.reclaimIdleSessions).toHaveBeenCalledWith({ minIdleMs: 60_000, maxCount: 5 });
-    const warn = warnTexts().at(-1) ?? '';
-    expect(warn).toContain('300000');
-    expect(warn).toContain('60000');
+    // 一个都没回收：只打 info，不刷 warn
+    const text = infoTexts().at(-1) ?? '';
+    expect(text).toContain('300000');
+    expect(text).toContain('60000');
+    expect(warnTexts()).toEqual([]);
   });
 
   it('GH-06: 成功时打一条 warn 日志（阈值、回收了哪些、跳过几个）', async () => {

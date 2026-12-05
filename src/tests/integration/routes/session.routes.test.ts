@@ -237,7 +237,7 @@ describe('Session Routes集成测试', () => {
     it('获取不存在的会话应该返回404', async () => {
       const response = await app.inject({
         method: 'GET',
-        url: '/api/sessions/nonexistent-id',
+        url: '/api/sessions/00000000-0000-4000-8000-000000000000',
         headers: {
           'X-API-Key': testApiKey,
         },
@@ -292,7 +292,7 @@ describe('Session Routes集成测试', () => {
     it('释放不存在的会话应该返回404', async () => {
       const response = await app.inject({
         method: 'POST',
-        url: '/api/sessions/nonexistent-id/release',
+        url: '/api/sessions/00000000-0000-4000-8000-000000000000/release',
         headers: {
           'X-API-Key': testApiKey,
         },

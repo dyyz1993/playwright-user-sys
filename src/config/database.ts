@@ -12,7 +12,7 @@ const __dirname = path.dirname(__filename);
 const createDatabaseConfig = () => {
   // 根据环境变量选择数据库类型
   if (env.DB_TYPE === 'sqlite') {
-    const dbPath = process.env.DB_PATH || env.DB_PATH || path.join(__dirname, '../../data/database.sqlite');
+    const dbPath = env.DB_PATH || path.join(__dirname, '../../data/database.sqlite');
     logger.info(`使用 SQLite 数据库: ${dbPath}`);
 
     return {
@@ -35,14 +35,14 @@ const createDatabaseConfig = () => {
       client: 'mysql2',
       connection: {
         host: env.DB_HOST || 'localhost',
-        port: env.DB_PORT || 3306,
+        port: env.DB_PORT,
         user: env.DB_USER || 'root',
         password: env.DB_PASSWORD || '',
         database: env.DB_NAME || 'playwright_user_sys',
         charset: 'utf8mb4',
         // MySQL2 需要 +00:00 格式的时区，不接受 UTC
         // 如果 TZ 设置为 UTC，转换为 +00:00
-        timezone: (process.env.TZ === 'UTC' ? '+00:00' : process.env.TZ) || '+00:00',
+        timezone: (env.TZ === 'UTC' ? '+00:00' : env.TZ) || '+00:00',
         dateStrings: true,
       },
       // MySQL 连接池配置
@@ -51,11 +51,11 @@ const createDatabaseConfig = () => {
       pool: {
         // min=2：保持 2 个常驻连接，避免请求到来时频繁建连（TCP 三次握手 + 认证）
         // 的冷启动延迟。对于低并发场景 2 足够，高并发由 max 兜底弹性扩容。
-        min: parseInt(env.DB_POOL_MIN || '2'),
+        min: env.DB_POOL_MIN,
         // max=10：单实例管理 Server 典型并发在 10 以内，10 连接已覆盖峰值。
         // 过大会占用 MySQL max_connections 配额，且增加连接管理开销。
         // 如部署为集群（多 Server → 同一 MySQL），需按实例数缩减单实例 max。
-        max: parseInt(env.DB_POOL_MAX || '10'),
+        max: env.DB_POOL_MAX,
         // 空闲超时 120s：连接空闲超过 2 分钟自动回收至 min 水位，
         // 平衡资源占用与突发流量时的连接复用。
         idleTimeoutMillis: 120000,
@@ -142,7 +142,7 @@ export async function initDatabase(dbName?: string): Promise<Knex> {
 }
 
 // 创建初始数据库连接（非测试环境）
-if (process.env.NODE_ENV !== 'test') {
+if (!env.IS_TEST) {
   logger.info('正在创建数据库连接...');
   try {
     dbInstance = knex(createDatabaseConfig());

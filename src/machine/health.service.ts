@@ -3,7 +3,8 @@ import fs from 'fs/promises';
 import path from 'path';
 import { logger } from '@shared/utils/logger.js';
 import { browserService } from './browser.service.js';
-import { CONFIG } from './config.js';
+import { CONFIG, machineEnv } from './config.js';
+import { isPathInsideRoots } from './schemas/file.schema.js';
 
 const startTime = Date.now();
 
@@ -30,8 +31,8 @@ function buildHealthResponse() {
 }
 
 export function startHealthServer(port?: number): void {
-  const healthPort = port || parseInt(process.env.MACHINE_HEALTH_PORT || '9100', 10);
-  const healthHost = process.env.MACHINE_HEALTH_HOST || '0.0.0.0';
+  const healthPort = port || machineEnv.MACHINE_HEALTH_PORT;
+  const healthHost = machineEnv.MACHINE_HEALTH_HOST;
 
   if (server) {
     logger.warn(`Health server already running on port ${healthPort}`);
@@ -47,9 +48,8 @@ export function startHealthServer(port?: number): void {
       try {
         const filename = path.basename(req.url);
         const filePath = path.join(CONFIG.dataDir, 'screenshots', filename);
-        const normalized = path.normalize(filePath);
-        const screenshotsDir = path.normalize(path.join(CONFIG.dataDir, 'screenshots'));
-        if (!normalized.startsWith(screenshotsDir)) {
+        // 根目录包含性判断代替字符串前缀，防 `<dataDir>/screenshots-evil` 这类同前缀目录被放行
+        if (!isPathInsideRoots(filePath, [path.join(CONFIG.dataDir, 'screenshots')])) {
           res.writeHead(403);
           res.end('Forbidden');
           return;

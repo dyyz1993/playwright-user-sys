@@ -4,6 +4,7 @@ import { Socket } from 'net';
 import { MachineConfig } from './config.js';
 import { sessionManager } from './browser.service.js';
 import { logger } from '@shared/utils/logger.js';
+import { SESSION_ID_PATTERN } from './schemas/file.schema.js';
 
 // !! 导入新的处理器函数 !!
 import { handleEventsConnection } from './session_handlers/events.handler.js';
@@ -180,6 +181,14 @@ export class ProxyService {
 
       if (!sessionId) {
         logger.error('无法确定 sessionId (查询参数或路径中均未找到)');
+        socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+
+      // sessionId 会被 path.join(tempDir, sessionId) 用到（上传、注入文件），格式不对直接拒绝
+      if (!SESSION_ID_PATTERN.test(sessionId)) {
+        logger.error(`sessionId 格式非法: ${JSON.stringify(sessionId)}`);
         socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
         socket.destroy();
         return;

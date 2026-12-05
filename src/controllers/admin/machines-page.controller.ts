@@ -1,6 +1,7 @@
 import { MachineModel } from '../../models/machine.model.js';
+import type { AdminMachinesPageQuery } from '../../schemas/admin-pages.schema.js';
 
-export async function getMachinesPageData(query: { status?: string }) {
+export async function getMachinesPageData(query: AdminMachinesPageQuery) {
   let machines;
 
   if (query.status) {

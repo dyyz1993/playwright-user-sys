@@ -2,6 +2,7 @@ import os from 'os';
 import { exec } from 'child_process';
 import { promisify } from 'util';
 import { logger } from '@shared/utils/logger.js';
+import { machineEnv } from '../config.js';
 
 let lastCpuInfo: { idle: number; total: number } | null = null;
 
@@ -56,7 +57,7 @@ export function getMemoryUsage(): number {
 }
 
 export function getLocalIpAddress(): string {
-  const envIp = process.env.MACHINE_IP;
+  const envIp = machineEnv.MACHINE_IP;
   if (envIp) {
     return envIp;
   }

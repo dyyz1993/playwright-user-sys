@@ -52,7 +52,10 @@ pnpm test:unit
 # 运行 lint 检查
 pnpm lint
 
-# 运行完整检查（lint + format + build + test）
+# 类型检查（生产代码 + 测试 + scripts/*.ts，不产出文件）
+pnpm typecheck
+
+# 运行完整检查（lint + format + typecheck + 类型数量门禁 + test）
 pnpm check:all
 ```
 
@@ -114,10 +117,10 @@ src/
 ### TypeScript
 
 ```bash
-# 类型检查
-pnpm build:check
+# 类型检查（生产代码 + 测试 + scripts/*.ts；pre-commit / pre-push / CI 跑的就是它）
+pnpm typecheck
 
-# 编译
+# 编译（产出 dist；Docker 构建使用）
 pnpm build
 ```
 
@@ -253,7 +256,7 @@ git push origin feat/amazing-feature
 
 提交 PR 前检查：
 
-- [ ] 代码通过 lint 和类型检查（`pnpm lint && pnpm build:check`）
+- [ ] 代码通过 lint 和类型检查（`pnpm lint && pnpm typecheck`）
 - [ ] 新功能有对应测试（`pnpm test:unit` 通过）
 - [ ] 没有引入新的 `any` 类型
 - [ ] 提交信息遵循 Conventional Commits

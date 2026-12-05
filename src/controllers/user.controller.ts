@@ -18,8 +18,24 @@ import {
   AuthenticatedRequest,
   AuthenticatedRequestWithParams,
 } from '@shared/types/index.js';
-import { createUserRequestSchema, updateUserRequestSchema, paginationQuerySchema } from '../schemas/index.js';
+import {
+  createUserRequestSchema,
+  updateUserRequestSchema,
+  paginationQuerySchema,
+  numericIdParamSchema,
+} from '../schemas/index.js';
 import { toCreateUserResponse, toUserListItem, toUpdateUserResponse, toUserResponse } from '@shared/mappers/index.js';
+
+/**
+ * 解析路由里的用户 id，非法时回原来的 400 文案。
+ * 这几个 handler 的兜底 catch 是 logAndSendError（500），所以用 safeParse 而不是让 parse 抛出去。
+ */
+function parseUserId(params: unknown, reply: FastifyReply): number | null {
+  const result = numericIdParamSchema.safeParse(params);
+  if (result.success) return result.data.id;
+  sendError(reply, '无效的用户 ID', 400);
+  return null;
+}
 
 // 创建用户
 export async function createUser(request: AuthenticatedRequest, reply: FastifyReply) {
@@ -98,10 +114,8 @@ export async function getAllUsers(request: AuthenticatedRequest, reply: FastifyR
 // 获取单个用户
 export async function getUserById(request: AuthenticatedRequestWithParams<IdParams>, reply: FastifyReply) {
   try {
-    const userId = parseInt(request.params.id, 10);
-    if (isNaN(userId)) {
-      return sendError(reply, '无效的用户 ID', 400);
-    }
+    const userId = parseUserId(request.params, reply);
+    if (userId === null) return;
 
     const user = await UserModel.findById(userId);
     if (!user) {
@@ -118,10 +132,8 @@ export async function getUserById(request: AuthenticatedRequestWithParams<IdPara
 export async function updateUser(request: AuthenticatedRequestWithParams<IdParams>, reply: FastifyReply) {
   try {
     const adminId = request.user.id;
-    const userId = parseInt(request.params.id, 10);
-    if (isNaN(userId)) {
-      return sendError(reply, '无效的用户 ID', 400);
-    }
+    const userId = parseUserId(request.params, reply);
+    if (userId === null) return;
 
     const userData = updateUserRequestSchema.parse(request.body) as UpdateUserInput;
 
@@ -163,10 +175,8 @@ export async function updateUser(request: AuthenticatedRequestWithParams<IdParam
 export async function resetApiKey(request: AuthenticatedRequestWithParams<IdParams>, reply: FastifyReply) {
   try {
     const adminId = request.user.id;
-    const userId = parseInt(request.params.id, 10);
-    if (isNaN(userId)) {
-      return sendError(reply, '无效的用户 ID', 400);
-    }
+    const userId = parseUserId(request.params, reply);
+    if (userId === null) return;
 
     // 检查用户是否存在
     const existingUser = await UserModel.findById(userId);
@@ -207,10 +217,8 @@ export async function addCredits(request: AuthenticatedRequestWithParams<IdParam
 export async function deleteUser(request: AuthenticatedRequestWithParams<IdParams>, reply: FastifyReply) {
   try {
     const adminId = request.user.id;
-    const userId = parseInt(request.params.id, 10);
-    if (isNaN(userId)) {
-      return sendError(reply, '无效的用户 ID', 400);
-    }
+    const userId = parseUserId(request.params, reply);
+    if (userId === null) return;
 
     // 检查用户是否存在
     const existingUser = await UserModel.findById(userId);
@@ -250,10 +258,8 @@ export async function deleteUser(request: AuthenticatedRequestWithParams<IdParam
 // 获取用户的会话消耗统计
 export async function getUserSessionStats(request: AuthenticatedRequestWithParams<IdParams>, reply: FastifyReply) {
   try {
-    const userId = parseInt(request.params.id, 10);
-    if (isNaN(userId)) {
-      return sendError(reply, '无效的用户 ID', 400);
-    }
+    const userId = parseUserId(request.params, reply);
+    if (userId === null) return;
 
     // 检查用户是否存在
     const existingUser = await UserModel.findById(userId);

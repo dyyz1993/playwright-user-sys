@@ -1,5 +1,11 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import { TestSessionBodyRoute, TestMachineBodyRoute } from '@shared/types/routes.js';
+import { zodToRequestSchema } from '../../schemas/route-schema.js';
+import {
+  createTestSessionsInputSchema,
+  createTestSessionsBodySchema,
+  createTestMachinesInputSchema,
+  createTestMachinesBodySchema,
+} from '../../schemas/admin-api.schema.js';
 import { createAuthenticate } from './authenticate.js';
 import { tryCatchWrapper } from '../../utils/try-catch-wrapper.js';
 import * as AdminTestService from '../../services/admin-test.service.js';
@@ -15,11 +21,13 @@ export async function adminApiTestRoutes(fastify: FastifyInstance): Promise<void
     '/api/admin/test/sessions',
     {
       onRequest: [authenticate],
+      schema: {
+        body: zodToRequestSchema(createTestSessionsInputSchema),
+      },
     },
-    tryCatchWrapper(async (request: FastifyRequest<TestSessionBodyRoute>, reply: FastifyReply) => {
-      const body = request.body;
-      const count = body.count || 1;
-      const userId = body.user_id || 1;
+    tryCatchWrapper(async (request: FastifyRequest, reply: FastifyReply) => {
+      // 这两个测试接口不传请求体也算合法（全部走缺省值）
+      const { count, user_id: userId } = createTestSessionsBodySchema.parse(request.body ?? {});
 
       const sessions = await AdminTestService.createTestSessions(count, userId);
 
@@ -35,10 +43,12 @@ export async function adminApiTestRoutes(fastify: FastifyInstance): Promise<void
     '/api/admin/test/machines',
     {
       onRequest: [authenticate],
+      schema: {
+        body: zodToRequestSchema(createTestMachinesInputSchema),
+      },
     },
-    tryCatchWrapper(async (request: FastifyRequest<TestMachineBodyRoute>, reply: FastifyReply) => {
-      const body = request.body;
-      const count = body.count || 1;
+    tryCatchWrapper(async (request: FastifyRequest, reply: FastifyReply) => {
+      const { count } = createTestMachinesBodySchema.parse(request.body ?? {});
 
       const machines = await AdminTestService.createTestMachines(count);
 

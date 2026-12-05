@@ -18,6 +18,7 @@ import {
   paginationQuerySchema,
   batchOperationRequestSchema,
   updateMachineInputSchema,
+  cleanupMachinesRequestSchema,
 } from '../schemas/index.js';
 import { toMachineMemoryDTO } from '@shared/mappers/index.js';
 import { IdParamRoute, CleanupOldMachinesBodyRoute } from '@shared/types/routes.js';
@@ -258,7 +259,8 @@ export async function refreshMachineStatus(request: FastifyRequest, reply: Fasti
 // 清理长时间未活动的机器
 export async function cleanupOldMachines(request: FastifyRequest<CleanupOldMachinesBodyRoute>, reply: FastifyReply) {
   try {
-    const { daysThreshold = 30 } = request.body;
+    // 不带请求体时 request.body 是 undefined，按"全部用默认值"处理
+    const { daysThreshold } = cleanupMachinesRequestSchema.parse(request.body ?? {});
 
     // 导入必要的服务
     const { cleanupOldMachines: cleanup } = await import('../services/machine-monitor.service.js');
@@ -276,6 +278,10 @@ export async function cleanupOldMachines(request: FastifyRequest<CleanupOldMachi
       deleted: 0, // 这里暂时无法知道实际删除数量
     });
   } catch (error: unknown) {
+    if (error instanceof z.ZodError) {
+      return sendError(reply, '无效的请求数据: ' + error.errors.map((e) => e.message).join(', '), 400);
+    }
+
     return logAndSendError(request, reply, error, '清理旧机器记录失败');
   }
 }

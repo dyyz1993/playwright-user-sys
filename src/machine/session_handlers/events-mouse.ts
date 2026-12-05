@@ -4,6 +4,7 @@ import { browserService } from '../browser.service.js';
 import { logger } from '@shared/utils/logger.js';
 import { sendResponse } from './events-helpers.js';
 import type { KeyInput, MouseEventData } from './events-types.js';
+import type { NavigateMessage } from '../schemas/ws-events.schema.js';
 
 export async function handleMouseEvents(
   eventType: string,
@@ -202,7 +203,7 @@ export async function handleNavigate(
   ws: WebSocket,
   sessionId: string,
   page: Page,
-  data: Record<string, unknown> | undefined,
+  data: NavigateMessage,
   requestType: string
 ): Promise<void> {
   const { NAVIGATION_TIMEOUT, PAGE_LOAD_TIMEOUT } = await import('./events-types.js');
@@ -221,8 +222,8 @@ export async function handleNavigate(
       }
       logger.info(`Navigate action ${data.action} for session ${sessionId}`);
     } else {
-      logger.info(`Navigating page for session ${sessionId} to ${data?.url}`);
-      await page.goto(data?.url as string, {
+      logger.info(`Navigating page for session ${sessionId} to ${data.url}`);
+      await page.goto(data.url as string, {
         waitUntil: 'domcontentloaded',
         timeout: PAGE_LOAD_TIMEOUT,
       });

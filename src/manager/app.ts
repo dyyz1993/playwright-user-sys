@@ -82,17 +82,15 @@ export async function startManager() {
     await memoryStore.loadInitialData();
     logger.info('内存存储服务已初始化');
 
-    // 启动 gRPC 服务器
+    // 启动 gRPC 服务器（端口已在 env schema 里校验为 1..65535 的整数）
     const { startGrpcServer } = await import('../services/machine-grpc/index.js');
-    const grpcPort = parseInt(env.GRPC_PORT + '' || '50051', 10);
-    startGrpcServer(grpcPort);
+    startGrpcServer(env.GRPC_PORT);
 
     // 注意: 代理服务已移除，使用 SLB 或直接连接机器替代
 
     // 启动机器监控服务
     const { startMachineMonitor } = await import('../services/machine-monitor.service.js');
-    const monitorInterval = parseInt(env.MACHINE_MONITOR_INTERVAL + '' || '30000', 10);
-    const machineMonitorTimer = await startMachineMonitor(monitorInterval);
+    const machineMonitorTimer = await startMachineMonitor(env.MACHINE_MONITOR_INTERVAL);
 
     // 启动点数监控服务
     const { startCreditsMonitor } = await import('../services/credits-monitor.service.js');
@@ -151,7 +149,7 @@ export async function startManager() {
     await fastify.listen({ port: env.PORT, host: '0.0.0.0' });
 
     logger.info(`✅ HTTP 服务器已启动: http://${env.HOST}:${env.PORT}`);
-    logger.info(`✅ gRPC 服务器已启动: ${env.HOST}:${grpcPort}`);
+    logger.info(`✅ gRPC 服务器已启动: ${env.HOST}:${env.GRPC_PORT}`);
     logger.info(`📚 API 文档: http://${env.HOST}:${env.PORT}/docs`);
   } catch (error: unknown) {
     logger.error('❌ 启动服务器失败:', error);

@@ -1,4 +1,5 @@
 import pino from 'pino';
+import { resolveLogLevel } from '../../config/env.js';
 
 const SENSITIVE_FIELDS = ['apikey', 'password', 'token', 'secret', 'authorization'];
 
@@ -29,7 +30,7 @@ export interface LoggerConfig {
 export function createLoggerConfig(): LoggerConfig {
   const isProduction = process.env.NODE_ENV === 'production';
   const isTest = process.env.NODE_ENV === 'test';
-  const level = process.env.LOG_LEVEL || 'info';
+  const level = resolveLogLevel();
 
   const config: LoggerConfig = {
     level,

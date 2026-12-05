@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import Fastify, { FastifyInstance } from 'fastify';
 import authPlugin from '../../../plugins/auth.plugin.js';
 import errorHandlerPlugin from '../../../plugins/error-handler.plugin.js';
+import { ajvOptions } from '../../../plugins/ajv-options.js';
 
 function getRegisteredRoutes(app: FastifyInstance): string {
   const result = app.printRoutes({ commonPrefix: false });
@@ -22,7 +23,7 @@ describe('admin-api sub-router structure', () => {
   let app: FastifyInstance;
 
   beforeEach(async () => {
-    app = Fastify({ logger: false });
+    app = Fastify({ logger: false, ajv: ajvOptions });
     await app.register(errorHandlerPlugin);
     await app.register(authPlugin);
   });

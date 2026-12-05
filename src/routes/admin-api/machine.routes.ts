@@ -1,8 +1,15 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { zodToJsonSchema } from 'zod-to-json-schema';
+import { zodToRequestSchema } from '../../schemas/route-schema.js';
 import { z } from 'zod';
 import { errorResponseSchema } from '../../schemas/index.js';
-import { AddMachineBodyRoute } from '@shared/types/routes.js';
+import { formatZodIssues } from '@shared/utils/validation.js';
+import {
+  addMachineInputSchema,
+  addMachineBodySchema,
+  machineIdListInputSchema,
+  batchRestartBodySchema,
+} from '../../schemas/admin-machine.schema.js';
 import { createAuthenticate } from './authenticate.js';
 import * as AdminMachineService from '../../services/admin-machine.service.js';
 import { tryCatchWrapper } from '../../utils/try-catch-wrapper.js';
@@ -15,17 +22,7 @@ export async function adminApiMachineRoutes(fastify: FastifyInstance): Promise<v
     {
       onRequest: [authenticate],
       schema: {
-        body: {
-          type: 'object',
-          properties: {
-            hostname: { type: 'string' },
-            ip: { type: 'string' },
-            grpcPort: { type: 'number' },
-            proxyPort: { type: 'number' },
-            maxInstances: { type: 'number', default: 10 },
-          },
-          required: ['hostname', 'ip'],
-        },
+        body: zodToRequestSchema(addMachineInputSchema),
         response: {
           201: {
             type: 'object',
@@ -53,25 +50,11 @@ export async function adminApiMachineRoutes(fastify: FastifyInstance): Promise<v
         tags: ['admin', 'machines'],
       },
     },
-    async (request: FastifyRequest<AddMachineBodyRoute>, reply: FastifyReply) => {
+    async (request: FastifyRequest, reply: FastifyReply) => {
       try {
         const adminId = request.user?.id;
-        const body = request.body;
-        if (!body.hostname || !body.ip) {
-          return reply.status(400).send({ success: false, error: '主机名和IP地址不能为空' });
-        }
-
-        const ipRegex = /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/;
-        if (!ipRegex.test(body.ip)) {
-          return reply.status(400).send({ success: false, error: '无效的IP地址格式' });
-        }
-
-        if (body.grpcPort !== undefined && (body.grpcPort < 1 || body.grpcPort > 65535)) {
-          return reply.status(400).send({ success: false, error: 'gRPC端口必须在1-65535之间' });
-        }
-        if (body.proxyPort !== undefined && (body.proxyPort < 1 || body.proxyPort > 65535)) {
-          return reply.status(400).send({ success: false, error: '代理端口必须在1-65535之间' });
-        }
+        // 主机名 / IP / 端口 / 实例数的格式和范围都在 schema 里，文案沿用接口原来的 400 文案
+        const body = addMachineBodySchema.parse(request.body);
 
         const machine = await AdminMachineService.addMachine(body, adminId || 0);
 
@@ -81,6 +64,9 @@ export async function adminApiMachineRoutes(fastify: FastifyInstance): Promise<v
           data: machine,
         });
       } catch (error: unknown) {
+        if (error instanceof z.ZodError) {
+          return reply.status(400).send({ success: false, error: formatZodIssues(error) });
+        }
         request.log.error({ err: error }, '添加机器失败');
         const message = error instanceof Error ? error.message : '未知错误';
         if (message.includes('已存在')) {
@@ -96,13 +82,7 @@ export async function adminApiMachineRoutes(fastify: FastifyInstance): Promise<v
     {
       onRequest: [authenticate],
       schema: {
-        body: {
-          type: 'object',
-          properties: {
-            machineIds: { type: 'array', items: { type: 'string' } },
-          },
-          required: ['machineIds'],
-        },
+        body: zodToRequestSchema(machineIdListInputSchema),
         response: {
           200: zodToJsonSchema(
             z.object({
@@ -128,13 +108,9 @@ export async function adminApiMachineRoutes(fastify: FastifyInstance): Promise<v
     },
     tryCatchWrapper(async (request: FastifyRequest, reply: FastifyReply) => {
       const adminId = request.user?.id;
-      const body = request.body as { machineIds: string[] };
+      const { machineIds } = batchRestartBodySchema.parse(request.body);
 
-      if (!body.machineIds || !Array.isArray(body.machineIds) || body.machineIds.length === 0) {
-        return reply.status(400).send({ success: false, error: '请提供要重启的机器 ID 列表' });
-      }
-
-      const { restarted, failed } = await AdminMachineService.batchRestartMachines(body.machineIds, adminId || 0);
+      const { restarted, failed } = await AdminMachineService.batchRestartMachines(machineIds, adminId || 0);
 
       return reply.send({
         success: true,

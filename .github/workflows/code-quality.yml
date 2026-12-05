@@ -45,9 +45,9 @@ jobs:
       - name: 3. TypeScript 类型检查
         run: |
           echo "═══════════════════════════════════════"
-          echo "  TypeScript 类型检查 (tsc --noEmit)"
+          echo "  TypeScript 类型检查 (生产代码 + 测试 + 脚本)"
           echo "═══════════════════════════════════════"
-          pnpm build
+          pnpm typecheck
 
       - name: 4. 类型安全数量检查
         run: |

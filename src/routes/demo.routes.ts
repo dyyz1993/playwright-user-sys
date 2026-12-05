@@ -3,6 +3,9 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import ejs from 'ejs';
 import { DemoService } from '../services/demo.service.js';
+import { zodToRequestSchema } from '../schemas/route-schema.js';
+import { clientIpSchema, demoSessionBodySchema, demoSessionIdParamSchema } from '../schemas/demo.schema.js';
+import { env, isDemoEnabled } from '../config/env.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -22,8 +25,8 @@ export default async function demoRoutes(fastify: FastifyInstance) {
   fastify.get('/demo', async (_request, reply) => {
     const html = await ejs.renderFile(path.join(viewsDir, 'pages', 'demo.ejs'), {
       title: '远程浏览器体验',
-      demoEnabled: process.env.DEMO_ENABLED !== 'false',
-      idleTimeout: parseInt(process.env.DEMO_IDLE_TIMEOUT || '300', 10),
+      demoEnabled: isDemoEnabled(),
+      idleTimeout: env.DEMO_IDLE_TIMEOUT,
     });
     reply.type('text/html').send(html);
   });
@@ -38,13 +41,22 @@ export default async function demoRoutes(fastify: FastifyInstance) {
     },
     async (request, reply) => {
       try {
-        if (process.env.DEMO_ENABLED === 'false') {
+        if (!isDemoEnabled()) {
           return reply.code(503).send({ success: false, error: 'Demo 功能已禁用' });
         }
         await ensureInit();
 
-        const ip = request.ip || (request.headers['x-forwarded-for'] as string) || 'unknown';
-        const result = await demoService.createSession(String(ip).split(',')[0].trim());
+        let ip = request.ip || 'unknown';
+        // 只有拿不到对端地址时才退回 x-forwarded-for（可伪造）；每一段都必须是合法 IP
+        if (!request.ip) {
+          const header = request.headers['x-forwarded-for'];
+          const forwarded = clientIpSchema.safeParse(header ?? '');
+          if (!forwarded.success) {
+            return reply.code(400).send({ success: false, error: '无效的 x-forwarded-for 头' });
+          }
+          ip = forwarded.data;
+        }
+        const result = await demoService.createSession(ip);
 
         return reply.code(201).send({ success: true, data: result });
       } catch (error: unknown) {
@@ -62,7 +74,12 @@ export default async function demoRoutes(fastify: FastifyInstance) {
   );
 
   fastify.get('/api/demo/session/:id/status', async (request, reply) => {
-    const { id } = request.params as { id: string };
+    // 非法 id 必然查不到会话：沿用原来的 404，而不是让它落到 500
+    const parsed = demoSessionIdParamSchema.safeParse(request.params);
+    if (!parsed.success) {
+      return reply.code(404).send({ success: false, error: '会话不存在' });
+    }
+    const { id } = parsed.data;
     const status = demoService.getSessionStatus(id);
     if (!status) {
       return reply.code(404).send({ success: false, error: '会话不存在' });
@@ -70,14 +87,15 @@ export default async function demoRoutes(fastify: FastifyInstance) {
     return reply.send({ success: true, data: { sessionId: id, ...status } });
   });
 
-  fastify.post('/api/demo/activity', async (request, reply) => {
-    const { sessionId } = request.body as { sessionId?: string };
-    if (!sessionId) {
-      return reply.code(400).send({ success: false, error: '缺少 sessionId' });
+  fastify.post(
+    '/api/demo/activity',
+    { schema: { body: zodToRequestSchema(demoSessionBodySchema) } },
+    async (request, reply) => {
+      const { sessionId } = demoSessionBodySchema.parse(request.body);
+      const refreshed = demoService.refreshActivity(sessionId);
+      return reply.send({ success: true, data: { refreshed } });
     }
-    const refreshed = demoService.refreshActivity(sessionId);
-    return reply.send({ success: true, data: { refreshed } });
-  });
+  );
 
   fastify.get('/api/demo/stats', async (_request, reply) => {
     return reply.send({
@@ -90,10 +108,7 @@ export default async function demoRoutes(fastify: FastifyInstance) {
   });
 
   fastify.delete('/api/demo/session', async (request, reply) => {
-    const { sessionId } = request.body as { sessionId: string };
-    if (!sessionId) {
-      return reply.code(400).send({ success: false, error: '缺少 sessionId' });
-    }
+    const { sessionId } = demoSessionBodySchema.parse(request.body);
     await demoService.releaseSession(sessionId);
     return reply.send({ success: true });
   });

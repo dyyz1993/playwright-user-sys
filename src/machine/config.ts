@@ -5,24 +5,92 @@ import fs from 'fs';
 import { z } from 'zod';
 import { logger } from '@shared/utils/logger.js';
 
-const machineEnvSchema = z.object({
-  MACHINE_GRPC_PORT: z.coerce.number().int().min(1).max(65535).default(50052),
-  PROXY_PORT: z.coerce.number().int().min(1).max(65535).default(8082),
-  HTTP_PORT: z.coerce.number().int().min(1).max(65535).optional(),
-  MAX_SESSIONS: z.coerce.number().int().positive().default(10),
-  SESSION_TIMEOUT: z.coerce.number().int().positive().default(300000),
-  HEARTBEAT_INTERVAL: z.coerce.number().int().positive().default(30000),
-  DISCONNECTION_TIMEOUT: z.coerce.number().int().positive().default(10000),
-  ACTIVITY_REPORT_INTERVAL: z.coerce.number().int().positive().default(3000),
-  SESSION_ACTIVITY_TIMEOUT: z.coerce.number().int().positive().default(10000),
+// ============================================================
+// schema 积木：类型 + 范围在 schema 层面定死
+// ============================================================
+
+/** 空字符串当作未设置：`.env` 里写 `X=` 以前靠 `|| default` 落到默认值，这个行为保持不变 */
+const unsetIfBlank = <T extends z.ZodTypeAny>(schema: T) =>
+  z.preprocess((value: unknown) => (typeof value === 'string' && value.trim() === '' ? undefined : value), schema);
+
+/** 端口号：1..65535 的整数 */
+const portSchema = z.coerce.number().int().min(1).max(65535);
+/** 超时 / 间隔：正整数毫秒 */
+const positiveIntSchema = z.coerce.number().int().positive();
+/** 非空字符串 */
+const nonEmptyString = z.string().trim().min(1);
+
+/** `host:port`，例：manager:50051；只支持 IPv4 / 域名，不支持 IPv6 字面量 */
+const hostPortSchema = z
+  .string()
+  .regex(/^[^\s:]+:\d{1,5}$/, 'expected host:port format, e.g. manager:50051')
+  .refine((value) => {
+    const port = Number(value.slice(value.lastIndexOf(':') + 1));
+    return port >= 1 && port <= 65535;
+  }, 'port must be 1..65535');
+
+/** 各平台 Chrome 可执行文件的默认路径 */
+const DEFAULT_CHROME_PATH =
+  process.platform === 'darwin'
+    ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+    : process.platform === 'linux'
+      ? '/usr/bin/google-chrome-stable'
+      : 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+
+export const machineEnvSchema = z.object({
+  // ---- 端口 ----
+  /** gRPC 监听端口, 默认 50052 */
+  MACHINE_GRPC_PORT: portSchema.default(50052),
+  /** WebSocket 代理端口, 默认 8082（manager 侧同名变量默认 8081） */
+  PROXY_PORT: portSchema.default(8082),
+  /** 健康检查 HTTP 端口, 默认 9100 */
+  MACHINE_HEALTH_PORT: unsetIfBlank(portSchema.default(9100)),
+  /** 健康检查 HTTP 监听地址, 默认 0.0.0.0 */
+  MACHINE_HEALTH_HOST: unsetIfBlank(nonEmptyString.default('0.0.0.0')),
+
+  // ---- 会话 / 心跳（毫秒）----
+  MAX_SESSIONS: positiveIntSchema.default(10),
+  SESSION_TIMEOUT: positiveIntSchema.default(300000),
+  HEARTBEAT_INTERVAL: positiveIntSchema.default(30000),
+  DISCONNECTION_TIMEOUT: positiveIntSchema.default(10000),
+  ACTIVITY_REPORT_INTERVAL: positiveIntSchema.default(3000),
+  SESSION_ACTIVITY_TIMEOUT: positiveIntSchema.default(10000),
+
+  // ---- 身份与连接 ----
+  /** 数据目录, 默认 <cwd>/data */
+  DATA_DIR: unsetIfBlank(nonEmptyString.default(path.join(process.cwd(), 'data'))),
+  /** 机器唯一标识, 缺省每次加载配置时生成一个 uuid */
+  MACHINE_ID: unsetIfBlank(nonEmptyString.optional()),
+  /** 机器显示名称, 默认取主机名 */
+  MACHINE_NAME: unsetIfBlank(nonEmptyString.optional()),
+  /** 管理端 gRPC 地址, 格式 host:port, 默认 localhost:50051 */
+  MANAGER_HOST: unsetIfBlank(hostPortSchema.default('localhost:50051')),
+  /** Chrome 可执行文件路径, 缺省按平台取默认值 */
+  CHROME_PATH: unsetIfBlank(nonEmptyString.optional()),
+  /** 机器对外 IP（或域名）, 缺省自动探测第一块非回环 IPv4 网卡 */
+  MACHINE_IP: unsetIfBlank(nonEmptyString.optional()),
 });
+
+export type MachineEnv = z.infer<typeof machineEnvSchema>;
+
+export function formatMachineEnvError(error: z.ZodError): string {
+  return error.issues.map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`).join('; ');
+}
+
+export function parseMachineEnv(source: Record<string, string | undefined>): MachineEnv {
+  const parsed = machineEnvSchema.safeParse(source);
+  if (!parsed.success) {
+    throw new Error(`Machine config validation failed: ${formatMachineEnvError(parsed.error)}`);
+  }
+  return parsed.data;
+}
 
 const _validated = machineEnvSchema.safeParse(process.env);
 if (!_validated.success) {
-  logger.error('Machine config validation failed:', _validated.error.format());
+  logger.error('Machine config validation failed:', formatMachineEnvError(_validated.error));
   throw new Error('Machine config validation failed');
 }
-const validatedEnv = _validated.data;
+export const machineEnv: MachineEnv = _validated.data;
 
 export interface MachineConfig {
   machineId: string;
@@ -41,44 +109,36 @@ export interface MachineConfig {
   tempDir: string;
 }
 
-const env = process.env;
-
-const dataDir = env.DATA_DIR || path.join(process.cwd(), 'data');
-if (!fs.existsSync(dataDir)) {
-  fs.mkdirSync(dataDir, { recursive: true });
-}
-
-const tempDir = path.join(dataDir, 'temp');
-if (!fs.existsSync(tempDir)) {
-  fs.mkdirSync(tempDir, { recursive: true });
-}
-
 export function loadConfig(): MachineConfig {
+  const dataDir = machineEnv.DATA_DIR;
+  if (!fs.existsSync(dataDir)) {
+    fs.mkdirSync(dataDir, { recursive: true });
+  }
+
+  const tempDir = path.join(dataDir, 'temp');
+  if (!fs.existsSync(tempDir)) {
+    fs.mkdirSync(tempDir, { recursive: true });
+  }
+
   return {
-    machineId: env.MACHINE_ID || uuidv4(),
-    machineName: env.MACHINE_NAME || os.hostname(),
+    machineId: machineEnv.MACHINE_ID || uuidv4(),
+    machineName: machineEnv.MACHINE_NAME || os.hostname(),
 
-    managerHost: env.MANAGER_HOST || 'localhost:50051',
-    grpcPort: validatedEnv.MACHINE_GRPC_PORT,
-    proxyPort: validatedEnv.PROXY_PORT,
+    managerHost: machineEnv.MANAGER_HOST,
+    grpcPort: machineEnv.MACHINE_GRPC_PORT,
+    proxyPort: machineEnv.PROXY_PORT,
 
-    maxSessions: validatedEnv.MAX_SESSIONS,
-    sessionTimeout: validatedEnv.SESSION_TIMEOUT,
-    chromePath:
-      env.CHROME_PATH ||
-      (process.platform === 'darwin'
-        ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-        : process.platform === 'linux'
-          ? '/usr/bin/google-chrome-stable'
-          : 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'),
+    maxSessions: machineEnv.MAX_SESSIONS,
+    sessionTimeout: machineEnv.SESSION_TIMEOUT,
+    chromePath: machineEnv.CHROME_PATH || DEFAULT_CHROME_PATH,
 
-    heartbeatInterval: validatedEnv.HEARTBEAT_INTERVAL,
+    heartbeatInterval: machineEnv.HEARTBEAT_INTERVAL,
 
-    disconnectionTimeout: validatedEnv.DISCONNECTION_TIMEOUT,
+    disconnectionTimeout: machineEnv.DISCONNECTION_TIMEOUT,
 
-    activityReportInterval: validatedEnv.ACTIVITY_REPORT_INTERVAL,
+    activityReportInterval: machineEnv.ACTIVITY_REPORT_INTERVAL,
 
-    sessionActivityTimeout: validatedEnv.SESSION_ACTIVITY_TIMEOUT,
+    sessionActivityTimeout: machineEnv.SESSION_ACTIVITY_TIMEOUT,
 
     dataDir: dataDir,
 

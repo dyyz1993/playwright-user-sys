@@ -9,13 +9,11 @@ import { fileService } from './services/file.service.js';
 
 // 机器端状态枚举
 export enum MachineState {
-  /* eslint-disable no-unused-vars */
   STARTING = 'starting',
   RUNNING = 'running',
   RECONNECTING = 'reconnecting',
   SHUTTING_DOWN = 'shutting_down',
   STOPPED = 'stopped',
-  /* eslint-enable no-unused-vars */
 }
 
 /**

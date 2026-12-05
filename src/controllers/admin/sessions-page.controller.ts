@@ -1,20 +1,12 @@
 import { SessionModel } from '../../models/session/index.js';
 import * as UserService from '../../services/user.service.js';
 import { env } from '../../config/env.js';
+import type { AdminSessionsPageQuery } from '../../schemas/admin-pages.schema.js';
 
-export async function getSessionsPageData(query: {
-  page?: string;
-  limit?: string;
-  status?: string;
-  userId?: string;
-  startDate?: string;
-  endDate?: string;
-  dateRange?: string;
-  sort?: string;
-  order?: string;
-}) {
-  const page = parseInt(query.page || '1');
-  const limit = parseInt(query.limit || '10');
+export async function getSessionsPageData(query: AdminSessionsPageQuery) {
+  // page / limit / userId 已在 schema 里转成带边界的数字，不会再出现 NaN
+  const page = query.page ?? 1;
+  const limit = query.limit ?? 10;
   const sort = query.sort || 'created_at';
   const order = (query.order?.toLowerCase() === 'asc' ? 'asc' : 'desc') as 'asc' | 'desc';
 
@@ -28,7 +20,7 @@ export async function getSessionsPageData(query: {
   }
 
   if (query.userId) {
-    filters.userId = parseInt(query.userId);
+    filters.userId = query.userId;
   }
 
   if (query.dateRange && query.dateRange !== 'all') {

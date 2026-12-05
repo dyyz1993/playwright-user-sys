@@ -533,7 +533,11 @@
       const instanceId = hashString(urlSeed).substring(0, 8);
 
       try {
-        const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        // 离线渲染一张固定的音频图，对渲染结果求和：不依赖声卡、不受自动播放策略影响，
+        // 同一个浏览器里每次渲染的结果都一样。
+        // 不要改回"实时 AudioContext + ScriptProcessor 取第一个缓冲区"：振荡器落在哪个渲染量子片上开始，
+        // 取决于音频线程和页面脚本谁先跑，同一个实例的两个 Tab 也会算出不同的和（TIER-104 时好时坏的原因）
+        const audioContext = new OfflineAudioContext(1, 4096, 44100);
 
         sampleRate = audioContext.sampleRate;
         maxChannelCount = audioContext.destination.maxChannelCount;
@@ -546,38 +550,25 @@
         // 创建音频指纹
         const oscillator = audioContext.createOscillator();
         const analyser = audioContext.createAnalyser();
-        const gain = audioContext.createGain();
-        const processor = audioContext.createScriptProcessor(4096, 1, 1);
 
-        gain.gain.value = 0; // 静音
         oscillator.type = 'triangle';
         oscillator.frequency.value = 10000;
 
         oscillator.connect(analyser);
-        analyser.connect(processor);
-        processor.connect(gain);
-        gain.connect(audioContext.destination);
+        analyser.connect(audioContext.destination);
 
         oscillator.start(0);
 
         // 添加超时保护，防止在 headless 模式下卡住
-        const audioData = await Promise.race([
-          new Promise(resolve => {
-            processor.onaudioprocess = (e) => {
-              const audioBuffer = e.inputBuffer.getChannelData(0);
-              const sum = audioBuffer.reduce((a, b) => a + Math.abs(b), 0);
-              processor.onaudioprocess = null;
-              oscillator.stop();
-              processor.disconnect();
-              analyser.disconnect();
-              gain.disconnect();
-              resolve(sum.toFixed(6));
-            };
-          }),
-          new Promise((_, reject) =>
-            setTimeout(() => reject(new Error('Audio fingerprint timeout')), 3000)
-          )
+        let timeoutId;
+        const rendered = await Promise.race([
+          audioContext.startRendering(),
+          new Promise((_, reject) => {
+            timeoutId = setTimeout(() => reject(new Error('Audio fingerprint timeout')), 3000);
+          })
         ]);
+        clearTimeout(timeoutId);
+        const audioData = rendered.getChannelData(0).reduce((a, b) => a + Math.abs(b), 0).toFixed(6);
 
         // 包含实例 ID 以使不同实例有不同的音频指纹
         const audioHash = hashString(JSON.stringify({ sampleRate, maxChannelCount, audioData, instanceId }));
@@ -589,7 +580,6 @@
         fingerprintData.audio.hash = audioHash;
         fingerprintData.audio.instanceId = instanceId;
 
-        await audioContext.close();
         return audioHash;
       } catch (e) {
         // 即使超时或失败，也设置基础音频数据

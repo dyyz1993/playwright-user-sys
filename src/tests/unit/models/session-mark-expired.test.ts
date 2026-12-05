@@ -204,6 +204,38 @@ describe('SessionModel.markExpired', () => {
     expect(await getUserCredits()).toBe(100);
   });
 
+  it('ME-13: 传 reason 时写入 error_message（给用户 / 管理员看为什么过期）', async () => {
+    const session = await createSession();
+
+    await SessionModel.markExpired(session.id, 600, 'resource_pressure');
+
+    const row = await reloadSession(session.id);
+    expect(row.status).toBe('expired');
+    expect(row.error_message).toBe('resource_pressure');
+  });
+
+  it('ME-14: 不传 reason 时不动 error_message（行为与之前一致）', async () => {
+    const session = await createSession();
+    await db('sessions').where({ id: session.id }).update({ error_message: '之前写下的原因' });
+
+    await SessionModel.markExpired(session.id, 600);
+
+    const row = await reloadSession(session.id);
+    expect(row.status).toBe('expired');
+    expect(row.error_message).toBe('之前写下的原因');
+  });
+
+  it('ME-15: 已是终态的会话即使带 reason 也不改 error_message', async () => {
+    const session = await createSession();
+    await SessionModel.markExpired(session.id, 600);
+
+    await SessionModel.markExpired(session.id, 900, 'resource_pressure');
+
+    const row = await reloadSession(session.id);
+    expect(row.error_message).toBeNull();
+    expect(row.duration).toBe(600);
+  });
+
   it('ME-12: 负数持续时间重置为 0', async () => {
     const session = await createSession();
 

@@ -19,6 +19,7 @@
  * INT-LIFECYCLE-015: 会话清理
  * INT-LIFECYCLE-016: 机器离线时的会话结算（issue #69）
  * INT-LIFECYCLE-017: 创建后从未接入的会话超时结算
+ * INT-LIFECYCLE-018: 机器上报 closed + reason（空闲被回收）按过期结算，带原因且只结算一次
  */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
@@ -603,5 +604,94 @@ describe('会话生命周期集成测试', () => {
     expect(settledSession?.status).toBe(SessionStatusTyped.EXPIRED);
     expect(settledSession?.end_time).toEqual(expiredSession?.end_time);
     expect(await countHistory()).toBe(historyAfterFirst);
+  });
+
+  /**
+   * INT-LIFECYCLE-018: 机器上报 closed + reason=idle_timeout（issue #100 / #101）
+   * 空闲被回收的会话按过期结算：状态 expired、error_message 是原因、instance_count 只递减一次、
+   * 只发一条 session.expired 且带 reason；重复上报不重复扣费、不重复发事件。
+   * 用真实的 MySQL + 真实的 SessionModel / settleExpiredSession（handleSessionStatus 的 closed 分支走的就是它）
+   */
+  it('INT-LIFECYCLE-018: 机器上报 closed + reason=idle_timeout 时按过期结算，带原因且只结算一次', async () => {
+    const timeoutModule = await import('../../src/services/session-timeout.service.js');
+    const typesModule = await import('../../src/shared/types/index.js');
+    const SessionStatusTyped = typesModule.SessionStatus;
+    const REASON = 'idle_timeout';
+
+    // 前面的用例留下了 created / completed 的会话行：这里只按会话 id 断言，不受它们影响
+    const session = await SessionModel.create({
+      user_id: testUser.id,
+      machine_id: testMachine.id,
+      port: await getFreePort(),
+    });
+    await SessionModel.markConnected(session!.id);
+    // 开始时间拨到 20 秒前：结算按 start_time 算墙钟时长（MySQL 的 datetime 四舍五入到秒，断言留 ±2 秒余量）
+    const pastTime = new Date(Date.now() - 20 * 1000);
+    await db('sessions').where({ id: session!.id }).update({ start_time: pastTime });
+    await db('machines').where({ id: testMachine.id }).update({ instance_count: 1 });
+
+    const userBefore = await db('users').where({ id: testUser.id }).first();
+    const originalWebhookUrl = userBefore.webhook_url;
+    // webhook 事件只对配置了 webhook_url 的用户创建
+    await db('users').where({ id: testUser.id }).update({ webhook_url: 'http://127.0.0.1:9/webhook' });
+
+    const sessionEvents = async () => {
+      const rows = await db('webhook_events')
+        .where({ user_id: testUser.id, event_type: 'session.expired' })
+        .orderBy('id', 'asc');
+      return rows.filter((row: { payload: unknown }) => JSON.stringify(row.payload).includes(session!.id));
+    };
+    const countHistory = async () => (await db('credit_history').where({ user_id: testUser.id })).length;
+
+    try {
+      // 机器端已自行关闭浏览器：notifyMachine=false；duration 传 0 = 按 start_time 算
+      const settled = await timeoutModule.settleExpiredSession(
+        { id: session!.id, user_id: testUser.id, machine_id: testMachine.id },
+        { duration: 0, notifyMachine: false, reason: REASON }
+      );
+
+      expect(settled).toBe(true);
+
+      const row = await db('sessions').where({ id: session!.id }).first();
+      expect(row.status).toBe(SessionStatusTyped.EXPIRED);
+      expect(row.error_message).toBe(REASON);
+      expect(row.end_time).toBeTruthy();
+      expect(Number(row.duration)).toBeGreaterThanOrEqual(18);
+      expect(Number(row.duration)).toBeLessThanOrEqual(22);
+      expect(Number(row.credits_used)).toBe(1);
+
+      // instance_count 只递减一次
+      const machine = await db('machines').where({ id: testMachine.id }).first();
+      expect(Number(machine.instance_count)).toBe(0);
+
+      // 只发一条 session.expired，且带 reason
+      const events = await sessionEvents();
+      expect(events).toHaveLength(1);
+      const payload = typeof events[0].payload === 'string' ? JSON.parse(events[0].payload) : events[0].payload;
+      expect(payload).toMatchObject({ session_id: session!.id, duration: Number(row.duration), reason: REASON });
+
+      const creditsAfterFirst = Number((await db('users').where({ id: testUser.id }).first()).credits);
+      const historyAfterFirst = await countHistory();
+
+      // 机器端的流消息和回收 RPC 响应可能各上报一次：重复上报不重复扣费、不重复发事件
+      const settledAgain = await timeoutModule.settleExpiredSession(
+        { id: session!.id, user_id: testUser.id, machine_id: testMachine.id },
+        { duration: 0, notifyMachine: false, reason: 'resource_pressure' }
+      );
+
+      expect(settledAgain).toBe(false);
+      const rowAgain = await db('sessions').where({ id: session!.id }).first();
+      expect(rowAgain.status).toBe(SessionStatusTyped.EXPIRED);
+      expect(rowAgain.error_message).toBe(REASON);
+      expect(rowAgain.end_time).toEqual(row.end_time);
+      expect(Number((await db('machines').where({ id: testMachine.id }).first()).instance_count)).toBe(0);
+      expect(Number((await db('users').where({ id: testUser.id }).first()).credits)).toBe(creditsAfterFirst);
+      expect(await countHistory()).toBe(historyAfterFirst);
+      expect(await sessionEvents()).toHaveLength(1);
+    } finally {
+      await db('users')
+        .where({ id: testUser.id })
+        .update({ webhook_url: originalWebhookUrl ?? null });
+    }
   });
 });

@@ -202,7 +202,11 @@ export const statusMethods = {
     return crudMethods.findById(id);
   },
 
-  async markExpired(id: string, duration: number): Promise<Session | null> {
+  /**
+   * @param reason 过期原因（如 resource_pressure / connect_timeout）。传了才写 error_message，
+   *   给用户 / 管理员看「为什么过期」；不传时行为与之前完全一致
+   */
+  async markExpired(id: string, duration: number, reason?: string): Promise<Session | null> {
     const { logger } = await import('@shared/utils/logger.js');
 
     const session = await crudMethods.findById(id);
@@ -261,6 +265,8 @@ export const statusMethods = {
             duration: finalDuration,
             credits_used: creditsUsed,
             updated_at: new Date(),
+            // 只在传了原因时写：不传不能把已有的 error_message 抹成 null
+            ...(reason !== undefined ? { error_message: reason } : {}),
           });
 
         const rowsAffected = Array.isArray(updateResult) ? updateResult[0] : updateResult;

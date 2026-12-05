@@ -133,11 +133,23 @@ const durationSchema = wireNumber.pipe(
   z.number().int('duration 必须是整数').min(0, 'duration 不能为负数').max(1e9, 'duration 超出合理范围')
 );
 
+/**
+ * 机器端关闭会话的原因（idle_timeout / resource_pressure，见 src/shared/types/grpc.ts 的 SessionCloseReason）。
+ * 这里故意不限定枚举：将来机器端新增原因时，老管理端最多按普通关闭结算，不能因为不认识就把整条消息丢掉
+ * （丢掉的话会话要等对账 / 巡检才结算，期间一直计费）。只挡超长和控制字符，原因是会进日志和 error_message 的。
+ */
+const sessionCloseReasonSchema = z
+  .string()
+  .max(64, 'reason 最长 64 个字符')
+  .refine((value) => !/\p{Cc}/u.test(value), 'reason 不能包含控制字符');
+
 export const sessionStatusUpdateSchema = z.object({
   session_id: sessionIdSchema,
   status: sessionStatusSchema,
   error: z.string().max(2048).optional(),
   duration: durationSchema,
+  // proto 默认值 '' 表示没传
+  reason: sessionCloseReasonSchema.optional(),
 });
 
 /** 整条流消息（带 machine_id），给"消息级"校验 / 测试用 */

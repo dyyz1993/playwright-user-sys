@@ -291,6 +291,53 @@ describe('manager 侧 gRPC schema —— session_status（直接进计费）', (
     });
     expect(result.success).toBe(false);
   });
+
+  // reason：机器端关闭会话的原因（见 src/shared/types/grpc.ts 的 SessionCloseReason）
+  it.each(['idle_timeout', 'resource_pressure'])('reason=%s 通过并保留', (reason) => {
+    const result = sessionStatusMessageSchema.safeParse(
+      overTheWire('machine.MachineMessage', {
+        ...valid,
+        session_status: { ...valid.session_status, status: 'closed', reason },
+      })
+    );
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.data.session_status?.reason).toBe(reason);
+  });
+
+  it('reason 是未知但格式合法的值时通过（老管理端最多按普通关闭结算，不能把整条消息丢掉）', () => {
+    const result = sessionStatusMessageSchema.safeParse(
+      overTheWire('machine.MachineMessage', {
+        ...valid,
+        session_status: { ...valid.session_status, status: 'closed', reason: 'some_future_reason' },
+      })
+    );
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.data.session_status?.reason).toBe('some_future_reason');
+  });
+
+  it.each([
+    ['超过 64 个字符', 'a'.repeat(65)],
+    ['带换行', 'idle_timeout\n'],
+    ['带回车', 'idle_timeout\r'],
+    ['带 NUL', 'idle_timeout\u0000'],
+    ['数字', 42],
+  ])('reason 不合法（%s）时整条消息判为不合法', (_label, reason) => {
+    const result = sessionStatusMessageSchema.safeParse({
+      ...valid,
+      session_status: { ...valid.session_status, reason },
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('reason 正好 64 个字符、没带 reason 都合法', () => {
+    expect(
+      sessionStatusMessageSchema.safeParse({
+        ...valid,
+        session_status: { ...valid.session_status, reason: 'a'.repeat(64) },
+      }).success
+    ).toBe(true);
+    expect(sessionStatusMessageSchema.safeParse(valid).success).toBe(true);
+  });
 });
 
 describe('manager 侧 gRPC schema —— session_screenshot', () => {

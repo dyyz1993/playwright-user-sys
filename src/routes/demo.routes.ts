@@ -5,6 +5,7 @@ import ejs from 'ejs';
 import { DemoService } from '../services/demo.service.js';
 import { zodToRequestSchema } from '../schemas/route-schema.js';
 import { clientIpSchema, demoSessionBodySchema, demoSessionIdParamSchema } from '../schemas/demo.schema.js';
+import { env, isDemoEnabled } from '../config/env.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -24,8 +25,8 @@ export default async function demoRoutes(fastify: FastifyInstance) {
   fastify.get('/demo', async (_request, reply) => {
     const html = await ejs.renderFile(path.join(viewsDir, 'pages', 'demo.ejs'), {
       title: '远程浏览器体验',
-      demoEnabled: process.env.DEMO_ENABLED !== 'false',
-      idleTimeout: parseInt(process.env.DEMO_IDLE_TIMEOUT || '300', 10),
+      demoEnabled: isDemoEnabled(),
+      idleTimeout: env.DEMO_IDLE_TIMEOUT,
     });
     reply.type('text/html').send(html);
   });
@@ -40,7 +41,7 @@ export default async function demoRoutes(fastify: FastifyInstance) {
     },
     async (request, reply) => {
       try {
-        if (process.env.DEMO_ENABLED === 'false') {
+        if (!isDemoEnabled()) {
           return reply.code(503).send({ success: false, error: 'Demo 功能已禁用' });
         }
         await ensureInit();

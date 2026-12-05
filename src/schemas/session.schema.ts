@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { successResponseSchema, timestampSchema, paginatedResponseSchema } from './common.schema.js';
-import { SessionStatus } from '@shared/types/index.js';
 import { browserArgsSchema } from '@shared/validation/browser-args.js';
 import { requestViewportSchema } from '@shared/validation/browser-options.js';
 import { isValidTimezone } from '@shared/validation/timezone.js';
@@ -175,7 +174,13 @@ export const uploadUrlRequestSchema = z.object({
   selector: z.string().min(1),
   frameSelector: z.string().optional(),
   filename: z.string().optional(),
-  downloadTimeout: z.number().int().positive().optional(),
+  // 与 machine 侧 gRPC 入口的范围保持一致：在 REST 这一层就回 400，而不是到 machine 才被 INVALID_ARGUMENT 拒掉
+  downloadTimeout: z
+    .number()
+    .int()
+    .min(1000, 'downloadTimeout 范围 1000~600000 毫秒')
+    .max(600000, 'downloadTimeout 范围 1000~600000 毫秒')
+    .optional(),
 });
 
 // ---------------------------------------------------------------------------
@@ -200,12 +205,13 @@ export const SESSION_SORT_FIELDS = [
 export const sortOrderSchema = z.enum(['asc', 'desc']);
 
 // 路由层用的原始输入：只约束类型，不做归一（带 transform 的 schema 进 zodToRequestSchema 会丢信息）
+// 不声明 status：model 的 findByUserId / findAll 目前不按状态过滤，传了也不生效。
+// 与其"校验通过但被静默忽略"让调用方误以为能过滤，不如不声明（行为与加校验之前一致：忽略）。
 export const sessionListQueryInputSchema = z.object({
   page: z.string().optional(),
   limit: z.string().optional(),
   sort: z.string().optional(),
   order: z.string().optional(),
-  status: z.nativeEnum(SessionStatus).optional(),
 });
 
 const clampPositiveInt =
@@ -223,27 +229,25 @@ const clampPositiveInt =
  * - sort 不在白名单 → created_at；order 大小写不敏感，不是 asc/desc → desc
  * 输出保持字符串，形状与 model 的 PaginationQuery 入参一致。
  */
-export const sessionListQuerySchema = sessionListQueryInputSchema
-  .extend({
-    page: z.string().optional().transform(clampPositiveInt(1)),
-    limit: z.string().optional().transform(clampPositiveInt(10, 100)),
-    sort: z
-      .string()
-      .optional()
-      .transform((val) =>
-        (SESSION_SORT_FIELDS as readonly string[]).includes(val ?? '') ? (val as SessionSortField) : 'created_at'
-      ),
-    order: z
-      .string()
-      .optional()
-      .transform((val) => {
-        const lower = val?.toLowerCase() ?? '';
-        return lower === 'asc' || lower === 'desc' ? lower : 'desc';
-      }),
-  })
-  .transform(({ status: _status, ...query }) => query);
+export const sessionListQuerySchema = sessionListQueryInputSchema.extend({
+  page: z.string().optional().transform(clampPositiveInt(1)),
+  limit: z.string().optional().transform(clampPositiveInt(10, 100)),
+  sort: z
+    .string()
+    .optional()
+    .transform((val) =>
+      (SESSION_SORT_FIELDS as readonly string[]).includes(val ?? '') ? (val as SessionSortField) : 'created_at'
+    ),
+  order: z
+    .string()
+    .optional()
+    .transform((val) => {
+      const lower = val?.toLowerCase() ?? '';
+      return lower === 'asc' || lower === 'desc' ? lower : 'desc';
+    }),
+});
 
 export type SessionSortField = (typeof SESSION_SORT_FIELDS)[number];
 export type SessionListQueryInput = z.infer<typeof sessionListQueryInputSchema>;
-/** 下发给 model 的查询参数（status 目前 model 不支持过滤，见 controller 注释） */
+/** 下发给 model 的查询参数 */
 export type SessionListQuery = z.infer<typeof sessionListQuerySchema>;

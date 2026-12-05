@@ -245,17 +245,18 @@ describe('sessions 路由：列表 query 与文件注入 body', () => {
     }
   });
 
-  it('status 不是会话状态枚举 → 400', async () => {
+  // model 的 findByUserId / findAll 不按 status 过滤：这个参数不生效，但也不应该因为取值报错（与加校验前一致）
+  it('status 参数不生效也不报错', async () => {
     const app = await sessionApp();
-    const res = await app.inject({ method: 'GET', url: '/api/sessions?status=active', headers: authHeaders });
-    expect(res.statusCode).toBe(400);
-    const res2 = await app.inject({ method: 'GET', url: '/api/sessions/admin/all?status=all', headers: authHeaders });
-    expect(res2.statusCode).toBe(400);
-    expect(stub.getUserSessions).not.toHaveBeenCalled();
-    expect(stub.getAllSessions).not.toHaveBeenCalled();
+    for (const url of ['/api/sessions?status=active', '/api/sessions/admin/all?status=all']) {
+      const res = await app.inject({ method: 'GET', url, headers: authHeaders });
+      expect(res.statusCode, url).toBe(200);
+    }
+    expect(stub.getUserSessions).toHaveBeenCalledTimes(1);
+    expect(stub.getAllSessions).toHaveBeenCalledTimes(1);
   });
 
-  it('合法 status 放行', async () => {
+  it('page / limit / sort / order 与 status 同时出现时照常放行', async () => {
     const app = await sessionApp();
     const res = await app.inject({
       method: 'GET',

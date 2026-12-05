@@ -10,13 +10,16 @@ import {
   cleanupTempQuerySchema,
   contentLengthHeaderSchema,
   fileUploadMetaSchema,
-  sessionIdParamSchema,
+  fileSessionIdParamSchema,
+  fileStorageMetaSchema,
   MAX_FILE_SIZE,
 } from '../../../schemas/file.schema.js';
 
 /**
  * 文件接口的入参校验：
- * - multipart 的 filename / mimetype / 真实字节数走 fileUploadMetaSchema（三条上传接口共用）
+ * - multipart 的 filename / mimetype / 真实字节数走 schema：
+ *   /api/files/upload（管理员，公开托管）用带扩展名黑名单的 fileUploadMetaSchema；
+ *   upload-temp / upload-session（普通用户）用只做结构校验的 fileStorageMetaSchema
  * - cleanup-temp 的 hours、session/:sessionId 的 uuid 走 schema
  * 路由级测试的 Fastify 实例必须带生产同款 Ajv 配置。
  */
@@ -88,6 +91,25 @@ describe('file.schema - schema 直测', () => {
     );
   });
 
+  it('fileStorageMetaSchema：不拦扩展名，但空名 / 超长名 / 超长 mimetype 仍然拒绝', () => {
+    for (const filename of ['script.sh', 'a.php', 'tool.exe']) {
+      expect(fileStorageMetaSchema.safeParse({ filename, mimetype: 'text/plain', size: 1 }).success, filename).toBe(
+        true
+      );
+      // 同一个文件名在管理员专用的 upload 上仍然被拦
+      expect(fileUploadMetaSchema.safeParse({ filename, mimetype: 'text/plain', size: 1 }).success, filename).toBe(
+        false
+      );
+    }
+    expect(fileStorageMetaSchema.safeParse({ filename: '', mimetype: 'text/plain', size: 1 }).success).toBe(false);
+    expect(
+      fileStorageMetaSchema.safeParse({ filename: 'a'.repeat(256), mimetype: 'text/plain', size: 1 }).success
+    ).toBe(false);
+    expect(fileStorageMetaSchema.safeParse({ filename: 'a.txt', mimetype: 'a'.repeat(256), size: 1 }).success).toBe(
+      false
+    );
+  });
+
   it('fileUploadMetaSchema：大小以真实字节数为准，0 合法，超过 100MB 拒绝并保留文案', () => {
     expect(fileUploadMetaSchema.safeParse({ filename: 'a.txt', mimetype: 'text/plain', size: 0 }).success).toBe(true);
     const atLimit = fileUploadMetaSchema.safeParse({ filename: 'a.txt', mimetype: 'text/plain', size: MAX_FILE_SIZE });
@@ -106,10 +128,10 @@ describe('file.schema - schema 直测', () => {
     }
   });
 
-  it('sessionIdParamSchema 只接受 uuid', () => {
-    expect(sessionIdParamSchema.safeParse({ sessionId: GOOD_UUID }).success).toBe(true);
+  it('fileSessionIdParamSchema 只接受 uuid', () => {
+    expect(fileSessionIdParamSchema.safeParse({ sessionId: GOOD_UUID }).success).toBe(true);
     for (const bad of ['abc', '../../etc', '', '3f2504e0-4f89-41d3-9a0c-0305e82c330']) {
-      expect(sessionIdParamSchema.safeParse({ sessionId: bad }).success).toBe(false);
+      expect(fileSessionIdParamSchema.safeParse({ sessionId: bad }).success).toBe(false);
     }
   });
 
@@ -188,11 +210,12 @@ describe('file.routes - 路由级（app.inject）', () => {
   });
 
   describe('POST /api/files/upload-temp', () => {
-    it('已知坏样本：以前完全不校验文件名，现在危险扩展名 → 400', async () => {
+    // 这个接口是把用户自己的文件喂给网页的文件输入框，任何类型都可能是正常输入，不拦扩展名
+    it('任意扩展名都收（script.sh → 200），与加校验前一致', async () => {
       const { payload, headers } = multipartPayload({}, 'script.sh', '#!/bin/sh');
       const res = await app.inject({ method: 'POST', url: '/api/files/upload-temp', payload, headers });
-      expect(res.statusCode).toBe(400);
-      expect(res.json().error).toBe('不允许上传 .sh 类型的文件');
+      expect(res.statusCode).toBe(200);
+      createdFiles.push(res.json().data.filepath);
     });
 
     it('已知坏样本：空文件名 → 400', async () => {
@@ -256,12 +279,13 @@ describe('file.routes - 路由级（app.inject）', () => {
       expect(mockFindById).not.toHaveBeenCalled();
     });
 
-    it('已知坏样本：危险扩展名 → 400，不查会话', async () => {
+    // 不拦扩展名（原因见 file.schema.ts 的 fileStorageMetaSchema）：校验通过后会话不存在，走原来的 404
+    it('任意扩展名都进入会话查询（a.php → 404，不是 400）', async () => {
+      mockFindById.mockResolvedValue(null);
       const { payload, headers } = multipartPayload({ sessionId: GOOD_UUID }, 'a.php', '<?php');
       const res = await app.inject({ method: 'POST', url: '/api/files/upload-session', payload, headers });
-      expect(res.statusCode).toBe(400);
-      expect(res.json().error).toBe('不允许上传 .php 类型的文件');
-      expect(mockFindById).not.toHaveBeenCalled();
+      expect(res.statusCode).toBe(404);
+      expect(mockFindById).toHaveBeenCalledWith(GOOD_UUID);
     });
 
     it('缺少 sessionId → 400 缺少 sessionId（原行为）', async () => {

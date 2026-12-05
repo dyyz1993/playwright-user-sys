@@ -22,7 +22,6 @@ import {
   operationLogListQuerySchema,
   operationLogStatsQuerySchema,
   refreshSessionStatusBodySchema,
-  sessionIdParamSchema,
   sessionListQuerySchema,
   sessionStatsQuerySchema,
   storageCleanupAllBodySchema,
@@ -271,16 +270,7 @@ describe('dateStringSchema', () => {
 });
 
 describe('会话 id 相关', () => {
-  it('sessionIdParamSchema 要求 uuid', () => {
-    const ok = '3f2b8c64-9d1e-4a7b-8c2d-0f1e2d3c4b5a';
-    expect(sessionIdParamSchema.parse({ id: ok })).toEqual({ id: ok });
-    for (const bad of ['abc', '1', '1; DROP TABLE sessions', '']) {
-      const result = sessionIdParamSchema.safeParse({ id: bad });
-      expect(result.success).toBe(false);
-      if (!result.success) expect(messages(result.error)).toEqual(['无效的会话 ID']);
-    }
-  });
-
+  // 路由里的 :id 用的 sessionIdParamSchema 在 common.schema.ts，用例见 core-api-validation.test.ts
   it('批量结束 / 刷新状态的 sessionIds 必填且非空', () => {
     expect(batchReleaseBodySchema.parse({ sessionIds: ['a-b_c.d:e@1'] })).toEqual({ sessionIds: ['a-b_c.d:e@1'] });
     for (const bad of [[], [''], ['has space'], ['x'.repeat(129)]]) {

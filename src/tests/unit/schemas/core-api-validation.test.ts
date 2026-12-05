@@ -160,13 +160,12 @@ describe('sessionListQuerySchema（GET /api/sessions）', () => {
     expect(sessionListQuerySchema.parse({ page: '-5', limit: '5000' })).toMatchObject({ page: '1', limit: '100' });
   });
 
-  it('status 只接受 SessionStatus 的取值', () => {
-    for (const status of ['created', 'connected', 'disconnected', 'expired', 'error', 'completed']) {
+  // model 不按 status 过滤，这个参数一直不生效：schema 不声明它（既不校验取值，也不下传），与加校验之前一致
+  it('status 不生效：不校验取值，也不会下发给 model', () => {
+    for (const status of ['active', 'all', '', 'created']) {
       expect(sessionListQueryInputSchema.safeParse({ status }).success, status).toBe(true);
     }
-    for (const status of ['active', 'all', '']) {
-      expect(sessionListQueryInputSchema.safeParse({ status }).success, status).toBe(false);
-    }
+    expect(sessionListQuerySchema.parse({ status: 'active' })).not.toHaveProperty('status');
   });
 
   it('非字符串的 query（重复参数被解析成数组）→ 拒绝', () => {

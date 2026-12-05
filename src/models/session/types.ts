@@ -1,6 +1,7 @@
 import { Knex } from 'knex';
 import { SessionCreateOptions, SessionStatus } from '@shared/types/index.js';
 import { SessionRow } from '@shared/types/tables.js';
+import { logger } from '@shared/utils/logger.js';
 import { sessionOptionsSchema } from '../../schemas/session.schema.js';
 
 export interface Session extends Omit<
@@ -46,8 +47,17 @@ export interface SessionFilterOptions {
 
 type SessionDbRow = SessionRow & Record<string, unknown>;
 
-/** options 是 JSON 列：解析出来是 unknown，要过 sessionOptionsSchema 才能当 SessionCreateOptions 用。
- * JSON 解析失败、或者结构不是会话 options（比如是个数组 / 数字）都返回 null，和原来 JSON.parse 失败的行为一致。
+/**
+ * 读库用的 options schema：已知字段按 sessionOptionsSchema 校验，未知字段原样保留。
+ * 这是读自己写进库里的数据，不是外部输入——历史行里可能还有旧版本写入的字段（比如已移除的 userDataDir），
+ * 读的时候不能把它们抹掉。
+ */
+const storedSessionOptionsSchema = sessionOptionsSchema.unwrap().passthrough();
+
+/**
+ * options 是 JSON 列：解析出来是 unknown，过 schema 之后才能当 SessionCreateOptions 用。
+ * - JSON 解析失败、或者根本不是对象（数组 / 数字）：返回 null，和原来 JSON.parse 失败的行为一致
+ * - 已知字段的取值不合当前 schema：保持读库的原有行为原样返回（只告警），不把数据变成 null
  */
 function parseOptionsField(raw: SessionDbRow): SessionCreateOptions | null {
   if (!raw.options) return null;
@@ -64,9 +74,15 @@ function parseOptionsField(raw: SessionDbRow): SessionCreateOptions | null {
     parsed = raw.options;
   }
 
-  const result = sessionOptionsSchema.safeParse(parsed);
-  if (!result.success || result.data === null) return null;
-  return result.data;
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+
+  const result = storedSessionOptionsSchema.safeParse(parsed);
+  if (result.success) return result.data;
+
+  logger.warn(`session.options 列的取值不符合当前 schema (sessionId: ${String(raw.id)})，按原样返回`, {
+    issues: result.error.issues,
+  });
+  return parsed as SessionCreateOptions;
 }
 
 function toDate(v: unknown): Date | null {

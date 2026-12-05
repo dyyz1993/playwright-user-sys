@@ -18,16 +18,22 @@ function extensionOf(filename: string): string {
   return lastDot >= 0 ? filename.toLowerCase().substring(lastDot) : '';
 }
 
-export const fileFilenameSchema = z
+/** 落盘用的文件名：非空、不超长。不带扩展名策略 */
+const storageFilenameSchema = z
   .string()
   .min(1, '文件名不能为空')
-  .max(MAX_FILENAME_LENGTH, `文件名不能超过 ${MAX_FILENAME_LENGTH} 个字符`)
-  .superRefine((filename, ctx) => {
-    const ext = extensionOf(filename);
-    if (DANGEROUS_EXTENSIONS.includes(ext)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `不允许上传 ${ext} 类型的文件` });
-    }
-  });
+  .max(MAX_FILENAME_LENGTH, `文件名不能超过 ${MAX_FILENAME_LENGTH} 个字符`);
+
+/**
+ * 管理员专用的 /api/files/upload 用：文件会被公开静态托管在 /uploads/，沿用原有的危险扩展名黑名单。
+ * 面向普通用户的 upload-temp / upload-session 不走这条黑名单，见 fileStorageMetaSchema。
+ */
+export const fileFilenameSchema = storageFilenameSchema.superRefine((filename, ctx) => {
+  const ext = extensionOf(filename);
+  if (DANGEROUS_EXTENSIONS.includes(ext)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: `不允许上传 ${ext} 类型的文件` });
+  }
+});
 
 export const fileMimetypeSchema = z.string().max(MAX_MIMETYPE_LENGTH, `文件类型不能超过 ${MAX_MIMETYPE_LENGTH} 个字符`);
 
@@ -38,9 +44,20 @@ export const fileSizeSchema = z
   // 0 是合法的：流式上传时写入前拿不到真实字节数
   .max(MAX_FILE_SIZE, FILE_TOO_LARGE_MESSAGE);
 
-/** 一次上传的元数据：文件名 / mimetype / 真实字节数 */
+/** 一次上传的元数据：文件名 / mimetype / 真实字节数（含扩展名黑名单，仅 /api/files/upload 用） */
 export const fileUploadMetaSchema = z.object({
   filename: fileFilenameSchema,
+  mimetype: fileMimetypeSchema,
+  size: fileSizeSchema,
+});
+
+/**
+ * upload-temp / upload-session 的元数据：只做结构校验。
+ * 这两个接口的用途是把用户自己的文件喂给网页的文件输入框，任何类型都可能是正常输入
+ * （比如给站点传一个 .py / .sh 测它的上传功能），文件也不会在服务端被执行——加扩展名黑名单只会误伤。
+ */
+export const fileStorageMetaSchema = z.object({
+  filename: storageFilenameSchema,
   mimetype: fileMimetypeSchema,
   size: fileSizeSchema,
 });
@@ -84,6 +101,6 @@ export type CleanupTempQuery = z.infer<typeof cleanupTempQuerySchema>;
 
 export const sessionIdSchema = z.string().uuid('sessionId 必须是 UUID 格式');
 
-export const sessionIdParamSchema = z.object({ sessionId: sessionIdSchema });
+export const fileSessionIdParamSchema = z.object({ sessionId: sessionIdSchema });
 
-export type SessionIdParam = z.infer<typeof sessionIdParamSchema>;
+export type FileSessionIdParam = z.infer<typeof fileSessionIdParamSchema>;

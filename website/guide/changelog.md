@@ -17,9 +17,47 @@
 
 ### fix: 浏览器
 
-- **storageState 的 cookie 现在能正确写入**：`expires` 经过 gRPC（int64）到 machine 时变成了字符串，CDP 因此拒绝整批 cookie；现在在入口归一成数字，`-1` / `0` 视为会话 cookie
+- **storageState 的 cookie 现在能正确写入**：`expires` 经过 gRPC（int64）到 machine 时变成了字符串，CDP 因此拒绝整批 cookie（Chrome 158 实测：一批里只要有一个 `expires` 是字符串，整批都不写入）；现在在入口归一成数字，`-1` / `0` 视为会话 cookie
 - **新开页面继承会话时区**：之前只有主页设了时区，客户端自己 `Target.createTarget` 开的页面是 UTC（#64）
 - **`/ws/connect` 的 `sharedUserData=false` 现在真的是 false**：之前 `z.coerce.boolean()` 把 `"false"` 也当成 true；参数不合法时回 400 而不是 500
+- **viewer 文件浏览器能列出子目录了**：`browseDir` 以前只读顶层的 `path`，而 viewer 发的是 `data.path`，所以每次都只列出根目录
+
+### refactor: 入参校验全部改用 Zod
+
+外部输入进系统的每一个边界现在都有 schema：HTTP 的 body / query / params / headers、WebSocket 消息、gRPC 请求、环境变量、SDK 入参。路由请求侧的 JSON Schema 全部由 Zod 派生，`request.body as Xxx` 这类只有编译期作用的断言已清零。
+
+调用方可能感知到的变化：
+
+- **资源 ID 的格式**：会话 `:id` 必须是 uuid，机器 `:id` 只允许字母、数字和 `-` `_`，用户 `:id` 必须是正整数；格式不对直接 400（以前会带着非法字符串去查库，再回 404）
+- **`PUT /api/users/me`**：`webhook_url` 只接受 http(s) 地址、最长 255；`email` 必须是合法邮箱；空串表示清空（落库为 null）
+- **`PUT /api/users/me/password`**：新密码要求 8~100 位且含大小写字母和数字，与管理员创建用户的规则一致
+- **`POST /api/sessions/:id/upload-url`**：`downloadTimeout` 限定 1000~600000 毫秒（与 machine 侧一致，以前超出范围要到 machine 才被拒）
+- **`POST /api/machines/cleanup`**：`daysThreshold` 限定 1~365
+- **文件上传**：大小以真实字节数为准（不再信任客户端自报的 `Content-Length`），超限回 400（以前是 500）；`cleanup-temp` 的 `hours` 限定 1~720；`upload-session` 的 `sessionId` 必须是 uuid；文件名不能为空、最长 255。`upload-temp` / `upload-session` 不限扩展名（它们的用途就是把任意文件喂给网页的文件输入框），危险扩展名黑名单只对管理员专用、公开托管的 `/api/files/upload` 生效
+- **管理后台 JSON API**（`/api/admin/*`）：`page` / `limit` 小于 1 回 400；批量操作的 ID 列表限 1~100 个（会话 500 个）；`refresh-status` 的 `sessionIds` 必填；日期必须是真实存在的日期
+- **管理后台页面**：query / params 不合法时 flash 原因并重定向（以前是 `NaN` 进 SQL 或 `Invalid Date`）
+- **`/viewer`、demo、CDP 兼容端点**：会话 id 必须是 uuid
+- **会话列表的 `status` 参数**：model 不支持按状态过滤，这个参数一直不生效；本次保持不生效也不报错
+
+安全相关的校验：
+
+- **gRPC 入口**：manager 侧的 Register / LaunchBrowser / CloseBrowser / GetMachineStatus 和 machine 侧的 CloseBrowser / TransferFile / DownloadAndInjectFile / InjectFile 都在入口校验，非法回 `INVALID_ARGUMENT`；machine 上报的心跳和会话状态先过 schema，不合法的消息记日志并忽略（其中 `duration` 直接进计费）
+- **`InjectFile` 限定目录**：`machine_file_path` 必须落在 machine 的临时目录内，否则等于借 machine 读任意文件
+- **machine `/events` WebSocket**：入站消息先过 schema（热路径的鼠标 / 按键消息不合法就忽略，控制类消息回 `Invalid message`）；`fileId`、`sessionId` 不能带路径分隔符；`browseDir` / `getThumbnail` 由字符串前缀判断改为根目录包含性判断并复查真实路径（之前 `/tmp-evil`、指向 `/etc` 的软链接都能绕过）；`cleanupSessionFiles` 递归删除前先校验 session id；分片上传必须按顺序、累计不超过声明的大小
+- **webhook**：发送前只放行 http(s) 地址（`file://`、`gopher://` 这类协议不再由服务端请求）
+
+环境变量：
+
+- 数字型变量（端口、超时、池大小等）在启动时校验，`PORT=abc` 这类以前静默变成 `NaN` 的写法现在直接启动失败，报错里带上变量名
+- 新纳入校验：`DB_FILENAME`、`SESSION_TIMEOUT`、`LOG_LEVEL`、`TZ`、`DEMO_MAX_SESSIONS`、`DEMO_IDLE_TIMEOUT`（manager）；`MACHINE_HEALTH_PORT`、`MACHINE_HEALTH_HOST`、`DATA_DIR`、`MACHINE_ID`、`MACHINE_NAME`、`MANAGER_HOST`、`CHROME_PATH`、`MACHINE_IP`（machine）
+- `MANAGER_HOST` 必须是 `host:port`（如 `manager:50051`），不带端口的写法会启动失败
+- 生产环境的 `JWT_SECRET` 不足 32 位时启动即失败（以前启动只检查有没有设置）；WebSocket 代理侧的 `getJwtSecret` 也补上了同样的长度检查（以前这一处会用短密钥签发）
+
+### fix: 工具链
+
+- **git 钩子在 `sh -e` 下静默退出**：husky 实际用 `sh -e` 执行钩子，原来的依赖自检在没装 nvm 的环境里会让钩子不打印任何提示就以 exit 1 退出（提交 / 推送被挡住却看不到原因）。公共函数抽到 `.husky/hook-common.sh`，两个钩子的测试也改为用 `sh -e` 执行
+- **`pnpm typecheck`**：统一入口，一次检查生产代码、测试、脚本三套 tsconfig；CI 和 git 钩子改为类型检查，不再每次提交都跑完整构建
+- **ESLint**：TypeScript 文件里被 `@typescript-eslint` 接管的 `no-unused-vars` 规则关闭，重复的告警从 1334 条降到 1045 条
 
 ## v1.0.0 (2025-01-15)
 

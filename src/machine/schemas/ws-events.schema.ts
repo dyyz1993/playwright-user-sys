@@ -28,8 +28,11 @@ export const MAX_INPUT_VALUE_LENGTH = 20_000;
 export const MAX_PASTE_TEXT_LENGTH = 200_000;
 export const MAX_UPLOAD_SIZE = 100 * 1024 * 1024;
 export const MAX_TOTAL_CHUNKS = 100_000;
-/** 单个分片解码前的 base64 长度上限（约 1.5MB 负载） */
-export const MAX_CHUNK_BASE64_LENGTH = 2 * 1024 * 1024;
+/**
+ * 单个分片解码前的 base64 长度上限。连同 JSON 外壳要装得进整条消息的上限 WS_MESSAGE_MAX_BYTES，
+ * 所以取 1.5MB（解码后约 1.1MB）；取成和整条消息一样大的话，刚好合规的分片会被整条消息的上限拒掉
+ */
+export const MAX_CHUNK_BASE64_LENGTH = 1536 * 1024;
 
 // ---- 信封 ----
 

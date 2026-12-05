@@ -972,7 +972,7 @@ describe('会话管理 API 集成测试', () => {
 
       const response = await app.inject({
         method: 'GET',
-        url: '/api/sessions/non-existent-id',
+        url: '/api/sessions/00000000-0000-4000-8000-000000000000',
         headers: {
           'x-api-key': user.api_key!!,
         },
@@ -2079,7 +2079,7 @@ describe('会话管理 API 集成测试', () => {
     it('S-ERROR-05: 删除不存在的会话', async () => {
       const response = await app.inject({
         method: 'POST',
-        url: '/api/sessions/non-existent-id/release',
+        url: '/api/sessions/00000000-0000-4000-8000-000000000000/release',
         headers: {
           'x-api-key': testUser.api_key!!,
         },
@@ -2091,7 +2091,7 @@ describe('会话管理 API 集成测试', () => {
     it('S-ERROR-06: 获取不存在会话的详情', async () => {
       const response = await app.inject({
         method: 'GET',
-        url: '/api/sessions/non-existent-id',
+        url: '/api/sessions/00000000-0000-4000-8000-000000000000',
         headers: {
           'x-api-key': testUser.api_key!!,
         },

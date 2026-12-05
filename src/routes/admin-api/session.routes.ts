@@ -2,10 +2,15 @@ import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { zodToJsonSchema } from 'zod-to-json-schema';
 import { zodToRequestSchema } from '../../schemas/route-schema.js';
 import { z } from 'zod';
-import { errorResponseSchema, idParamSchema, numericIdParamSchema, timestampSchema } from '../../schemas/index.js';
+import {
+  errorResponseSchema,
+  idParamSchema,
+  numericIdParamSchema,
+  sessionIdParamSchema,
+  timestampSchema,
+} from '../../schemas/index.js';
 import {
   sessionIdParamInputSchema,
-  sessionIdParamSchema,
   sessionIdsBodyInputSchema,
   batchReleaseBodySchema,
   refreshSessionStatusBodySchema,

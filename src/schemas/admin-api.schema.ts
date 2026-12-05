@@ -93,14 +93,10 @@ const SESSION_LIST_STATUSES = ['', 'active', 'ended', 'error'] as const;
 const SORT_ORDERS = ['asc', 'desc'] as const;
 const STORAGE_CLEANUP_TYPES = ['sessions', 'shared', 'all'] as const;
 
-// 会话 id 参数（路由用）。common.schema.ts 的 sessionIdParamSchema 由另一位同学维护，这里先定义一份自用
+// 会话 id 参数（路由层用）：只要求非空。uuid 格式在 handler 里用 common.schema.ts 的 sessionIdParamSchema 卡，
+// 这样管理员能看到本接口自己的具体文案，而不是路由层的通用提示
 export const sessionIdParamInputSchema = z.object({
   id: z.string().min(1),
-});
-
-// 会话 id 参数：session id 由 uuidv4() 生成
-export const sessionIdParamSchema = sessionIdParamInputSchema.extend({
-  id: z.string().uuid('无效的会话 ID'),
 });
 
 const sessionIdsSchema = (emptyMessage: string) =>
@@ -177,7 +173,6 @@ export const sessionStatsQuerySchema = sessionStatsQueryInputSchema.extend({
   dateRange: sessionDateRangeSchema.optional(),
 });
 
-export type SessionIdParam = z.infer<typeof sessionIdParamSchema>;
 export type BatchReleaseBody = z.infer<typeof batchReleaseBodySchema>;
 export type RefreshSessionStatusBody = z.infer<typeof refreshSessionStatusBodySchema>;
 export type UserSessionsQuery = z.infer<typeof userSessionsQuerySchema>;

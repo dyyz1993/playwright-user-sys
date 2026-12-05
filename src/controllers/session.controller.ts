@@ -149,7 +149,7 @@ export async function getUserSessions(request: FastifyRequest<PaginationQueryRou
     }
 
     const userId = request.user.id;
-    // page/limit/sort/order 的兜底规则在 schema 里（非法值回落默认值，不报错）；status 只做合法性校验
+    // page/limit/sort/order 的兜底规则在 schema 里（非法值回落默认值，不报错）
     const query = sessionListQuerySchema.parse(request.query);
 
     // 获取用户的所有会话
@@ -232,7 +232,7 @@ export async function getAllSessions(request: FastifyRequest<PaginationQueryRout
       return sendError(reply, '无权访问', 403);
     }
 
-    // page/limit/sort/order 的兜底规则在 schema 里（非法值回落默认值，不报错）；status 只做合法性校验
+    // page/limit/sort/order 的兜底规则在 schema 里（非法值回落默认值，不报错）
     const query = sessionListQuerySchema.parse(request.query);
 
     // 获取所有会话

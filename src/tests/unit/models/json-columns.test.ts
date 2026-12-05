@@ -64,21 +64,32 @@ describe('session.options 列 —— sessionOptionsSchema 归一', () => {
     expect(parseSessionRowWithDates(sessionRow('{bad')).options).toBeNull();
   });
 
-  // 已知坏样本：合法 JSON 但结构不是会话 options
-  it.each([
-    ['数组', '[1,2,3]'],
-    ['数字', '42'],
-    ['字符串', '"hello"'],
-    ['null 字面量', 'null'],
-    ['字段类型不对', '{"viewport":"large"}'],
-    ['嵌套结构不对', '{"storageState":{"cookies":"nope"}}'],
-  ])('合法 JSON 但结构不对（%s）：options 是 null', (_label, raw) => {
-    expect(parseSessionOptions(sessionRow(raw)).options).toBeNull();
-  });
+  describe('session.options 列 —— 过 sessionOptionsSchema，但不破坏历史数据', () => {
+    // 已知坏样本：合法 JSON 但根本不是对象
+    it.each([
+      ['数组', '[1,2,3]'],
+      ['数字', '42'],
+      ['字符串', '"hello"'],
+      ['null 字面量', 'null'],
+    ])('合法 JSON 但不是对象（%s）：options 是 null', (_label, raw) => {
+      expect(parseSessionOptions(sessionRow(raw)).options).toBeNull();
+    });
 
-  it('不认识的字段被丢掉，不在 options 里', () => {
-    const result = parseSessionOptions(sessionRow(JSON.stringify({ headless: true, userAgent: 'UA' })));
-    expect(result.options).toEqual({ userAgent: 'UA' });
+    // 已知坏样本：是对象，但已知字段的取值不合当前 schema。读库不能把数据变成 null，原样返回并告警
+    it.each([
+      ['字段类型不对', { viewport: 'large' }],
+      ['嵌套结构不对', { storageState: { cookies: 'nope' } }],
+    ])('是对象但字段不合规（%s）：原样返回 + warn', (_label, value) => {
+      const result = parseSessionOptions(sessionRow(JSON.stringify(value)));
+      expect(result.options).toEqual(value);
+      expect(mockLogger.warn).toHaveBeenCalled();
+    });
+
+    it('不认识的字段原样保留（历史行里可能有旧版本写入的字段）', () => {
+      const legacy = { headless: true, userDataDir: '/old/path', userAgent: 'UA' };
+      const result = parseSessionOptions(sessionRow(JSON.stringify(legacy)));
+      expect(result.options).toEqual(legacy);
+    });
   });
 
   it('其它列不受影响', () => {

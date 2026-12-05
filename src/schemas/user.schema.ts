@@ -86,11 +86,12 @@ const emailInputSchema = z.union([z.literal(''), z.string().max(254).email('邮�
 const emailSchema = emailInputSchema.transform(emptyToNull);
 
 // webhook_url 会被服务端主动 POST，只允许 http(s)，挡掉 file:// gopher:// 这类协议
+// 长度上限对齐列宽（users.webhook_url 是 varchar(255)）：超长值以前会落成数据库报错 500
 const webhookUrlInputSchema = z.union([
   z.literal(''),
   z
     .string()
-    .max(2048)
+    .max(255, 'webhook_url 最长 255 个字符')
     .url('webhook_url 必须是合法的 URL')
     .refine((val) => /^https?:\/\//i.test(val), 'webhook_url 必须是 http(s) 地址'),
 ]);

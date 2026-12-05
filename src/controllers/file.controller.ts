@@ -9,7 +9,8 @@ import {
   cleanupTempQuerySchema,
   contentLengthHeaderSchema,
   MAX_FILE_SIZE,
-  sessionIdParamSchema,
+  fileSessionIdParamSchema,
+  fileStorageMetaSchema,
   type CleanupTempQuery,
 } from '../schemas/file.schema.js';
 import fs from 'fs';
@@ -51,12 +52,22 @@ function isContentLengthValid(request: FastifyRequest): boolean {
 }
 
 /**
- * 校验 multipart 文件名（空名 / 超长 / 危险扩展名），失败返回给客户端的文案。
- * 三条上传接口共用同一套规则。
+ * 校验 multipart 的文件名和 mimetype（空名 / 超长），失败时返回给客户端的文案。
+ *
+ * withExtensionPolicy 只给管理员专用的 /api/files/upload 用（文件会公开托管在 /uploads/，沿用危险扩展名黑名单）。
+ * upload-temp / upload-session 不传：它们是把用户自己的文件喂给网页的文件输入框，
+ * 任何类型都可能是正常输入（比如给站点传一个 .py 测上传功能），而且这两个接口加校验前本来就不拦。
  */
-function validateMultipartFilename(file: { filename: string; mimetype: string }): string | null {
+function validateMultipartFilename(
+  file: { filename: string; mimetype: string },
+  withExtensionPolicy = false
+): string | null {
   try {
-    validateFileUpload(file.filename, file.mimetype, 0);
+    if (withExtensionPolicy) {
+      validateFileUpload(file.filename, file.mimetype, 0);
+    } else {
+      fileStorageMetaSchema.parse({ filename: file.filename, mimetype: file.mimetype, size: 0 });
+    }
     return null;
   } catch (validationError: unknown) {
     return validationError instanceof Error ? validationError.message : '文件验证失败';
@@ -103,7 +114,7 @@ export async function uploadFile(request: FastifyRequest, reply: FastifyReply) {
     }
 
     // 文件名 / 扩展名在落盘前校验；大小以真实字节数为准，落盘后再查
-    const filenameError = validateMultipartFilename(file);
+    const filenameError = validateMultipartFilename(file, true);
     if (filenameError) {
       // 不消费文件流的话请求体会挂着，主动排空
       file.file.resume();
@@ -160,7 +171,7 @@ export async function uploadTempFile(request: FastifyRequest, reply: FastifyRepl
       return sendError(reply, '没有上传文件', 400);
     }
 
-    // 与 /api/files/upload 同一套文件名规则（此前完全没有校验）
+    // 此前完全没有校验：现在只拦空名 / 超长名，不拦扩展名（原因见 validateMultipartFilename）
     const filenameError = validateMultipartFilename(file);
     if (filenameError) {
       file.file.resume();
@@ -320,7 +331,7 @@ export async function uploadFileForSession(request: FastifyRequest, reply: Fasti
       return sendError(reply, '缺少 sessionId', 400);
     }
 
-    sessionId = sessionIdParamSchema.parse({ sessionId }).sessionId;
+    sessionId = fileSessionIdParamSchema.parse({ sessionId }).sessionId;
 
     const session = await SessionModel.findById(sessionId);
     if (!session || session.user_id !== request.user.id) {
@@ -378,7 +389,7 @@ export async function getSessionFiles(request: FastifyRequest, reply: FastifyRep
     }
 
     // sessionId 会被拼进磁盘路径：格式限制为 UUID，防止路径遍历
-    const parsedParams = sessionIdParamSchema.safeParse(request.params);
+    const parsedParams = fileSessionIdParamSchema.safeParse(request.params);
     if (!parsedParams.success) {
       return sendError(reply, '无效的会话ID格式', 400);
     }

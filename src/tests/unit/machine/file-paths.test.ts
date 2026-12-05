@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest';
 import fs from 'fs';
 import net from 'net';
 import os from 'os';
@@ -162,6 +162,17 @@ describe('ProxyService - WebSocket upgrade 的 sessionId', () => {
   });
 });
 
+// 健康服务的监听地址和默认端口在模块加载时从环境变量读一次（machine/config.ts），运行时再改环境变量不生效。
+// 测试只监听回环地址：必须在 import 之前设好，并在本文件结束后恢复，不影响同一个进程里后面的测试文件
+const savedHealthEnv = vi.hoisted(() => {
+  const saved = {
+    host: process.env.MACHINE_HEALTH_HOST,
+    port: process.env.MACHINE_HEALTH_PORT,
+  };
+  process.env.MACHINE_HEALTH_HOST = '127.0.0.1';
+  return saved;
+});
+
 describe('machine health - /screenshots 静态文件', () => {
   let baseUrl: string;
 
@@ -171,14 +182,26 @@ describe('machine health - /screenshots 静态文件', () => {
       probe.listen(0, '127.0.0.1', () => resolve((probe.address() as net.AddressInfo).port));
     });
     await new Promise((resolve) => probe.close(resolve));
-    process.env.MACHINE_HEALTH_PORT = String(port);
-    process.env.MACHINE_HEALTH_HOST = '127.0.0.1';
-    startHealthServer();
+    // 端口显式传进去：每条用例要用新的空闲端口，不能依赖模块加载时读到的 MACHINE_HEALTH_PORT
+    startHealthServer(port);
     baseUrl = `http://127.0.0.1:${port}`;
   });
 
   afterEach(async () => {
     await stopHealthServer();
+  });
+
+  afterAll(() => {
+    for (const [key, value] of [
+      ['MACHINE_HEALTH_HOST', savedHealthEnv.host],
+      ['MACHINE_HEALTH_PORT', savedHealthEnv.port],
+    ] as const) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
   });
 
   function get(urlPath: string): Promise<{ status: number; body: string }> {

@@ -92,11 +92,33 @@ export interface CloseBrowserRequest {
   session_id: string;
 }
 
+/**
+ * machine 主动回收会话时带的原因（SessionStatusUpdate.reason）。
+ * 取值同时写在 proto、machine 的 request.schema 和 manager 的 schemas 里，改一处要同步另外两处。
+ */
+export type SessionCloseReason = 'idle_timeout' | 'resource_pressure';
+
 export interface SessionStatusUpdate {
   session_id: string;
   status: string;
   error?: string;
   duration: number;
+  /** 结束原因。只有 machine 主动回收（空闲超时 / 资源紧张）时才带；普通关闭、断开、出错都没有。线上是自由字符串，可能遇到不认识的值 */
+  reason?: string;
+}
+
+export interface ReclaimIdleSessionsRequest {
+  /** 至少空闲这么久（毫秒）的已连接会话才算候选；proto int64 → 线上是字符串数字 */
+  min_idle_ms: number | string;
+  /** 最多回收几个（1~100） */
+  max_count: number;
+}
+
+export interface ReclaimIdleSessionsResponse {
+  /** 实际回收掉的会话；每个还会另外通过 Connect 流上报 closed + reason=resource_pressure */
+  reclaimed_session_ids: string[];
+  /** 已选中、但执行前客户端又有了活动等原因而没有回收的数量 */
+  skipped: number;
 }
 
 export interface SessionScreenshot {
@@ -236,6 +258,11 @@ export interface MachineServiceClient {
     request: InjectFileRequest,
     metadata: import('@grpc/grpc-js').Metadata,
     callback: (err: import('@grpc/grpc-js').ServiceError | null, response: FileInjectResponse) => void
+  ): void;
+  ReclaimIdleSessions(
+    request: ReclaimIdleSessionsRequest,
+    metadata: import('@grpc/grpc-js').Metadata,
+    callback: (err: import('@grpc/grpc-js').ServiceError | null, response: ReclaimIdleSessionsResponse) => void
   ): void;
 }
 

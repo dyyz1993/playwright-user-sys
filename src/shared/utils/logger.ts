@@ -1,4 +1,3 @@
-import { config } from '../../config/index.js';
 import path from 'path';
 import fs from 'fs';
 import { STORAGE_CONFIG } from '../../config/storage.config.js';
@@ -39,7 +38,9 @@ const getLogFileName = () => {
 let fileStream = fs.createWriteStream(getLogFileName(), { flags: 'a' });
 
 // 日志级别
-const logLevel = config.logging?.level || 'info';
+// 直接读取环境变量，不经过 src/config/index：机器端也复用本模块，
+// 不能被管理端的环境变量校验（ADMIN_PASSWORD / JWT_SECRET 必填）阻塞启动
+const logLevel = process.env.LOG_LEVEL || 'info';
 
 /**
  * 增强的日志工具类

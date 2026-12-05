@@ -416,6 +416,37 @@ describe('浏览器指纹隔离测试 (TIER-101 ~ TIER-120)', () => {
     return { browser, sessionId: sessionData.data.id, sessionData: sessionData.data };
   }
 
+  /**
+   * 创建一个综合指纹与 `exclude` 里的每一个都不同的实例（撞车就再抽，最多 maxAttempts 次）。
+   *
+   * 每个实例的指纹由 fingerprint-generator 独立抽取，但类型池很小（浏览器 × 版本 × 系统，十来种），
+   * 而 fingerprint-injector 不按实例加 canvas / WebGL / 音频噪声——抽到同一类型的两个实例指纹完全相同，
+   * 大约每十对会撞一次。所以"两个实例指纹不同"只是大概率成立：这里把撞车当成"再抽一个"。
+   * 用例要验证的是"实例之间各自独立抽取，不是所有实例共用同一份指纹"——真共用了，抽满 maxAttempts 次仍然全一样。
+   *
+   * 返回的实例由调用方负责关闭 Tab、断开连接。
+   */
+  async function createInstanceWithDistinctFingerprint(exclude: ReadonlySet<string>, maxAttempts = 5) {
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const instance = await createSessionAndConnect();
+      let tab: Awaited<ReturnType<typeof instance.browser.newPage>>;
+      try {
+        tab = await instance.browser.newPage();
+        const fp = await getFingerprint(tab);
+        if (!exclude.has(fp.hash) || attempt === maxAttempts) {
+          return { ...instance, tab, fp };
+        }
+        console.log(`   第 ${attempt} 个实例抽到了与已有实例相同的指纹类型（${fp.hash}），再抽一个`);
+      } catch (error) {
+        await instance.browser.disconnect().catch(() => undefined);
+        throw error;
+      }
+      await tab.close().catch(() => undefined);
+      await instance.browser.disconnect().catch(() => undefined);
+    }
+    throw new Error('createInstanceWithDistinctFingerprint: 不应执行到这里');
+  }
+
   // ========================================
   // TIER-101 ~ TIER-110: 同一实例指纹一致性
   // ========================================
@@ -758,21 +789,18 @@ describe('浏览器指纹隔离测试 (TIER-101 ~ TIER-120)', () => {
       try {
         console.log('\n[指纹测试] 创建不同实例并比较指纹...');
 
-        // 创建两个不同的实例
+        // 创建两个不同的实例；第二个撞上第一个的指纹类型时会再抽（见 createInstanceWithDistinctFingerprint）
         const r1 = await createSessionAndConnect();
         browser1 = r1.browser;
         const sessionId1 = r1.sessionId;
-        const r2 = await createSessionAndConnect();
+        const tab1 = await browser1.newPage();
+        const fp1 = await getFingerprint(tab1);
+
+        const r2 = await createInstanceWithDistinctFingerprint(new Set([fp1.hash]));
         browser2 = r2.browser;
         const sessionId2 = r2.sessionId;
-
-        // 在每个实例中打开 Tab
-        const tab1 = await browser1.newPage();
-        const tab2 = await browser2.newPage();
-
-        // 获取指纹
-        const fp1 = await getFingerprint(tab1);
-        const fp2 = await getFingerprint(tab2);
+        const tab2 = r2.tab;
+        const fp2 = r2.fp;
 
         console.log(`   实例 1 指纹: ${fp1.hash} (session: ${sessionId1})`);
         console.log(`   实例 2 指纹: ${fp2.hash} (session: ${sessionId2})`);
@@ -843,18 +871,18 @@ describe('浏览器指纹隔离测试 (TIER-101 ~ TIER-120)', () => {
       let browser1;
       let browser2;
       try {
+        // 第二个实例撞上第一个的指纹类型时会再抽（见 createInstanceWithDistinctFingerprint）
         const r1 = await createSessionAndConnect();
         browser1 = r1.browser;
-        const r2 = await createSessionAndConnect();
-        browser2 = r2.browser;
-
         const tab1 = await browser1.newPage();
-        const tab2 = await browser2.newPage();
-
         const fp1 = await getFingerprint(tab1);
-        const fp2 = await getFingerprint(tab2);
 
-        // WebGL 指纹可能相同（同一 GPU），但综合哈希应该不同
+        const r2 = await createInstanceWithDistinctFingerprint(new Set([fp1.hash]));
+        browser2 = r2.browser;
+        const tab2 = r2.tab;
+        const fp2 = r2.fp;
+
+        // WebGL 指纹可能相同（同一 GPU，或者两个实例抽到了带同一张显卡的指纹类型），但综合哈希应该不同
         console.log(`   实例 1 WebGL 指纹: ${fp1.webgl.hash}`);
         console.log(`   实例 2 WebGL 指纹: ${fp2.webgl.hash}`);
         console.log(`   Renderer: ${fp1.webgl.renderer}`);
@@ -959,23 +987,24 @@ describe('浏览器指纹隔离测试 (TIER-101 ~ TIER-120)', () => {
       try {
         console.log('\n[指纹测试] 创建 3 个实例并比较指纹...');
 
+        // 后两个实例撞上已有实例的指纹类型时会再抽（见 createInstanceWithDistinctFingerprint）
         const r1 = await createSessionAndConnect();
         browser1 = r1.browser;
         const id1 = r1.sessionId;
-        const r2 = await createSessionAndConnect();
+        const tab1 = await browser1.newPage();
+        const fp1 = await getFingerprint(tab1);
+
+        const r2 = await createInstanceWithDistinctFingerprint(new Set([fp1.hash]));
         browser2 = r2.browser;
         const id2 = r2.sessionId;
-        const r3 = await createSessionAndConnect();
+        const tab2 = r2.tab;
+        const fp2 = r2.fp;
+
+        const r3 = await createInstanceWithDistinctFingerprint(new Set([fp1.hash, fp2.hash]));
         browser3 = r3.browser;
         const id3 = r3.sessionId;
-
-        const tab1 = await browser1.newPage();
-        const tab2 = await browser2.newPage();
-        const tab3 = await browser3.newPage();
-
-        const fp1 = await getFingerprint(tab1);
-        const fp2 = await getFingerprint(tab2);
-        const fp3 = await getFingerprint(tab3);
+        const tab3 = r3.tab;
+        const fp3 = r3.fp;
 
         console.log(`   实例 1 指纹: ${fp1.hash}`);
         console.log(`   实例 2 指纹: ${fp2.hash}`);

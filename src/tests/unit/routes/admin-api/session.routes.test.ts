@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Fastify, { FastifyInstance } from 'fastify';
+// 与生产应用保持同一份 Ajv 配置和错误处理器，否则路由级校验的行为和文案与线上不一致
+import { ajvOptions } from '../../../../plugins/ajv-options.js';
+import errorHandlerPlugin from '../../../../plugins/error-handler.plugin.js';
 
 const mockAuth = vi.hoisted(() => ({ behavior: 'reject' as 'reject' | 'pass' }));
 
@@ -13,9 +16,10 @@ vi.mock('../../../../routes/admin-api/authenticate.js', () => ({
 }));
 
 function buildApp(): Promise<FastifyInstance> {
-  const app = Fastify({ logger: false });
+  const app = Fastify({ logger: false, ajv: ajvOptions });
   app.decorate('verifyJWT', async () => {});
   app.decorateRequest('user', undefined as unknown as Record<string, unknown>);
+  app.register(errorHandlerPlugin);
 
   return import('../../../../routes/admin-api/session.routes.js').then((mod) => {
     app.register(mod.adminApiSessionRoutes);

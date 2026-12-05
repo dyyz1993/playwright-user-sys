@@ -3,6 +3,19 @@ import { zodToJsonSchema } from 'zod-to-json-schema';
 import { zodToRequestSchema } from '../../schemas/route-schema.js';
 import { z } from 'zod';
 import { errorResponseSchema, idParamSchema, numericIdParamSchema, timestampSchema } from '../../schemas/index.js';
+import {
+  sessionIdParamInputSchema,
+  sessionIdParamSchema,
+  sessionIdsBodyInputSchema,
+  batchReleaseBodySchema,
+  refreshSessionStatusBodySchema,
+  userSessionsQueryInputSchema,
+  userSessionsQuerySchema,
+  sessionListQueryInputSchema,
+  sessionListQuerySchema,
+  sessionStatsQueryInputSchema,
+  sessionStatsQuerySchema,
+} from '../../schemas/admin-api.schema.js';
 import { sessionOptionsSchema } from '../../schemas/session.schema.js';
 import { createAuthenticate } from './authenticate.js';
 import { tryCatchWrapper } from '../../utils/try-catch-wrapper.js';
@@ -39,13 +52,7 @@ export async function adminApiSessionRoutes(fastify: FastifyInstance): Promise<v
     {
       onRequest: [authenticate],
       schema: {
-        body: {
-          type: 'object',
-          properties: {
-            sessionIds: { type: 'array', items: { type: 'string' } },
-          },
-          required: ['sessionIds'],
-        },
+        body: zodToRequestSchema(sessionIdsBodyInputSchema),
         response: {
           200: zodToJsonSchema(
             z.object({
@@ -70,13 +77,9 @@ export async function adminApiSessionRoutes(fastify: FastifyInstance): Promise<v
       },
     },
     tryCatchWrapper(async (request: FastifyRequest, reply: FastifyReply) => {
-      const body = request.body as { sessionIds: string[] };
+      const { sessionIds } = batchReleaseBodySchema.parse(request.body);
 
-      if (!body.sessionIds || !Array.isArray(body.sessionIds) || body.sessionIds.length === 0) {
-        return reply.status(400).send({ success: false, error: '请提供要结束的会话 ID 列表' });
-      }
-
-      const { released, failed } = await AdminSessionService.batchReleaseSessions(body.sessionIds);
+      const { released, failed } = await AdminSessionService.batchReleaseSessions(sessionIds);
 
       return reply.send({
         success: true,
@@ -92,6 +95,7 @@ export async function adminApiSessionRoutes(fastify: FastifyInstance): Promise<v
       onRequest: [authenticate],
       schema: {
         params: zodToRequestSchema(idParamSchema),
+        querystring: zodToRequestSchema(userSessionsQueryInputSchema),
         response: {
           200: zodToJsonSchema(
             z.object({
@@ -115,7 +119,7 @@ export async function adminApiSessionRoutes(fastify: FastifyInstance): Promise<v
     },
     tryCatchWrapper(async (request: FastifyRequest, reply: FastifyReply) => {
       const { id: userId } = numericIdParamSchema.parse(request.params);
-      const query = request.query as { page?: string; limit?: string };
+      const query = userSessionsQuerySchema.parse(request.query);
 
       const existingUser = await AdminSessionService.findUserById(userId);
       if (!existingUser) {
@@ -123,8 +127,8 @@ export async function adminApiSessionRoutes(fastify: FastifyInstance): Promise<v
       }
 
       const sessions = await AdminSessionService.getUserSessions(userId, {
-        page: query.page || '1',
-        limit: query.limit || '10',
+        page: String(query.page),
+        limit: String(query.limit),
       });
 
       return reply.send({
@@ -139,20 +143,7 @@ export async function adminApiSessionRoutes(fastify: FastifyInstance): Promise<v
     {
       onRequest: [authenticate],
       schema: {
-        querystring: {
-          type: 'object',
-          properties: {
-            page: { type: 'number' },
-            limit: { type: 'number' },
-            sort: { type: 'string' },
-            order: { type: 'string' },
-            status: { type: 'string' },
-            userId: { type: 'number' },
-            startDate: { type: 'string' },
-            endDate: { type: 'string' },
-            dateRange: { type: 'string', enum: ['all', 'today', 'yesterday', 'week', 'month'] },
-          },
-        },
+        querystring: zodToRequestSchema(sessionListQueryInputSchema),
         response: {
           200: zodToJsonSchema(
             z.object({
@@ -178,25 +169,15 @@ export async function adminApiSessionRoutes(fastify: FastifyInstance): Promise<v
       },
     },
     tryCatchWrapper(async (request: FastifyRequest, reply: FastifyReply) => {
-      const query = request.query as {
-        page?: string;
-        limit?: string;
-        sort?: string;
-        order?: string;
-        status?: string;
-        userId?: string;
-        startDate?: string;
-        endDate?: string;
-        dateRange?: string;
-      };
+      const query = sessionListQuerySchema.parse(request.query);
 
       const result = await AdminSessionService.listSessions({
-        page: query.page || '1',
-        limit: query.limit || '20',
+        page: String(query.page),
+        limit: String(query.limit),
         sort: query.sort || 'created_at',
         order: query.order || 'desc',
         status: query.status,
-        userId: query.userId,
+        userId: query.userId === undefined ? undefined : String(query.userId),
         startDate: query.startDate,
         endDate: query.endDate,
         dateRange: query.dateRange,
@@ -214,14 +195,7 @@ export async function adminApiSessionRoutes(fastify: FastifyInstance): Promise<v
     {
       onRequest: [authenticate],
       schema: {
-        querystring: {
-          type: 'object',
-          properties: {
-            startDate: { type: 'string' },
-            endDate: { type: 'string' },
-            dateRange: { type: 'string', enum: ['all', 'today', 'yesterday', 'week', 'month'] },
-          },
-        },
+        querystring: zodToRequestSchema(sessionStatsQueryInputSchema),
         response: {
           200: zodToJsonSchema(
             z.object({
@@ -253,11 +227,7 @@ export async function adminApiSessionRoutes(fastify: FastifyInstance): Promise<v
       },
     },
     tryCatchWrapper(async (request: FastifyRequest, reply: FastifyReply) => {
-      const query = request.query as {
-        startDate?: string;
-        endDate?: string;
-        dateRange?: string;
-      };
+      const query = sessionStatsQuerySchema.parse(request.query);
 
       const stats = await AdminSessionService.getSessionStats(query);
 
@@ -273,7 +243,7 @@ export async function adminApiSessionRoutes(fastify: FastifyInstance): Promise<v
     {
       onRequest: [authenticate],
       schema: {
-        params: zodToRequestSchema(idParamSchema),
+        params: zodToRequestSchema(sessionIdParamInputSchema),
         response: {
           200: zodToJsonSchema(
             z.object({
@@ -290,8 +260,7 @@ export async function adminApiSessionRoutes(fastify: FastifyInstance): Promise<v
       },
     },
     tryCatchWrapper(async (request: FastifyRequest, reply: FastifyReply) => {
-      const params = request.params as { id: string };
-      const sessionId = params.id;
+      const { id: sessionId } = sessionIdParamSchema.parse(request.params);
 
       const session = await AdminSessionService.getSessionDetail(sessionId);
 
@@ -311,12 +280,7 @@ export async function adminApiSessionRoutes(fastify: FastifyInstance): Promise<v
     {
       onRequest: [authenticate],
       schema: {
-        body: {
-          type: 'object',
-          properties: {
-            sessionIds: { type: 'array', items: { type: 'string' } },
-          },
-        },
+        body: zodToRequestSchema(sessionIdsBodyInputSchema),
         response: {
           200: zodToJsonSchema(
             z.object({
@@ -340,9 +304,9 @@ export async function adminApiSessionRoutes(fastify: FastifyInstance): Promise<v
       },
     },
     tryCatchWrapper(async (request: FastifyRequest, reply: FastifyReply) => {
-      const body = request.body as { sessionIds?: string[] };
+      const { sessionIds } = refreshSessionStatusBodySchema.parse(request.body);
 
-      const sessions = await AdminSessionService.refreshSessionStatus(body.sessionIds);
+      const sessions = await AdminSessionService.refreshSessionStatus(sessionIds);
 
       return reply.send({
         success: true,

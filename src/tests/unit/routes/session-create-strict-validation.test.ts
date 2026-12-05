@@ -120,6 +120,16 @@ describe('POST /api/sessions 未知字段的处理（issue #66）', () => {
     expect(mockCreateSession).toHaveBeenCalledWith(expect.objectContaining({ body: payload }), expect.anything());
   });
 
+  it('顶层 args（browserArgs 的别名）是合法字段：原样到达 controller，由它归一', async () => {
+    // 已知坏样本：输入 schema 里不列 args 的话，严格模式下它就是未知字段，早就这么调用的调用方会开始收 400
+    const app = await buildApp(ajvOptions);
+    const payload = { ...validBody, args: ['--site-per-process'] };
+    const res = await app.inject({ method: 'POST', url: '/api/sessions', payload });
+
+    expect(res.statusCode).toBe(201);
+    expect(mockCreateSession).toHaveBeenCalledWith(expect.objectContaining({ body: payload }), expect.anything());
+  });
+
   it('嵌套对象保持宽松：storageState 的 cookie 带着 Puppeteer 导出的 priority 字段也能过路由层', async () => {
     const app = await buildApp(ajvOptions);
     const res = await app.inject({

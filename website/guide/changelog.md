@@ -4,10 +4,11 @@
 
 ### fix: 会话创建接口
 
-- **严格模式真正生效**：`POST /api/sessions` 传了不认识的顶层字段现在返回 400 并点名字段。之前 Fastify 默认的 Ajv 配置会先把未知字段删掉再放行，Zod 的 `.strict()` 根本看不到它们（#66）
+- **严格模式真正生效**：`POST /api/sessions` 传了不认识的顶层字段现在返回 400 并点名字段。之前 Fastify 默认的 Ajv 配置会先把未知字段删掉再放行，Zod 的 `.strict()` 根本看不到它们（#66）。接口不支持 `url`（打开网址请在连上浏览器后自己导航），带着它以前被静默忽略、现在返回 400
 - **REST 新增 `proxyBypass`**：按站点代理分流（`--proxy-bypass-list`），之前只有 WebSocket 入口支持（#66）
 - **REST 新增 `timezone`**：之前 REST 入口并不接受这个字段，文档里写了但实际被悄悄丢掉；现在作用于整个会话（主页 + 新开的页面）（#64）
-- **REST 新增 `browserArgs`**：给 Chromium 追加启动参数（`--site-per-process`、`--isolate-origins=...` 等），默认拒绝、只放行白名单（#65）
+- **REST 新增 `browserArgs`**：给 Chromium 追加启动参数（`--site-per-process`、`--isolate-origins=...` 等），默认拒绝、只放行白名单（#65）。顶层 `args` 是它的别名：严格模式之前就有调用方在发 `args`（一直被静默丢弃），不收下它的话这些调用方会从"参数没生效"变成直接 400；两个同时传返回 400
+- **`--enable-features` / `--disable-features` 取值的校验正则不再指数回溯**：`Feature:a,b.c` 这类不合法的值会让校验卡住事件循环（一个 200 字符的参数就够），任何登录用户都能触发；已收紧规则（`:参数` 一段里不再允许分隔符）。CodeQL 检出
 
 ### fix: 安全
 

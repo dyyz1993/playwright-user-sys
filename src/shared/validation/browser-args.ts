@@ -43,9 +43,11 @@ const EXACT_ALLOWED = new Set<string>([
 ]);
 
 /** 带 `=值` 的开关：值必须整体匹配对应的正则 */
-// Chrome 的 feature 名既有驼峰（IsolateOrigins）也有连字符（site-per-process）
+// Chrome 的 feature 名既有驼峰（IsolateOrigins）也有连字符（site-per-process）。
+// `:参数` 一段里不能出现 `,` 和 `:`：它们同时是列表和参数的分隔符，字符类一旦带上它们，
+// 同一段文本就有多种切法，匹配失败时正则引擎要枚举所有切法（指数回溯，一个 200 字符的参数就能卡死事件循环）
 const FEATURE_LIST =
-  /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*(:[A-Za-z0-9_.,-]+)?(,[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*(:[A-Za-z0-9_.,-]+)?)*$/;
+  /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*(?::[A-Za-z0-9_.-]+)?(?:,[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*(?::[A-Za-z0-9_.-]+)?)*$/;
 const VALUE_RULES: ReadonlyArray<readonly [prefix: string, valuePattern: RegExp]> = [
   // --isolate-origins=https://a.com,https://*.b.com 或 *
   [

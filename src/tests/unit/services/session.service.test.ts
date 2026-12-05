@@ -228,6 +228,38 @@ describe('SessionService', () => {
     expect(mockMachineBreaker.recordLaunchFailure).not.toHaveBeenCalled();
   });
 
+  it('SS-01b: 建会话时显式写入 start_time，不让它落到列默认值 CURRENT_TIMESTAMP', async () => {
+    vi.mocked(MachineModel.findAvailable).mockResolvedValue({
+      id: 'machine-001',
+      ip: '192.168.1.1',
+      proxyPort: 8082,
+    });
+
+    const trx = createCreateSessionTrx(100);
+    vi.mocked(db.transaction).mockImplementation(async (fn: Function) => fn(trx));
+    vi.mocked(connectionManager.launchBrowser).mockResolvedValue({
+      port: 3000,
+      browser_ws_endpoint: 'ws://localhost:9222',
+    });
+    vi.mocked(SessionModel.update).mockResolvedValue({
+      id: 'session-001',
+      machine_id: 'machine-001',
+      port: 3000,
+      status: SessionStatus.CREATED,
+    });
+
+    const before = Date.now();
+    await createBrowserSession(1, {});
+
+    // 浏览器启动完成前（启动最长要等 30 秒），点数监控已经在按这一列计时：
+    // 不写的话它就是 CURRENT_TIMESTAMP 留下的时间文本，被按进程时区误读后一个新会话能被算成好几个小时
+    const row = trx.sessionsChain.insert.mock.calls[0][0] as Record<string, unknown>;
+    expect(row.start_time).toBeInstanceOf(Date);
+    const startTime = (row.start_time as Date).getTime();
+    expect(startTime).toBeGreaterThanOrEqual(before - 1000);
+    expect(startTime).toBeLessThanOrEqual(Date.now() + 1000);
+  });
+
   // ========================================
   // SS-02: 创建会话 - 用户不存在
   // ========================================

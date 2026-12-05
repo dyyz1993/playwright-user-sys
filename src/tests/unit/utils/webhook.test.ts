@@ -11,6 +11,13 @@ const webhookModel = vi.hoisted(() => ({
   markDelivered: vi.fn().mockResolvedValue(undefined),
   markFailed: vi.fn().mockResolvedValue(undefined),
   findPending: vi.fn().mockResolvedValue([]),
+  // processPendingWebhooks 现在转发到投递器，走的是候选查询 + 放弃这两个方法
+  findDeliveryCandidates: vi.fn().mockResolvedValue([]),
+  findUndeliveredIdAndCreatedAt: vi.fn().mockResolvedValue([]),
+  // 窗口内没有待投递的事件时，投递器按「现有最大 id 的下一条」作为起点
+  maxId: vi.fn().mockResolvedValue(0),
+  giveUp: vi.fn().mockResolvedValue(undefined),
+  findById: vi.fn().mockResolvedValue(null),
 }));
 vi.mock('../../../models/webhook-event.model.js', () => ({ WebhookEventModel: webhookModel }));
 
@@ -117,8 +124,11 @@ describe('webhook —— webhook_url 不是 http(s)', () => {
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
+  // processPendingWebhooks 已改成投递器的薄封装：候选事件走 findDeliveryCandidates（年龄 / 退避在这里都到点）
   it('processPendingWebhooks 跳过非 http(s) 的地址', async () => {
-    webhookModel.findPending.mockResolvedValue([EVENT]);
+    webhookModel.findDeliveryCandidates.mockResolvedValue([
+      { ...EVENT, attempts: 0, last_attempt: null, created_at: new Date() },
+    ]);
     mockFindById.mockResolvedValue({ id: 1, webhook_url: 'file:///etc/passwd' });
     expect(await processPendingWebhooks(10)).toBe(0);
     expect(mockFetch).not.toHaveBeenCalled();
@@ -278,9 +288,41 @@ describe('webhook —— 目标地址校验（防 SSRF）', () => {
   });
 
   it('processPendingWebhooks：地址被拒绝的事件不占成功数', async () => {
-    webhookModel.findPending.mockResolvedValue([EVENT]);
+    webhookModel.findDeliveryCandidates.mockResolvedValue([
+      { ...EVENT, attempts: 0, last_attempt: null, created_at: new Date() },
+    ]);
     mockFindById.mockResolvedValue({ id: 1, webhook_url: 'http://10.0.0.5:8080/hook' });
     expect(await processPendingWebhooks(10)).toBe(0);
     expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('processPendingWebhooks：只返回投递成功数，失败和放弃都不算', async () => {
+    // 投递器分「新事件 / 重试」两条流查候选，这里按查询参数区分，重试流给空
+    const candidates = [
+      { ...EVENT, id: 1, user_id: 1, attempts: 0, last_attempt: null, created_at: new Date() },
+      { ...EVENT, id: 2, user_id: 2, attempts: 0, last_attempt: null, created_at: new Date() },
+      { ...EVENT, id: 3, user_id: 3, attempts: 0, last_attempt: null, created_at: new Date() },
+    ];
+    webhookModel.findDeliveryCandidates.mockImplementation(async (query: { attempts?: number }) =>
+      query.attempts === 0 ? candidates : []
+    );
+    // 事件 1：用户查不到 → 投递器直接放弃，不发包；事件 2：HTTP 500；事件 3：成功
+    mockFindById.mockImplementation(async (userId: number) => {
+      if (userId === 1) return null;
+      return { id: userId, webhook_url: 'https://hooks.example.com/x' };
+    });
+    mockFetch
+      .mockResolvedValueOnce({ ok: false, status: 500, text: async () => 'server error' })
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '' });
+
+    expect(await processPendingWebhooks(10)).toBe(1);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(webhookModel.giveUp).toHaveBeenCalledWith(
+      1,
+      expect.any(Number),
+      expect.stringContaining('未配置 webhook_url')
+    );
+    expect(webhookModel.markFailed).toHaveBeenCalledWith(2, expect.stringContaining('HTTP 500'));
+    expect(webhookModel.markDelivered).toHaveBeenCalledWith(3);
   });
 });

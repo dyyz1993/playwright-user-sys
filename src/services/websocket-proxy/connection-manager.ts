@@ -2,7 +2,6 @@ import type { HeartbeatHandle } from '../ws-heartbeat.js';
 
 export class ConnectionManager {
   private activeConnections: Set<string> = new Set();
-  private connectionTimestamps: Map<string, number> = new Map();
   private heartbeatHandles: Map<string, HeartbeatHandle> = new Map();
   readonly maxConnections: number;
 
@@ -20,12 +19,10 @@ export class ConnectionManager {
 
   add(sessionId: string): void {
     this.activeConnections.add(sessionId);
-    this.connectionTimestamps.set(sessionId, Date.now());
   }
 
   remove(sessionId: string): void {
     this.activeConnections.delete(sessionId);
-    this.connectionTimestamps.delete(sessionId);
     const hb = this.heartbeatHandles.get(sessionId);
     if (hb) {
       hb.stop();
@@ -49,23 +46,8 @@ export class ConnectionManager {
     }
   }
 
-  updateTimestamp(sessionId: string): void {
-    this.connectionTimestamps.set(sessionId, Date.now());
-  }
-
   getActiveConnectionCount(): number {
     return this.activeConnections.size;
-  }
-
-  getStaleSessionIds(staleMs: number): string[] {
-    const now = Date.now();
-    const stale: string[] = [];
-    for (const [sid, ts] of this.connectionTimestamps.entries()) {
-      if (now - ts > staleMs) {
-        stale.push(sid);
-      }
-    }
-    return stale;
   }
 
   getAllSessionIds(): string[] {

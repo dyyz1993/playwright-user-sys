@@ -265,6 +265,9 @@ export async function createBrowserSession(
       status: SessionStatus.CREATED,
       options: JSON.stringify(options),
       credits_used: isDemo ? 0 : SESSION_COST,
+      // 显式写开始时间：不写的话这一列落到默认值 CURRENT_TIMESTAMP，留下的是时间文本而不是毫秒数，
+      // 浏览器启动完成前（最长要等 30 秒）点数监控读到的就是它
+      start_time: now,
       created_at: now,
       updated_at: now,
     });

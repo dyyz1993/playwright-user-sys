@@ -101,6 +101,10 @@ export async function startManager() {
     const { startSessionTimeoutMonitor } = await import('../services/session-timeout.service.js');
     const sessionTimeoutTimer = startSessionTimeoutMonitor(30000);
 
+    // 启动 webhook 投递器（间隔为 0 时返回 null，等于关闭）
+    const { startWebhookDelivery } = await import('../services/webhook-delivery.service.js');
+    const webhookDeliveryTimer = startWebhookDelivery(env.WEBHOOK_DELIVERY_INTERVAL_MS);
+
     // 启动临时文件定时清理（每6小时）
     const tempCleanupInterval = setInterval(
       async () => {
@@ -144,6 +148,9 @@ export async function startManager() {
 
       const { stopCreditsMonitor } = await import('../services/credits-monitor.service.js');
       stopCreditsMonitor(creditsMonitorTimer);
+
+      const { stopWebhookDelivery } = await import('../services/webhook-delivery.service.js');
+      stopWebhookDelivery(webhookDeliveryTimer);
 
       clearInterval(sessionTimeoutTimer);
 

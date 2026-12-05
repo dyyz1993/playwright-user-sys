@@ -11,7 +11,7 @@ import { formatZodIssues } from '@shared/utils/validation.js';
 import { createBrowserSession, handleSessionDisconnect } from './session.service.js';
 import { memoryStore } from './memory-store.service.js';
 import { SessionStatus } from '@shared/types/index.js';
-import { startHeartbeat } from './ws-heartbeat.js';
+import { startHeartbeat, WS_HEARTBEAT_TIMEOUT_MS } from './ws-heartbeat.js';
 import {
   wsConnectQuerySchema,
   existingSessionQuerySchema,
@@ -27,7 +27,6 @@ export class NativeWebSocketProxyService {
   private proxy: httpProxy;
   private server: http.Server;
   private connectionManager: ConnectionManager;
-  private heartbeatInterval: NodeJS.Timeout | null = null;
   private upgradeHandler: ((request: http.IncomingMessage, socket: stream.Duplex, head: Buffer) => void) | null = null;
 
   get activeConnections(): Set<string> {
@@ -133,13 +132,10 @@ export class NativeWebSocketProxyService {
 
     server.on('upgrade', this.upgradeHandler);
 
-    this.heartbeatInterval = setInterval(() => {
-      const STALE_MS = 5 * 60 * 1000;
-      for (const sid of this.connectionManager.getStaleSessionIds(STALE_MS)) {
-        logger.warn(`清理超时的WebSocket连接 (sessionId: ${sid})`);
-        this.cleanupConnection(sid);
-      }
-    }, 60 * 1000);
+    // 这里曾经每分钟把「进入活跃集合超过 5 分钟」的连接当作陈旧连接清理掉。那个时间戳只在连接建立时写过、
+    // 从不刷新，所以它量的是连接时长而不是是否失活：客户端连着并一直收发数据，到 5 分钟整会被强制断开、
+    // 浏览器被关掉（静默的客户端反而没事——它们在 60 秒心跳超时时就已经只释放了计数）。
+    // 连接是否还活着由每个连接自己的心跳判断（ws-heartbeat.ts），不再按年龄清理。
 
     logger.info('原生WebSocket代理服务已成功初始化，正在监听upgrade事件');
   }
@@ -274,19 +270,21 @@ export class NativeWebSocketProxyService {
 
       this.connectionManager.add(sessionId);
 
-      const releaseSlotOnly = () => {
+      // 「连接已结束」和「释放连接计数」是两件事：socket 关闭才是前者；心跳超时只是客户端有一阵子没发数据，
+      // socket 并没有关（它可能只是连着看），所以只释放计数、不能记成连接已结束
+      const releaseSlotOnly = (reason: string) => {
         if (!this.connectionManager.has(sessionId)) return;
         this.connectionManager.remove(sessionId);
-        logger.info(`客户端连接已结束，会话交给机器保活期管理`, cid);
+        logger.info(`${reason}，释放连接计数，会话交给机器保活期管理`, cid);
       };
 
       const hbHandle = startHeartbeat(socket, sessionId, () => {
-        releaseSlotOnly();
+        releaseSlotOnly(`客户端 ${WS_HEARTBEAT_TIMEOUT_MS / 1000} 秒没有发来数据（socket 未关闭）`);
       });
       this.connectionManager.setHeartbeat(sessionId, hbHandle);
 
       const cleanupHandler = () => {
-        releaseSlotOnly();
+        releaseSlotOnly('客户端连接已结束');
       };
 
       socket.on('close', () => {
@@ -476,13 +474,6 @@ export class NativeWebSocketProxyService {
       }
     } catch (error: unknown) {
       logger.error(`清理会话资源失败:`, { ...cid, error: (error as Error).message });
-    }
-  }
-
-  shutdown(): void {
-    if (this.heartbeatInterval) {
-      clearInterval(this.heartbeatInterval);
-      this.heartbeatInterval = null;
     }
   }
 

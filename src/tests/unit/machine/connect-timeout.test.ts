@@ -58,6 +58,12 @@ vi.mock('../../../machine/services/file.service.js', () => ({
   fileService: { cleanupSessionFiles: vi.fn(async () => {}) },
 }));
 
+// pid 登记表有自己的单测；这里 mock 掉，避免 launchBrowser 往真实文件系统写 pid 文件
+vi.mock('../../../machine/browser-pid-registry.js', () => ({
+  recordBrowserPid: vi.fn(() => true),
+  removeBrowserPid: vi.fn(),
+}));
+
 vi.mock('@shared/utils/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -177,6 +183,7 @@ describe('machine 会话创建后从未接入超时', () => {
       on: vi.fn(),
       wsEndpoint: vi.fn(() => 'ws://127.0.0.1:9333/devtools/browser/abc'),
       close: vi.fn(async () => {}),
+      process: vi.fn(() => ({ pid: 4242 })),
     };
     mockLaunch.mockResolvedValue(fakeBrowser);
 
@@ -186,6 +193,7 @@ describe('machine 会话创建后从未接入超时', () => {
       disconnectionTimers: new Map(),
       connectTimers: new Map(),
       userSharedBrowsers: new Map(),
+      closingSessions: new Map(),
       emit: vi.fn(),
       takeScreenshot: vi.fn(async () => 'http://example.com/s.jpg'),
       closeBrowser: vi.fn((sessionId: string) => closeBrowserFn(state, sessionId)),

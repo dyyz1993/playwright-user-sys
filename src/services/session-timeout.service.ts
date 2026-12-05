@@ -3,8 +3,12 @@ import { env } from '../config/env.js';
 import { SessionModel } from '../models/session/index.js';
 import { SessionStatus, WebhookEventType } from '@shared/types/index.js';
 import { createWebhookEvent } from '../utils/webhook.js';
+import { toEpochMs } from '../utils/time.js';
 import { logger } from '@shared/utils/logger.js';
 import { connectionManager } from './machine-grpc/index.js';
+
+// toEpochMs 已挪到 utils/time.ts（webhook 投递也要用，不能为了它 import 这个服务）；这里继续导出，原有引用不用改
+export { toEpochMs } from '../utils/time.js';
 
 /** 默认值在模块加载时从 env 读一次；函数接受显式 options 便于测试 */
 const DEFAULT_CONNECT_TIMEOUT_MS = env.SESSION_CONNECT_TIMEOUT_MS;
@@ -127,33 +131,6 @@ const GHOST_SETTLED_GRACE_MS = 30000;
 const MAX_GHOST_CLOSE_PER_HEARTBEAT = 20;
 /** 这些终态的会话在机器上不应再有浏览器 */
 const GHOST_SESSION_STATUSES: SessionStatus[] = [SessionStatus.ERROR, SessionStatus.EXPIRED, SessionStatus.COMPLETED];
-
-/**
- * 把库里取出的时间统一成毫秒时间戳再比较。
- * 同一个 datetime 列取出来的形态并不固定：SQLite 下 knex 把 Date 存成毫秒数，经 CURRENT_TIMESTAMP
- * 默认值或手工 SQL 写入的是 'YYYY-MM-DD HH:mm:ss' 文本；MySQL 开了 dateStrings 取出来也是这种文本。
- * 类型对不上时直接比较会整个反掉（文本永远大于数字），所以在这里归一。
- * 不带时区的文本按 UTC 解析，与 markDisconnected 的处理方式一致。
- */
-export function toEpochMs(value: unknown): number | null {
-  if (typeof value === 'number') {
-    return value;
-  }
-  if (value instanceof Date) {
-    return value.getTime();
-  }
-  if (typeof value === 'string') {
-    if (/^\d+$/.test(value)) {
-      return Number(value);
-    }
-    const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/.test(value)
-      ? `${value.replace(' ', 'T')}Z`
-      : value;
-    const parsed = Date.parse(normalized);
-    return Number.isNaN(parsed) ? null : parsed;
-  }
-  return null;
-}
 
 /**
  * 对账的另一个方向：关闭「幽灵浏览器」

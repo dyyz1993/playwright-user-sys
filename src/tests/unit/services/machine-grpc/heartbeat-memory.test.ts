@@ -50,7 +50,13 @@ function seedMachine() {
 }
 
 /** 消息先过 heartbeatSchema（#68），timestamp 是必填项 */
-const HEARTBEAT: Record<string, number> = { timestamp: Date.now(), cpu_usage: 41.5, memory_usage: 55.25, disk_usage: 63, active_sessions: 3 };
+const HEARTBEAT: Record<string, number> = {
+  timestamp: Date.now(),
+  cpu_usage: 41.5,
+  memory_usage: 55.25,
+  disk_usage: 63,
+  active_sessions: 3,
+};
 
 describe('handleHeartbeat：心跳时刻先写内存', () => {
   beforeEach(() => {

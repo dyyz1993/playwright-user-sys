@@ -1,9 +1,10 @@
-import fetch from 'node-fetch';
 import { z } from 'zod';
 import { logger } from '@shared/utils/logger.js';
 import { WebhookEventType } from '@shared/types/index.js';
 import { WebhookEvent, WebhookEventModel } from '../models/webhook-event.model.js';
 import { UserModel } from '../models/user.model.js';
+import { isWebhookPrivateNetworkAllowed } from '../config/env.js';
+import { postWebhook, WebhookTargetError } from './webhook-ssrf.js';
 
 // webhook 的 payload 会被 JSON.stringify 后存库再 POST 出去，必须是一个普通的键值对象
 const webhookPayloadSchema = z.record(z.string(), z.unknown());
@@ -55,29 +56,37 @@ export async function sendWebhookEvent(event: WebhookEvent): Promise<boolean> {
       return false;
     }
 
-    const response = await fetch(user.webhook_url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Webhook-Event': event.event_type,
+    // redirect: 'manual'：不自动跟随重定向（外网地址 302 到内网同样能打进来），307 / 308 的跟随在 postWebhook 里逐跳校验
+    const result = await postWebhook(
+      new URL(user.webhook_url),
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Webhook-Event': event.event_type,
+        },
+        body: JSON.stringify({
+          type: event.event_type,
+          timestamp: new Date().toISOString(),
+          data: event.payload,
+        }),
+        timeout: 5000, // 5 秒超时
       },
-      body: JSON.stringify({
-        type: event.event_type,
-        timestamp: new Date().toISOString(),
-        data: event.payload,
-      }),
-      timeout: 5000, // 5 秒超时
-    });
+      { allowPrivateNetworks: isWebhookPrivateNetworkAllowed() }
+    );
 
-    if (response.ok) {
+    if (result.ok) {
       await WebhookEventModel.markDelivered(event.id);
       return true;
     } else {
-      const errorText = await response.text();
-      await WebhookEventModel.markFailed(event.id, `HTTP ${response.status}: ${errorText}`);
+      await WebhookEventModel.markFailed(event.id, `HTTP ${result.status}: ${result.errorText}`);
       return false;
     }
   } catch (error: unknown) {
+    // 地址校验不通过（内网 / 解析失败 / 不允许的重定向）是用户配置的问题：记 warn 便于排查，错误原因写给用户
+    if (error instanceof WebhookTargetError) {
+      logger.warn(`Webhook 目标地址被拒绝 (userId: ${event.user_id}, event: ${event.id}): ${error.message}`);
+    }
     await WebhookEventModel.markFailed(event.id, error instanceof Error ? error.message : String(error));
     return false;
   }

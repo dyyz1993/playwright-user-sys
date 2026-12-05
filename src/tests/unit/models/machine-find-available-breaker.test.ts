@@ -157,7 +157,9 @@ describe('MachineModel.findAvailable - 启动失败熔断', () => {
     expect(vi.mocked(logger.warn)).not.toHaveBeenCalledWith(expect.stringContaining('都超过阈值'));
   });
 
-  it('熔断过滤先于负载过滤：剩余机器过载时回退到剩余机器，不会把冷却机器捞回来', async () => {
+  // issue #100：默认改成拒绝（拒绝时同样只算熔断后剩下的候选，见 machine-find-available-overloaded.test.ts FO-05）；
+  // 这里验证开关关闭时仍回退到剩余机器
+  it('熔断过滤先于负载过滤：剩余机器过载且开关关闭时回退到剩余机器，不会把冷却机器捞回来', async () => {
     vi.mocked(
       (await import('../../../services/machine-grpc/index.js')).connectionManager.getAllConnectedMachines
     ).mockReturnValue(['machine-001', 'machine-002']);
@@ -166,7 +168,7 @@ describe('MachineModel.findAvailable - 启动失败熔断', () => {
     breakerMock.trippedIds = ['machine-001'];
     const { logger } = await import('@shared/utils/logger.js');
 
-    const available = await MachineModel.findAvailable(options);
+    const available = await MachineModel.findAvailable({ ...options, rejectWhenOverloaded: false });
 
     // machine-002 过载但它是唯一没熔断的机器，回退到它（按实例数）
     expect(available?.id).toBe('machine-002');

@@ -23,6 +23,7 @@ import { CONFIG } from './config.js';
 import { resolvePathInsideRoots, storageStateFileSchema } from './grpc/launch-request.schema.js';
 import { isBrowserArgAllowed, rejectDisallowedBrowserArgs } from '@shared/validation/browser-args.js';
 import { recordBrowserPid, removeBrowserPid } from './browser-pid-registry.js';
+import type { SessionCloseReason } from '@shared/types/grpc.js';
 
 const puppeteer = puppeteerStealth.default;
 
@@ -31,7 +32,7 @@ export interface LifecycleState extends ConnectionState {
   /** 正在关闭中的会话（会话 ID → 在途的关闭 Promise），保证并发 / 重复的关闭只真正执行一次 */
   closingSessions: Map<string, Promise<boolean>>;
   takeScreenshot(sessionId: string): Promise<string | undefined>;
-  closeBrowser(sessionId: string): Promise<boolean>;
+  closeBrowser(sessionId: string, reason?: SessionCloseReason): Promise<boolean>;
 }
 
 export async function launchBrowser(
@@ -453,7 +454,11 @@ export async function cleanupFailedLaunch(state: LifecycleState, sessionId: stri
   logger.info(`Cleaned up session state for failed launch (sessionId: ${sessionId})`);
 }
 
-export function closeBrowser(state: LifecycleState, sessionId: string): Promise<boolean> {
+/**
+ * 关闭会话。reason 只在机器主动回收时传（空闲超时 / 资源紧张），会跟着 sessionClosed 事件上报给管理端；
+ * 不传时事件参数和以前完全一致。
+ */
+export function closeBrowser(state: LifecycleState, sessionId: string, reason?: SessionCloseReason): Promise<boolean> {
   // 在途保护（#90）：显式关闭、断连事件里的 disconnectAction、断连定时器可能几乎同时到达，
   // 以前两个调用都能通过「会话存在」的检查，sessionClosed 被上报两次。
   // 已经有在途的关闭就直接复用它：所有调用方拿到同一个结果，关闭逻辑只跑一次
@@ -467,7 +472,7 @@ export function closeBrowser(state: LifecycleState, sessionId: string): Promise<
   const closing = (async () => {
     await Promise.resolve();
     try {
-      return await performCloseBrowser(state, sessionId);
+      return await performCloseBrowser(state, sessionId, reason);
     } finally {
       // 无论成功、失败还是抛错都摘掉在途标记；之后再调用走「会话不存在 → false」
       state.closingSessions.delete(sessionId);
@@ -477,7 +482,11 @@ export function closeBrowser(state: LifecycleState, sessionId: string): Promise<
   return closing;
 }
 
-async function performCloseBrowser(state: LifecycleState, sessionId: string): Promise<boolean> {
+async function performCloseBrowser(
+  state: LifecycleState,
+  sessionId: string,
+  reason?: SessionCloseReason
+): Promise<boolean> {
   const sessionRef = state.sessions.get(sessionId);
   if (!sessionRef) {
     logger.warn(`关闭浏览器：会话不存在 (sessionId: ${sessionId})`);
@@ -545,8 +554,15 @@ async function performCloseBrowser(state: LifecycleState, sessionId: string): Pr
     }
 
     removeBrowserPid(sessionId);
-    state.emit('sessionClosed', sessionId, totalConnectedTime);
-    logger.info(`浏览器已关闭 (sessionId: ${sessionId}, 总连接时长: ${totalConnectedTime}秒)`);
+    // 没有原因时不要多传一个 undefined：监听方（以及现有测试）按两个参数匹配
+    if (reason) {
+      state.emit('sessionClosed', sessionId, totalConnectedTime, reason);
+    } else {
+      state.emit('sessionClosed', sessionId, totalConnectedTime);
+    }
+    logger.info(
+      `浏览器已关闭 (sessionId: ${sessionId}, 总连接时长: ${totalConnectedTime}秒${reason ? `, 原因: ${reason}` : ''})`
+    );
     return true;
   } catch (error: unknown) {
     logger.error(`关闭浏览器失败 (sessionId: ${sessionId}):`, error);

@@ -22,7 +22,7 @@ import { ConnectionManager } from './websocket-proxy/connection-manager.js';
 import { validateOrigin } from './websocket-proxy/origin-validator.js';
 import { handleViewerWebSocketProxy } from './websocket-proxy/viewer-bridge.js';
 import { rejectUpgrade } from './websocket-proxy/error-handler.js';
-import { getCapacityRetryAfterMs } from '../utils/response.js';
+import { getCapacityRetryAfterMs, toRetryAfterSeconds } from '../utils/response.js';
 
 export class NativeWebSocketProxyService {
   private proxy: httpProxy;
@@ -451,10 +451,10 @@ export class NativeWebSocketProxyService {
       }
       logger.error('处理WebSocket连接失败:', { ...cid(), error: (error as Error).message });
 
-      // 所有机器满员 / 都过载是暂时不可用：回 503（issue #100），不混成 500
+      // 所有机器满员 / 都过载是暂时不可用：回 503 + Retry-After（issue #100），不混成 500
       const retryAfterMs = getCapacityRetryAfterMs(error);
       if (retryAfterMs !== null && !sessionId) {
-        rejectUpgrade(socket, 503, (error as Error).message);
+        rejectUpgrade(socket, 503, (error as Error).message, { 'Retry-After': toRetryAfterSeconds(retryAfterMs) });
         return;
       }
 

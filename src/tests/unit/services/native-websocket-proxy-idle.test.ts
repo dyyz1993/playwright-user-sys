@@ -172,7 +172,10 @@ describe('apiKey 直连路径：心跳超时只释放连接计数', () => {
       mockServer.emit('upgrade', { url: '/ws/connect?apiKey=valid-key', headers: {} }, socket, Buffer.alloc(0));
       await flush();
 
-      expect(socket.write, name).toHaveBeenCalledWith(expect.stringMatching(/^HTTP\/1\.1 503 /));
+      expect(socket.write, name).toHaveBeenCalledWith(
+        // 503 要带 Retry-After（秒）：客户端据此知道这是暂时不可用、多久后可以重试
+        expect.stringMatching(/^HTTP\/1\.1 503 [^\r\n]*\r\nRetry-After: 30\r\n/)
+      );
       expect(socket.write.mock.calls.some((call) => String(call[0]).includes('500'))).toBe(false);
       expect(mockHandleSessionDisconnect).not.toHaveBeenCalled();
     }

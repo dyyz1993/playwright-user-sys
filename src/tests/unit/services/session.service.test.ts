@@ -83,6 +83,7 @@ function createCreateSessionTrx(userCredits = 100) {
     count: vi.fn().mockReturnThis(),
     first: vi.fn().mockResolvedValue({ count: 0 }),
     insert: vi.fn().mockResolvedValue([1]),
+    update: vi.fn().mockResolvedValue(1),
   };
   const machinesChain = {
     where: vi.fn().mockReturnThis(),
@@ -97,6 +98,7 @@ function createCreateSessionTrx(userCredits = 100) {
     where: vi.fn().mockReturnThis(),
     first: vi.fn().mockResolvedValue({ id: 1, credits: userCredits }),
     decrement: vi.fn().mockResolvedValue(1),
+    increment: vi.fn().mockResolvedValue(1),
   };
   const creditHistoryChain = {
     insert: vi.fn().mockResolvedValue([1]),
@@ -108,7 +110,7 @@ function createCreateSessionTrx(userCredits = 100) {
     if (table === 'credit_history') return creditHistoryChain;
     return { where: vi.fn().mockReturnThis(), first: vi.fn().mockResolvedValue(null) };
   });
-  return Object.assign(trx, { sessionsChain, machinesChain, usersChain });
+  return Object.assign(trx, { sessionsChain, machinesChain, usersChain, creditHistoryChain });
 }
 
 vi.mock('../../../config/database.js', () => ({
@@ -369,6 +371,76 @@ describe('SessionService', () => {
     expect(mockMachineBreaker.recordLaunchFailure.mock.calls[0][0]).toBe('machine-001');
     expect((mockMachineBreaker.recordLaunchFailure.mock.calls[0][1] as Error).message).toBe('启动失败');
     expect(mockMachineBreaker.recordLaunchSuccess).not.toHaveBeenCalled();
+  });
+
+  // ========================================
+  // SS-07b: 创建会话 - 启动失败要退回预扣的点数（issue #91）
+  // ========================================
+  it('启动浏览器失败时退回预扣的 1 点：加回余额、会话行清零、写一条 refund 流水', async () => {
+    vi.mocked(MachineModel.findAvailable).mockResolvedValue({
+      id: 'machine-001',
+      ip: '192.168.1.1',
+    });
+
+    const trx = createCreateSessionTrx(100);
+    vi.mocked(db.transaction).mockImplementation(async (fn: Function) => fn(trx));
+
+    vi.mocked(connectionManager.launchBrowser).mockRejectedValue(new Error('启动失败'));
+    vi.mocked(SessionModel.update).mockResolvedValue({});
+
+    await expect(createBrowserSession(1, {})).rejects.toThrow('启动浏览器实例失败');
+
+    // 预扣一次、退款一次，各一个事务
+    expect(db.transaction).toHaveBeenCalledTimes(2);
+    expect(trx.usersChain.decrement).toHaveBeenCalledTimes(1);
+    expect(trx.usersChain.increment).toHaveBeenCalledWith('credits', 1);
+    expect(trx.sessionsChain.update).toHaveBeenCalledWith({ credits_used: 0 });
+
+    // 流水：预扣一条 use，退款一条 refund；退款那条要能对上会话
+    const inserts = trx.creditHistoryChain.insert.mock.calls.map((call) => call[0] as Record<string, unknown>);
+    expect(inserts.map((row) => row.action)).toEqual(['use', 'refund']);
+    expect(inserts[1]).toMatchObject({ amount: 1, user_id: 1, balance_after: 100 });
+    expect(String(inserts[1].metadata)).toContain('session-001');
+  });
+
+  it('Demo 会话没有预扣，启动失败时不退款', async () => {
+    vi.mocked(MachineModel.findAvailable).mockResolvedValue({
+      id: 'machine-001',
+      ip: '192.168.1.1',
+    });
+
+    const trx = createCreateSessionTrx(100);
+    vi.mocked(db.transaction).mockImplementation(async (fn: Function) => fn(trx));
+
+    vi.mocked(connectionManager.launchBrowser).mockRejectedValue(new Error('启动失败'));
+    vi.mocked(SessionModel.update).mockResolvedValue({});
+
+    await expect(createBrowserSession(1, {}, false, true)).rejects.toThrow('启动浏览器实例失败');
+
+    expect(trx.usersChain.decrement).not.toHaveBeenCalled();
+    expect(trx.usersChain.increment).not.toHaveBeenCalled();
+  });
+
+  it('退款本身出错时不掩盖原始的启动失败错误', async () => {
+    vi.mocked(MachineModel.findAvailable).mockResolvedValue({
+      id: 'machine-001',
+      ip: '192.168.1.1',
+    });
+
+    const trx = createCreateSessionTrx(100);
+    // 用完即弃的一次性实现不能漏到后面的用例
+    vi.mocked(db.transaction).mockReset();
+    vi.mocked(db.transaction).mockImplementationOnce(async (fn: Function) => fn(trx));
+    vi.mocked(db.transaction).mockRejectedValueOnce(new Error('db down'));
+    vi.mocked(db.transaction).mockImplementation(async (fn: Function) => fn(trx));
+
+    vi.mocked(connectionManager.launchBrowser).mockRejectedValue(new Error('Chrome 启动失败'));
+    vi.mocked(SessionModel.update).mockResolvedValue({});
+
+    await expect(createBrowserSession(1, {})).rejects.toThrow('启动浏览器实例失败: Chrome 启动失败');
+
+    // 退款失败不影响会话被标成 error
+    expect(SessionModel.update).toHaveBeenCalledWith('session-001', { status: SessionStatus.ERROR });
   });
 
   // ========================================
@@ -697,6 +769,8 @@ describe('SessionService', () => {
     expect(mockMachineBreaker.recordLaunchFailure).toHaveBeenCalledTimes(1);
     expect((mockMachineBreaker.recordLaunchFailure.mock.calls[0][1] as Error).message).toBe('活跃的共享数据会话');
     expect(mockMachineBreaker.recordLaunchSuccess).not.toHaveBeenCalled();
+    // 用户同样拿不到会话：预扣的点数要退回
+    expect(trx.usersChain.increment).toHaveBeenCalledWith('credits', 1);
   });
 
   // ========================================

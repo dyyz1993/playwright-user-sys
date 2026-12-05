@@ -94,6 +94,15 @@ export const statusMethods = {
         logger.warn(`持续时间为负数，重置为0 (${id})`);
       }
 
+      // 已记录的消耗只增不减：点数监控按会话墙钟把 duration / credits_used 记在会话行上，
+      // 而客户端断开时机器上报的是"客户端累计附着时长"，通常更短。以前直接覆盖会把值改小，
+      // 客户端在保活期内重连后监控按墙钟把差额再扣一遍，同一段时间收两次钱
+      const recordedDuration = session.duration || 0;
+      if (recordedDuration > finalDuration) {
+        logger.info(`保留已记录的较长持续时间 (${id}): 已记录 ${recordedDuration}秒 > 本次 ${finalDuration}秒`);
+        finalDuration = recordedDuration;
+      }
+
       const creditsUsed = calculateCreditsUsed(finalDuration);
 
       logger.info(

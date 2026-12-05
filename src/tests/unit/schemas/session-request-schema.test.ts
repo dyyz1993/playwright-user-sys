@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
 import { zodToJsonSchema } from 'zod-to-json-schema';
-import { createSessionRequestSchema } from '../../../schemas/session.schema.js';
+import { createSessionRequestInputSchema, createSessionRequestSchema } from '../../../schemas/session.schema.js';
 import { zodToRequestSchema, zodToResponseSchema } from '../../../schemas/route-schema.js';
 
 /**
@@ -59,6 +59,44 @@ describe('createSessionRequestSchema —— 新增字段', () => {
     expect(createSessionRequestSchema.safeParse({ viewport: { width: 12.5, height: 720 } }).success).toBe(false);
     expect(createSessionRequestSchema.safeParse({ viewport: { width: 99999, height: 720 } }).success).toBe(false);
   });
+
+  // 已知坏样本：严格模式生效之前，调用方发的顶层 args 被静默丢弃（#65）；严格模式生效之后如果不收它，就是直接 400
+  describe('args 是 browserArgs 的别名', () => {
+    it('顶层 args 归一成 browserArgs，输出里不再带 args', () => {
+      const parsed = createSessionRequestSchema.parse({
+        viewport: { width: 800, height: 600 },
+        args: ['--site-per-process'],
+      });
+      expect(parsed.browserArgs).toEqual(['--site-per-process']);
+      expect(parsed.viewport).toEqual({ width: 800, height: 600 });
+      expect(parsed).not.toHaveProperty('args');
+    });
+
+    it('args 和 browserArgs 同时传 → 400，不允许两个来源打架', () => {
+      const result = createSessionRequestSchema.safeParse({
+        args: ['--mute-audio'],
+        browserArgs: ['--site-per-process'],
+      });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error.issues[0].message).toBe('args 和 browserArgs 只能传一个');
+      }
+    });
+
+    it('args 走同一份白名单', () => {
+      const result = createSessionRequestSchema.safeParse({ args: ['--no-sandbox'] });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error.issues[0].message).toContain('不支持的浏览器启动参数');
+      }
+    });
+
+    it('两个都不传时输出里没有 browserArgs 键', () => {
+      expect(createSessionRequestSchema.parse({ proxy: 'http://127.0.0.1:8080' })).toEqual({
+        proxy: 'http://127.0.0.1:8080',
+      });
+    });
+  });
 });
 
 describe('createSessionRequestSchema —— 路由 JSON Schema 的形态', () => {
@@ -67,7 +105,7 @@ describe('createSessionRequestSchema —— 路由 JSON Schema 的形态', () =>
   it('请求侧：顶层 strict（additionalProperties: false），嵌套的 viewport / storageState 保持宽松', () => {
     // 路由 schema 就是这份 JSON Schema：顶层带 false 才会让 Fastify 拒绝未知字段，
     // 嵌套对象不带 false，Puppeteer / Playwright 导出里的 priority 等字段才不会被拒
-    const jsonSchema = zodToRequestSchema(createSessionRequestSchema) as JsonSchema;
+    const jsonSchema = zodToRequestSchema(createSessionRequestInputSchema) as JsonSchema;
     expect(jsonSchema.additionalProperties).toBe(false);
 
     const storageState = jsonSchema.properties?.storageState;
@@ -76,10 +114,24 @@ describe('createSessionRequestSchema —— 路由 JSON Schema 的形态', () =>
     expect(jsonSchema.properties?.viewport?.additionalProperties).not.toBe(false);
   });
 
+  it('路由 schema 表达的是输入形态：带 transform 的 parse 版生成的和 InputSchema 的完全一样', () => {
+    // zod-to-json-schema 不表达 transform，遇到它就取输入 schema。所以别名归一（args → browserArgs）
+    // 放不进路由校验，只能在 controller 的 parse 里做；路由显式用 InputSchema，是为了让"校验的就是输入形态"一目了然。
+    // 两者必须始终一致，否则会出现"路由放行的字段 controller 不认"
+    const viaTransform = zodToRequestSchema(createSessionRequestSchema);
+    const viaInput = zodToRequestSchema(createSessionRequestInputSchema);
+    expect(viaTransform).toEqual(viaInput);
+
+    // 路由层不替 controller 做归一：两个别名列在 JSON Schema 里，body 原样到达 controller
+    expect(Object.keys((viaInput as JsonSchema).properties ?? {})).toEqual(
+      expect.arrayContaining(['args', 'browserArgs'])
+    );
+  });
+
   it('已知坏样本：直接调 zodToJsonSchema（不经 zodToRequestSchema）时，非 strict 的嵌套对象也会变成 false', () => {
     // zod-to-json-schema 的默认策略是"所有对象都 additionalProperties: false"，
     // 这就是为什么路由里不能直接用它转请求 schema
-    const raw = zodToJsonSchema(createSessionRequestSchema) as JsonSchema;
+    const raw = zodToJsonSchema(createSessionRequestInputSchema) as JsonSchema;
     expect(raw.properties?.storageState?.additionalProperties).toBe(false);
   });
 
@@ -96,8 +148,8 @@ describe('createSessionRequestSchema —— 路由 JSON Schema 的形态', () =>
   });
 
   it('新字段都能在生成的 JSON Schema 里看到（文档和路由校验与 Zod 是同一份来源）', () => {
-    const text = JSON.stringify(zodToJsonSchema(createSessionRequestSchema));
-    for (const field of ['proxyBypass', 'timezone', 'browserArgs']) {
+    const text = JSON.stringify(zodToJsonSchema(createSessionRequestInputSchema));
+    for (const field of ['proxyBypass', 'timezone', 'browserArgs', 'args']) {
       expect(text, field).toContain(`"${field}"`);
     }
     expect(text).not.toContain('userDataDir');

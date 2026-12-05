@@ -65,6 +65,24 @@ describe('browser-args 白名单', () => {
     expect(isBrowserArgAllowed('--headless=new')).toBe(false); // 由服务端决定，不在白名单
   });
 
+  it('features 列表的 `:参数` 里不再接受分隔符（多出来的 `,` 只能是列表分隔）', () => {
+    expect(isBrowserArgAllowed('--enable-features=Feature:a.b,Other')).toBe(true);
+    expect(isBrowserArgAllowed('--enable-features=Feature:a:b')).toBe(false);
+    // 以前 `b.c` 能被整段塞进前一个 feature 的参数里蒙混过关，现在必须自己是合法的 feature 名
+    expect(isBrowserArgAllowed('--enable-features=Feature:a,b.c')).toBe(false);
+  });
+
+  it('features 列表的正则不会指数回溯（CodeQL: Inefficient regular expression）', () => {
+    // 每一段 `a:a,a` 都有两种切法（参数吞一个名字或两个），旧正则要枚举全部 2^m 种组合才肯报不匹配，
+    // 耗时每加两段涨约 4.5 倍；新正则的切法唯一，与长度成正比
+    const hostile = `--enable-features=a${',a:a,a'.repeat(25)},a:a,a:`;
+    expect(hostile.length).toBeLessThanOrEqual(200); // 在单参数长度上限之内，所以是外部可触达的输入
+
+    const started = performance.now();
+    expect(isBrowserArgAllowed(hostile)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
   it('rejectDisallowedBrowserArgs 只挑出不支持的项', () => {
     expect(rejectDisallowedBrowserArgs(['--site-per-process', '--no-sandbox'])).toEqual(['--no-sandbox']);
     expect(rejectDisallowedBrowserArgs(['--mute-audio'])).toEqual([]);

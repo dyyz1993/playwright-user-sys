@@ -132,6 +132,7 @@ Content-Type: application/json
 | `proxyBypass` | `string` | 不走代理的地址列表（Chromium 的 `--proxy-bypass-list`），逗号分隔 |
 | `timezone` | `string` | IANA 时区名（如 `Asia/Shanghai`），作用于整个会话：主页和之后新开的页面 |
 | `browserArgs` | `string[]` | 追加到 Chromium 启动命令行的参数，最多 20 个，**只放行白名单**（见下） |
+| `args` | `string[]` | `browserArgs` 的别名，规则完全相同；两个同时传会返回 400 |
 | `storageState` | `object` | `{ cookies: [...], origins: [...] }`，可直接传 Puppeteer / Playwright 导出的内容 |
 | `storageStatePath` | `string` | machine 上的 storageState 文件路径，只能位于数据目录或系统临时目录内 |
 | `sharedUserData` | `boolean` | 同一用户共享用户数据目录（保持登录状态） |
@@ -139,6 +140,8 @@ Content-Type: application/json
 ::: tip 严格模式
 请求体顶层是严格的：传了上表之外的字段（拼错的、或者接口还不支持的）会直接返回 **400**，并在文案里点名字段，
 不会被悄悄丢掉。嵌套对象（`storageState` 里的 cookie 等）保持宽松，Puppeteer / Playwright 导出里的 `priority`、`sameParty` 等字段可以直接带着。
+
+接口**不支持** `url` 字段（打开网址请在连上浏览器后自己导航）；以前带着它会被静默忽略，现在会返回 400。
 :::
 
 ::: warning 已移除的字段

@@ -3,7 +3,7 @@ import sessionController from '../controllers/session.controller.js';
 import { zodToJsonSchema } from 'zod-to-json-schema';
 import { zodToRequestSchema } from '../schemas/route-schema.js';
 import {
-  createSessionRequestSchema,
+  createSessionRequestInputSchema,
   createSessionResponseSchema,
   getSessionResponseSchema,
   getUserSessionsResponseSchema,
@@ -24,7 +24,8 @@ export default async function sessionRoutes(fastify: FastifyInstance): Promise<v
       },
       onRequest: [fastify.verifyJWTOrApiKey],
       schema: {
-        body: zodToRequestSchema(createSessionRequestSchema),
+        // 用不带 transform 的输入版：别名 args 归一到 browserArgs 是在 controller 的 parse 里做的
+        body: zodToRequestSchema(createSessionRequestInputSchema),
         response: {
           201: zodToJsonSchema(createSessionResponseSchema),
           400: zodToJsonSchema(errorResponseSchema),

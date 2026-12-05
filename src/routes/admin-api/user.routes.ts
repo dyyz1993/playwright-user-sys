@@ -1,5 +1,6 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { zodToJsonSchema } from 'zod-to-json-schema';
+import { zodToRequestSchema } from '../../schemas/route-schema.js';
 import { z } from 'zod';
 import {
   adminCreateUserRequestSchema,
@@ -30,7 +31,7 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
     {
       onRequest: [authenticate],
       schema: {
-        body: zodToJsonSchema(adminCreateUserRequestSchema),
+        body: zodToRequestSchema(adminCreateUserRequestSchema),
         response: {
           201: zodToJsonSchema(adminCreateUserResponseSchema),
           400: zodToJsonSchema(errorResponseSchema),
@@ -85,7 +86,7 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
     {
       onRequest: [authenticate],
       schema: {
-        querystring: zodToJsonSchema(userListQuerySchema),
+        querystring: zodToRequestSchema(userListQuerySchema),
         response: {
           200: zodToJsonSchema(adminGetUsersResponseSchema),
           400: zodToJsonSchema(errorResponseSchema),
@@ -138,7 +139,7 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
     {
       onRequest: [authenticate],
       schema: {
-        params: zodToJsonSchema(idParamSchema),
+        params: zodToRequestSchema(idParamSchema),
         response: {
           200: zodToJsonSchema(adminGetUserResponseSchema),
           400: zodToJsonSchema(errorResponseSchema),
@@ -176,8 +177,8 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
     {
       onRequest: [authenticate],
       schema: {
-        params: zodToJsonSchema(idParamSchema),
-        body: zodToJsonSchema(adminUpdateUserRequestSchema),
+        params: zodToRequestSchema(idParamSchema),
+        body: zodToRequestSchema(adminUpdateUserRequestSchema),
         response: {
           200: zodToJsonSchema(adminUpdateUserResponseSchema),
           400: zodToJsonSchema(errorResponseSchema),
@@ -230,7 +231,7 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
     {
       onRequest: [authenticate],
       schema: {
-        params: zodToJsonSchema(idParamSchema),
+        params: zodToRequestSchema(idParamSchema),
         response: {
           200: zodToJsonSchema(adminDeleteUserResponseSchema),
           400: zodToJsonSchema(errorResponseSchema),
@@ -271,8 +272,8 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
     {
       onRequest: [authenticate],
       schema: {
-        params: zodToJsonSchema(idParamSchema),
-        body: zodToJsonSchema(adminAddCreditsRequestSchema),
+        params: zodToRequestSchema(idParamSchema),
+        body: zodToRequestSchema(adminAddCreditsRequestSchema),
         response: {
           200: zodToJsonSchema(adminAddCreditsResponseSchema),
           400: zodToJsonSchema(errorResponseSchema),
@@ -315,7 +316,7 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
     {
       onRequest: [authenticate],
       schema: {
-        params: zodToJsonSchema(idParamSchema),
+        params: zodToRequestSchema(idParamSchema),
         response: {
           200: zodToJsonSchema(
             z.object({
@@ -393,7 +394,7 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
     {
       onRequest: [authenticate],
       schema: {
-        params: zodToJsonSchema(idParamSchema),
+        params: zodToRequestSchema(idParamSchema),
         response: {
           200: zodToJsonSchema(
             z.object({

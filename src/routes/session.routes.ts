@@ -1,6 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import sessionController from '../controllers/session.controller.js';
 import { zodToJsonSchema } from 'zod-to-json-schema';
+import { zodToRequestSchema } from '../schemas/route-schema.js';
 import {
   createSessionRequestSchema,
   createSessionResponseSchema,
@@ -23,7 +24,7 @@ export default async function sessionRoutes(fastify: FastifyInstance): Promise<v
       },
       onRequest: [fastify.verifyJWTOrApiKey],
       schema: {
-        body: zodToJsonSchema(createSessionRequestSchema),
+        body: zodToRequestSchema(createSessionRequestSchema),
         response: {
           201: zodToJsonSchema(createSessionResponseSchema),
           400: zodToJsonSchema(errorResponseSchema),
@@ -42,7 +43,7 @@ export default async function sessionRoutes(fastify: FastifyInstance): Promise<v
     {
       onRequest: [fastify.verifyJWTOrApiKey],
       schema: {
-        params: zodToJsonSchema(idParamSchema),
+        params: zodToRequestSchema(idParamSchema),
         response: {
           200: zodToJsonSchema(getSessionResponseSchema),
           400: zodToJsonSchema(errorResponseSchema),
@@ -77,7 +78,7 @@ export default async function sessionRoutes(fastify: FastifyInstance): Promise<v
     {
       onRequest: [fastify.verifyJWTOrApiKey],
       schema: {
-        params: zodToJsonSchema(idParamSchema),
+        params: zodToRequestSchema(idParamSchema),
         response: {
           200: zodToJsonSchema(releaseSessionResponseSchema),
           400: zodToJsonSchema(errorResponseSchema),
@@ -96,7 +97,7 @@ export default async function sessionRoutes(fastify: FastifyInstance): Promise<v
     {
       onRequest: [fastify.verifyJWT, fastify.verifyAdmin],
       schema: {
-        params: zodToJsonSchema(idParamSchema),
+        params: zodToRequestSchema(idParamSchema),
         response: {
           200: zodToJsonSchema(releaseSessionResponseSchema),
           400: zodToJsonSchema(errorResponseSchema),
@@ -133,7 +134,7 @@ export default async function sessionRoutes(fastify: FastifyInstance): Promise<v
     {
       onRequest: [fastify.verifyJWTOrApiKey],
       schema: {
-        params: zodToJsonSchema(idParamSchema),
+        params: zodToRequestSchema(idParamSchema),
         response: {
           200: zodToJsonSchema(getSessionScreenshotResponseSchema),
           401: zodToJsonSchema(errorResponseSchema),
@@ -152,7 +153,7 @@ export default async function sessionRoutes(fastify: FastifyInstance): Promise<v
     {
       onRequest: [fastify.verifyJWTOrApiKey],
       schema: {
-        params: zodToJsonSchema(idParamSchema),
+        params: zodToRequestSchema(idParamSchema),
         body: {
           type: 'object',
           required: ['machineFilePath', 'selector'],
@@ -187,7 +188,7 @@ export default async function sessionRoutes(fastify: FastifyInstance): Promise<v
     {
       onRequest: [fastify.verifyJWTOrApiKey],
       schema: {
-        params: zodToJsonSchema(idParamSchema),
+        params: zodToRequestSchema(idParamSchema),
         body: {
           type: 'object',
           required: ['url', 'selector'],

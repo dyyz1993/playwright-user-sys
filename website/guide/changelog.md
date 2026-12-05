@@ -1,5 +1,26 @@
 # 更新日志
 
+## Unreleased
+
+### fix: 会话创建接口
+
+- **严格模式真正生效**：`POST /api/sessions` 传了不认识的顶层字段现在返回 400 并点名字段。之前 Fastify 默认的 Ajv 配置会先把未知字段删掉再放行，Zod 的 `.strict()` 根本看不到它们（#66）
+- **REST 新增 `proxyBypass`**：按站点代理分流（`--proxy-bypass-list`），之前只有 WebSocket 入口支持（#66）
+- **REST 新增 `timezone`**：之前 REST 入口并不接受这个字段，文档里写了但实际被悄悄丢掉；现在作用于整个会话（主页 + 新开的页面）（#64）
+- **REST 新增 `browserArgs`**：给 Chromium 追加启动参数（`--site-per-process`、`--isolate-origins=...` 等），默认拒绝、只放行白名单（#65）
+
+### fix: 安全
+
+- **移除 `userDataDir`**：之前调用方可以指定任意路径作为用户数据目录，而关闭会话时服务端会对该目录做递归删除，等于开放任意目录删除；也能把 profile 指到别的用户的共享目录。现在目录只由服务端按用户和会话推导
+- **machine 的 gRPC 入口加了校验**：gRPC 端口本身没有鉴权，`session_id` 格式、启动参数白名单、`storageStatePath` 所在目录现在都在 machine 侧再卡一次
+- **`storageStatePath` 限定目录**：只能读数据目录或系统临时目录里的文件，文件内容也要过 schema
+
+### fix: 浏览器
+
+- **storageState 的 cookie 现在能正确写入**：`expires` 经过 gRPC（int64）到 machine 时变成了字符串，CDP 因此拒绝整批 cookie；现在在入口归一成数字，`-1` / `0` 视为会话 cookie
+- **新开页面继承会话时区**：之前只有主页设了时区，客户端自己 `Target.createTarget` 开的页面是 UTC（#64）
+- **`/ws/connect` 的 `sharedUserData=false` 现在真的是 false**：之前 `z.coerce.boolean()` 把 `"false"` 也当成 true；参数不合法时回 400 而不是 500
+
 ## v1.0.0 (2025-01-15)
 
 初始正式发布。

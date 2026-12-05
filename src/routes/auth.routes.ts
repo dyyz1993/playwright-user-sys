@@ -1,5 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import { zodToJsonSchema } from 'zod-to-json-schema';
+import { zodToRequestSchema } from '../schemas/route-schema.js';
 import authController from '../controllers/auth.controller.js';
 import {
   loginRequestSchema,
@@ -20,7 +21,7 @@ export default async function authRoutes(fastify: FastifyInstance) {
         },
       },
       schema: {
-        body: zodToJsonSchema(loginRequestSchema),
+        body: zodToRequestSchema(loginRequestSchema),
         response: {
           200: zodToJsonSchema(loginResponseSchema),
           400: zodToJsonSchema(errorResponseSchema),

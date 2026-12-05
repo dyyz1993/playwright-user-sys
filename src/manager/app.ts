@@ -7,6 +7,7 @@ import plugins from '../plugins/index.js';
 import { logger } from '@shared/utils/logger.js';
 import { createFastifyLoggerConfig } from '@shared/utils/pino-config.js';
 import { NativeWebSocketProxyService } from '../services/native-websocket-proxy.service.js';
+import { ajvOptions } from '../plugins/ajv-options.js';
 
 /**
  * 重置所有机器状态
@@ -32,6 +33,7 @@ export async function buildManager(): Promise<FastifyInstance> {
   const app = Fastify({
     bodyLimit: 1048576,
     logger: createFastifyLoggerConfig(),
+    ajv: ajvOptions,
   });
 
   // 在注册任何路由之前，初始化原生WebSocket代理服务

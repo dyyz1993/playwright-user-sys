@@ -44,6 +44,7 @@
 - **gRPC 入口**：manager 侧的 Register / LaunchBrowser / CloseBrowser / GetMachineStatus 和 machine 侧的 CloseBrowser / TransferFile / DownloadAndInjectFile / InjectFile 都在入口校验，非法回 `INVALID_ARGUMENT`；machine 上报的心跳和会话状态先过 schema，不合法的消息记日志并忽略（其中 `duration` 直接进计费）
 - **`InjectFile` 限定目录**：`machine_file_path` 必须落在 machine 的临时目录内，否则等于借 machine 读任意文件
 - **machine `/events` WebSocket**：入站消息先过 schema（热路径的鼠标 / 按键消息不合法就忽略，控制类消息回 `Invalid message`）；`fileId`、`sessionId` 不能带路径分隔符；`browseDir` / `getThumbnail` 由字符串前缀判断改为根目录包含性判断并复查真实路径（之前 `/tmp-evil`、指向 `/etc` 的软链接都能绕过）；`cleanupSessionFiles` 递归删除前先校验 session id；分片上传必须按顺序、累计不超过声明的大小
+- **`navigate` 只放行 `http:` / `https:` / `about:blank`**：以前任意字符串都会交给浏览器打开，包括 `file://`（能读到 machine 本地文件）和 `chrome://` 页面
 - **webhook**：发送前只放行 http(s) 地址（`file://`、`gopher://` 这类协议不再由服务端请求）
 
 环境变量：

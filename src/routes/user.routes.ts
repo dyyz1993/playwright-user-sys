@@ -18,6 +18,7 @@ import {
   successResponseSchema,
 } from '../schemas/index.js';
 import { zodToJsonSchema } from 'zod-to-json-schema';
+import { zodToRequestSchema } from '../schemas/route-schema.js';
 import * as UserService from '../services/user.service.js';
 import { verifyPasswordWithMigration, hashPassword } from '../utils/auth.js';
 
@@ -208,7 +209,7 @@ export default async function userRoutes(fastify: FastifyInstance) {
     {
       onRequest: [fastify.verifyJWT, fastify.verifyAdmin],
       schema: {
-        body: zodToJsonSchema(createUserRequestSchema),
+        body: zodToRequestSchema(createUserRequestSchema),
         response: {
           201: zodToJsonSchema(createUserResponseSchema),
           400: zodToJsonSchema(errorResponseSchema),
@@ -229,7 +230,7 @@ export default async function userRoutes(fastify: FastifyInstance) {
     {
       onRequest: [fastify.verifyJWT, fastify.verifyAdmin],
       schema: {
-        querystring: zodToJsonSchema(paginationQuerySchema),
+        querystring: zodToRequestSchema(paginationQuerySchema),
         response: {
           200: zodToJsonSchema(paginatedResponseSchema(userListItemSchema)),
           401: zodToJsonSchema(errorResponseSchema),
@@ -247,7 +248,7 @@ export default async function userRoutes(fastify: FastifyInstance) {
     {
       onRequest: [fastify.verifyJWT, fastify.verifyAdmin],
       schema: {
-        params: zodToJsonSchema(idParamSchema),
+        params: zodToRequestSchema(idParamSchema),
         response: {
           200: zodToJsonSchema(successResponseSchema(userDetailSchema)),
           400: zodToJsonSchema(errorResponseSchema),
@@ -267,8 +268,8 @@ export default async function userRoutes(fastify: FastifyInstance) {
     {
       onRequest: [fastify.verifyJWT, fastify.verifyAdmin],
       schema: {
-        params: zodToJsonSchema(idParamSchema),
-        body: zodToJsonSchema(updateUserRequestSchema),
+        params: zodToRequestSchema(idParamSchema),
+        body: zodToRequestSchema(updateUserRequestSchema),
         response: {
           200: zodToJsonSchema(updateUserResponseSchema),
           400: zodToJsonSchema(errorResponseSchema),
@@ -288,7 +289,7 @@ export default async function userRoutes(fastify: FastifyInstance) {
     {
       onRequest: [fastify.verifyJWT, fastify.verifyAdmin],
       schema: {
-        params: zodToJsonSchema(idParamSchema),
+        params: zodToRequestSchema(idParamSchema),
         response: {
           200: zodToJsonSchema(resetApiKeyResponseSchema),
           400: zodToJsonSchema(errorResponseSchema),
@@ -308,7 +309,7 @@ export default async function userRoutes(fastify: FastifyInstance) {
     {
       onRequest: [fastify.verifyJWT, fastify.verifyAdmin],
       schema: {
-        params: zodToJsonSchema(idParamSchema),
+        params: zodToRequestSchema(idParamSchema),
         response: {
           204: zodToJsonSchema(nullSchema),
           400: zodToJsonSchema(errorResponseSchema),

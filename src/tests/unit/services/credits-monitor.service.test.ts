@@ -34,9 +34,11 @@ vi.mock('../../../models/machine.model.js', () => ({
 }));
 
 const mockMayStillReconnect = vi.fn<boolean, [string], boolean>(() => false);
+const mockHandleMachineOfflineSessions = vi.fn();
 
 vi.mock('../../../services/machine-offline.service.js', () => ({
   mayStillReconnect: mockMayStillReconnect,
+  handleMachineOfflineSessions: mockHandleMachineOfflineSessions,
 }));
 
 vi.mock('../../../services/machine-grpc/index.js', () => ({
@@ -81,7 +83,7 @@ describe('CreditsMonitorService', () => {
     expect(mockDeductCredits).not.toHaveBeenCalled();
   });
 
-  it('CM-02: 应该标记不在线机器上的会话为断开', async () => {
+  it('CM-02: 机器没有连接的会话交给统一的离线结算，不在这里直接 markDisconnected', async () => {
     const session = {
       id: 'sess-001',
       user_id: 1,
@@ -94,15 +96,35 @@ describe('CreditsMonitorService', () => {
 
     mockFindActiveSessions.mockResolvedValue([session]);
     mockGetActiveConnections.mockReturnValue([]);
-    mockMarkDisconnected.mockResolvedValue({ ...session, status: SessionStatus.DISCONNECTED });
 
     await checkSessionCredits();
 
-    expect(mockMarkDisconnected).toHaveBeenCalledWith('sess-001', 0);
+    expect(mockHandleMachineOfflineSessions).toHaveBeenCalledWith('machine-001', expect.any(String));
+    // 自己另结算一份会与窗口过后的延迟结算抢同一批会话，最终状态和 webhook 都不确定
+    expect(mockMarkDisconnected).not.toHaveBeenCalled();
   });
 
-  it('CM-08: 机器可能只是暂时失联（重连窗口内）时不在这里结算', async () => {
+  it('CM-08: 没有分配到机器的会话按断开结算', async () => {
     const session = {
+      id: 'sess-002',
+      user_id: 1,
+      machine_id: null,
+      status: SessionStatus.CREATED,
+      duration: 30,
+      start_time: null,
+      credits_used: 1,
+    };
+    mockFindActiveSessions.mockResolvedValue([session]);
+    mockGetActiveConnections.mockReturnValue(['machine-001']);
+
+    await checkSessionCredits();
+
+    expect(mockMarkDisconnected).toHaveBeenCalledWith('sess-002', 30);
+    expect(mockHandleMachineOfflineSessions).not.toHaveBeenCalled();
+  });
+
+  it('CM-09: 统一离线结算抛错只影响这一条，循环继续处理其余会话', async () => {
+    const first = {
       id: 'sess-001',
       user_id: 1,
       machine_id: 'machine-001',
@@ -111,14 +133,15 @@ describe('CreditsMonitorService', () => {
       start_time: null,
       credits_used: 0,
     };
-    mockFindActiveSessions.mockResolvedValue([session]);
+    const second = { ...first, id: 'sess-002', machine_id: 'machine-002' };
+    mockFindActiveSessions.mockResolvedValue([first, second]);
     mockGetActiveConnections.mockReturnValue([]);
-    mockMayStillReconnect.mockReturnValue(true);
+    mockHandleMachineOfflineSessions.mockRejectedValueOnce(new Error('db down'));
 
-    await checkSessionCredits();
+    await expect(checkSessionCredits()).resolves.not.toThrow();
 
-    expect(mockMarkDisconnected).not.toHaveBeenCalled();
-    expect(mockMayStillReconnect).toHaveBeenCalledWith('machine-001');
+    expect(mockHandleMachineOfflineSessions).toHaveBeenCalledTimes(2);
+    expect(mockHandleMachineOfflineSessions).toHaveBeenLastCalledWith('machine-002', expect.any(String));
   });
 
   it('CM-03: 应该扣除用户点数', async () => {

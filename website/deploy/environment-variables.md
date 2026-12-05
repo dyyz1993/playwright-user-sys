@@ -8,6 +8,7 @@
 | `HOST` | 监听地址 | 否 | `localhost` |
 | `NODE_ENV` | 运行环境 | 否 | `development` |
 | `GRPC_PORT` | gRPC 服务端口 | 否 | `50051` |
+| `GRPC_AUTH_SECRET` | gRPC 共享密钥：配置后 gRPC 端口要求调用方在元数据 `x-grpc-auth` 里带同一个值；不配或留空则不鉴权。必须和所有 machine 配同一个值 | 否 | - |
 | `PROXY_PORT` | 浏览器 WebSocket 代理端口 | 否 | `8081` |
 | `MACHINE_MONITOR_INTERVAL` | 机器健康监控轮询间隔（毫秒） | 否 | `30000` |
 | `SESSION_TIMEOUT` | **目前不生效**：manager 侧只解析并写进配置（秒），没有任何代码读取它。想调整会话回收，用 machine 侧的 `SESSION_ACTIVITY_TIMEOUT` / `DISCONNECTION_TIMEOUT`（见下） | 否 | `60` |
@@ -64,6 +65,7 @@
 | `MANAGER_HOST` | 管理服务器 gRPC 地址，格式 `host:port` | 否 | `localhost:50051` |
 | `MACHINE_IP` | 机器对外的 IP 或域名（注册到管理端，客户端按它连接） | 否 | 自动探测第一块非回环 IPv4 网卡 |
 | `MACHINE_GRPC_PORT` | 机器 gRPC 监听端口 | 否 | `50052` |
+| `GRPC_AUTH_SECRET` | gRPC 共享密钥，与 manager 配同一个值（见 Server 配置） | 否 | - |
 | `PROXY_PORT` | 机器 WebSocket 代理端口（manager 侧同名变量默认 `8081`） | 否 | `8082` |
 | `MACHINE_HEALTH_PORT` / `MACHINE_HEALTH_HOST` | 健康检查 HTTP 端口 / 监听地址 | 否 | `9100` / `0.0.0.0` |
 | `DATA_DIR` | 机器数据目录 | 否 | `<工作目录>/data` |
@@ -112,6 +114,7 @@
 - `LOG_LEVEL`、`DB_TYPE`、`DB_DRIVER`、`NODE_ENV` 只接受枚举值。
 - `JWT_SECRET` 在生产环境必填且至少 32 个字符。
 - 变量写成空值（`PORT=`）按未设置处理，落到默认值。
+- `GRPC_AUTH_SECRET` 可选：写成空值等于未设置（不启用 gRPC 鉴权）；设置了就必须非空，不足 16 个字符不阻止启动但会告警，生产环境未设置也会告警。
 
 ## 完整 `.env` 示例
 
@@ -121,6 +124,7 @@ PORT=3000
 HOST=0.0.0.0
 NODE_ENV=production
 GRPC_PORT=50051
+# GRPC_AUTH_SECRET=   # 可选，openssl rand -base64 32 生成，与 machine 配同一个值
 
 # ============ Database ============
 DB_TYPE=sqlite

@@ -160,3 +160,34 @@ describe('machine loadConfig', () => {
     expect(second).not.toBe(first);
   });
 });
+
+describe('machine env schema: GRPC_AUTH_SECRET', () => {
+  it('缺省 / 空串 / 纯空白都按未设置处理', () => {
+    expect(parseMachineEnv({}).GRPC_AUTH_SECRET).toBeUndefined();
+    expect(parseMachineEnv({ GRPC_AUTH_SECRET: '' }).GRPC_AUTH_SECRET).toBeUndefined();
+    expect(parseMachineEnv({ GRPC_AUTH_SECRET: '   ' }).GRPC_AUTH_SECRET).toBeUndefined();
+  });
+
+  it('非空时保留原值（不 trim：密钥里的空格也是有意义的字符）', () => {
+    expect(parseMachineEnv({ GRPC_AUTH_SECRET: 'a'.repeat(16) }).GRPC_AUTH_SECRET).toBe('a'.repeat(16));
+  });
+
+  it('getGrpcAuthSecret 在调用时读取 process.env', async () => {
+    const { getGrpcAuthSecret } = await import('../../../machine/config.js');
+    const original = process.env.GRPC_AUTH_SECRET;
+    try {
+      delete process.env.GRPC_AUTH_SECRET;
+      expect(getGrpcAuthSecret()).toBeUndefined();
+      process.env.GRPC_AUTH_SECRET = '';
+      expect(getGrpcAuthSecret()).toBeUndefined();
+      process.env.GRPC_AUTH_SECRET = 'machine-side-secret-value';
+      expect(getGrpcAuthSecret()).toBe('machine-side-secret-value');
+    } finally {
+      if (original === undefined) {
+        delete process.env.GRPC_AUTH_SECRET;
+      } else {
+        process.env.GRPC_AUTH_SECRET = original;
+      }
+    }
+  });
+});

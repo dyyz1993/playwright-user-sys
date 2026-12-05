@@ -1,5 +1,7 @@
 import * as grpc from '@grpc/grpc-js';
 import { logger } from '@shared/utils/logger.js';
+import { withGrpcAuthMetadata } from '@shared/grpc/auth.js';
+import { getGrpcAuthSecret } from '../../config/env.js';
 import { withDeadline } from './connection-types.js';
 import type { ConnectionPool } from './connection-pool.js';
 import type { MachineLaunchOptions } from '@shared/types/index.js';
@@ -14,6 +16,13 @@ import type {
 
 export class ConnectionCommands {
   constructor(private pool: ConnectionPool) {}
+
+  /** 每次调用都新建 Metadata：机器标识照旧带，配置了密钥再追加 gRPC 鉴权头 */
+  private buildMetadata(machineId: string): grpc.Metadata {
+    const metadata = new grpc.Metadata();
+    metadata.set('machine_id', machineId);
+    return withGrpcAuthMetadata(metadata, getGrpcAuthSecret());
+  }
 
   sendCloseBrowserCommand(machineId: string, sessionId: string): void {
     try {
@@ -133,8 +142,7 @@ export class ConnectionCommands {
     logger.info(`转换后的 proto 浏览器选项:`, protoOptions);
 
     const request = { session_id: sessionId, options: protoOptions, user_id: options.userId || 0 };
-    const metadata = new grpc.Metadata();
-    metadata.set('machine_id', machineId);
+    const metadata = this.buildMetadata(machineId);
 
     return withDeadline(
       new Promise((resolve, reject) => {
@@ -166,8 +174,7 @@ export class ConnectionCommands {
     logger.info(`向机器 ${machineId} 发送关闭浏览器请求 (sessionId: ${sessionId})`);
 
     const request = { session_id: sessionId };
-    const metadata = new grpc.Metadata();
-    metadata.set('machine_id', machineId);
+    const metadata = this.buildMetadata(machineId);
 
     return withDeadline(
       new Promise((resolve, reject) => {
@@ -229,8 +236,7 @@ export class ConnectionCommands {
     logger.info(`向机器 ${machineId} 发送获取状态请求`);
 
     const request = { machine_id: machineId };
-    const metadata = new grpc.Metadata();
-    metadata.set('machine_id', machineId);
+    const metadata = this.buildMetadata(machineId);
 
     return withDeadline(
       new Promise((resolve, reject) => {
@@ -266,8 +272,7 @@ export class ConnectionCommands {
   ): Promise<TransferFileResponse> {
     const client = await this.pool.getClient(machineId);
     if (!client) throw new Error(`Machine ${machineId} 未连接`);
-    const metadata = new grpc.Metadata();
-    metadata.set('machine_id', machineId);
+    const metadata = this.buildMetadata(machineId);
     return withDeadline(
       new Promise((resolve, reject) => {
         client.TransferFile(
@@ -297,8 +302,7 @@ export class ConnectionCommands {
   ): Promise<FileInjectResponse> {
     const client = await this.pool.getClient(machineId);
     if (!client) throw new Error(`Machine ${machineId} 未连接`);
-    const metadata = new grpc.Metadata();
-    metadata.set('machine_id', machineId);
+    const metadata = this.buildMetadata(machineId);
     return withDeadline(
       new Promise((resolve, reject) => {
         client.DownloadAndInjectFile(
@@ -333,8 +337,7 @@ export class ConnectionCommands {
   ): Promise<FileInjectResponse> {
     const client = await this.pool.getClient(machineId);
     if (!client) throw new Error(`Machine ${machineId} 未连接`);
-    const metadata = new grpc.Metadata();
-    metadata.set('machine_id', machineId);
+    const metadata = this.buildMetadata(machineId);
     return withDeadline(
       new Promise((resolve, reject) => {
         client.InjectFile(

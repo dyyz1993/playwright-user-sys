@@ -128,6 +128,8 @@ export const envObjectSchema = z.object({
   MACHINE_MONITOR_INTERVAL: unsetIfBlank(positiveIntSchema.default(30000)),
   /** 公共访问的机器端点, 覆盖机器实际 IP, 例: 'example.com:8082' */
   PUBLIC_MACHINE_ENDPOINT: z.string().optional(),
+  /** gRPC 服务端共享密钥, 可选；设置后 manager / machine 的 gRPC 端口要求调用方在元数据 x-grpc-auth 里带同一个值 */
+  GRPC_AUTH_SECRET: unsetIfBlank(z.string().min(1).optional()),
 });
 
 export const envSchema = envObjectSchema.superRefine((data, ctx) => {
@@ -244,6 +246,20 @@ export function resolveLogLevel(): string {
   if (!parsed.success) {
     // 单字段 schema 的 issue 没有 path，手动带上变量名
     throw new Error(`环境变量验证失败: LOG_LEVEL: ${formatEnvError(parsed.error).replace(/^\(root\): ?, ?/, '')}`);
+  }
+  return parsed.data;
+}
+
+/**
+ * GRPC_AUTH_SECRET：调用时读取（gRPC 客户端每次出站调用、gRPC 服务端启动时取值），
+ * 未配置或为空串返回 undefined。
+ */
+export function getGrpcAuthSecret(): string | undefined {
+  const parsed = envObjectSchema.shape.GRPC_AUTH_SECRET.safeParse(process.env.GRPC_AUTH_SECRET);
+  // 取值非法（只会是纯空白串）时不阻止运行，按未配置处理
+  if (!parsed.success) {
+    console.warn(`[env] GRPC_AUTH_SECRET 取值无效，按未设置处理: ${formatEnvError(parsed.error)}`);
+    return undefined;
   }
   return parsed.data;
 }

@@ -86,6 +86,9 @@ describe('manager env schema: 导出的 env 对象形状', () => {
       'MACHINE_BREAKER_FAILURE_THRESHOLD',
       'MACHINE_BREAKER_COOLDOWN_MS',
       'MACHINE_BREAKER_MAX_COOLDOWN_MS',
+      'WEBHOOK_DELIVERY_INTERVAL_MS',
+      'WEBHOOK_MAX_DELIVERY_ATTEMPTS',
+      'WEBHOOK_MAX_EVENT_AGE_MS',
       'DEMO_MAX_SESSIONS',
       'DEMO_IDLE_TIMEOUT',
     ] as const) {
@@ -117,6 +120,9 @@ describe('manager env schema: 缺省值与改造前的手工兜底一致', () =>
       MACHINE_BREAKER_FAILURE_THRESHOLD: 1,
       MACHINE_BREAKER_COOLDOWN_MS: 60000,
       MACHINE_BREAKER_MAX_COOLDOWN_MS: 600000,
+      WEBHOOK_DELIVERY_INTERVAL_MS: 5000,
+      WEBHOOK_MAX_DELIVERY_ATTEMPTS: 5,
+      WEBHOOK_MAX_EVENT_AGE_MS: 3600000,
       DB_TYPE: 'sqlite',
       DB_NAME: 'playwright_user_sys',
       DB_DRIVER: 'better-sqlite3',
@@ -471,5 +477,54 @@ describe('manager env schema: GRPC_AUTH_SECRET', () => {
         process.env.GRPC_AUTH_SECRET = original;
       }
     }
+  });
+});
+
+describe('manager env schema: webhook 投递器（WEBHOOK_DELIVERY_INTERVAL_MS / WEBHOOK_MAX_DELIVERY_ATTEMPTS / WEBHOOK_MAX_EVENT_AGE_MS）', () => {
+  it.each([
+    ['WEBHOOK_DELIVERY_INTERVAL_MS', '0'],
+    ['WEBHOOK_MAX_EVENT_AGE_MS', '0'],
+    ['WEBHOOK_MAX_DELIVERY_ATTEMPTS', '1'],
+  ])('%s 接受最小值 %s', (name, value) => {
+    const result = envSchema.safeParse({ ...baseEnv, [name]: value });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data[name]).toBe(Number(value));
+    }
+  });
+
+  it.each([
+    ['WEBHOOK_DELIVERY_INTERVAL_MS', '0'],
+    ['WEBHOOK_MAX_EVENT_AGE_MS', '0'],
+    ['WEBHOOK_MAX_DELIVERY_ATTEMPTS', '0'],
+  ])('%s 对 %s 的取舍符合各自的语义', (name, value) => {
+    const result = envSchema.safeParse({ ...baseEnv, [name]: value });
+    expect(result.success, `${name}=${value}`).toBe(name === 'WEBHOOK_MAX_DELIVERY_ATTEMPTS' ? false : true);
+  });
+
+  it.each(['WEBHOOK_DELIVERY_INTERVAL_MS', 'WEBHOOK_MAX_DELIVERY_ATTEMPTS', 'WEBHOOK_MAX_EVENT_AGE_MS'])(
+    '%s 拒绝 abc / -1 / 1.5 / Infinity',
+    (name) => {
+      for (const value of ['abc', '-1', '1.5', 'Infinity']) {
+        const result = envSchema.safeParse({ ...baseEnv, [name]: value });
+        expect(result.success, `${name}=${value}`).toBe(false);
+        if (!result.success) {
+          expect(result.error.issues.some((issue) => issue.path[0] === name)).toBe(true);
+        }
+      }
+      expect(() => parseEnv({ ...baseEnv, [name]: 'abc' } as Record<string, string>)).toThrow(/环境变量验证失败/);
+    }
+  );
+
+  it('空字符串 / 纯空白当作未设置，取默认值', () => {
+    const data = parseEnv({
+      ...baseEnv,
+      WEBHOOK_DELIVERY_INTERVAL_MS: '',
+      WEBHOOK_MAX_DELIVERY_ATTEMPTS: '   ',
+      WEBHOOK_MAX_EVENT_AGE_MS: '',
+    });
+    expect(data.WEBHOOK_DELIVERY_INTERVAL_MS).toBe(5000);
+    expect(data.WEBHOOK_MAX_DELIVERY_ATTEMPTS).toBe(5);
+    expect(data.WEBHOOK_MAX_EVENT_AGE_MS).toBe(3600000);
   });
 });

@@ -103,6 +103,16 @@ export const envObjectSchema = z.object({
   MAX_SESSIONS_PER_USER: unsetIfBlank(positiveIntSchema.default(20)),
 
   // ============================================================
+  // Webhook 投递配置
+  // ============================================================
+  /** webhook 投递轮询间隔(毫秒), 默认 5000；0 表示关闭投递器（事件只入库不发送） */
+  WEBHOOK_DELIVERY_INTERVAL_MS: unsetIfBlank(nonNegativeIntSchema.default(5000)),
+  /** 单个 webhook 事件最多尝试次数, 默认 5；每次失败后按 30s / 2min / 10min / 1h 退避 */
+  WEBHOOK_MAX_DELIVERY_ATTEMPTS: unsetIfBlank(positiveIntSchema.default(5)),
+  /** 只投递创建不超过这个时长的事件(毫秒), 默认 3600000 (1h)；0 表示不限年龄、补发所有积压 */
+  WEBHOOK_MAX_EVENT_AGE_MS: unsetIfBlank(nonNegativeIntSchema.default(3600000)),
+
+  // ============================================================
   // 日志配置 (Logging)
   // ============================================================
   /** 日志级别, 默认 'info'；取值见 LOG_LEVELS（大小写不敏感） */

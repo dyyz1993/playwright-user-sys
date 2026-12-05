@@ -129,6 +129,20 @@ export class MachineServer {
         logger.warn('启动时清理临时文件失败:', cleanupError);
       }
 
+      // 清理上次进程（kill -9 / OOM / 崩溃）遗留的浏览器进程：按 pid 登记表逐个核对后结束
+      try {
+        const { cleanupOrphanBrowsers } = await import('./browser-pid-registry.js');
+        const { killed, skipped, removed } = await cleanupOrphanBrowsers();
+        const cleaned = killed + skipped + removed;
+        if (cleaned > 0) {
+          logger.info(
+            `启动时清理了 ${cleaned} 个上次进程遗留的浏览器 (结束进程: ${killed}, 跳过: ${skipped}, 仅清登记: ${removed})`
+          );
+        }
+      } catch (orphanError: unknown) {
+        logger.warn('启动时清理遗留浏览器进程失败:', orphanError);
+      }
+
       // 注册机器（使用此实例的 gRPC 客户端）
       await this.grpcClient.register();
 

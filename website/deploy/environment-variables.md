@@ -11,11 +11,14 @@
 | `GRPC_AUTH_SECRET` | gRPC 共享密钥：配置后 gRPC 端口要求调用方在元数据 `x-grpc-auth` 里带同一个值；不配或留空则不鉴权。必须和所有 machine 配同一个值 | 否 | - |
 | `PROXY_PORT` | 浏览器 WebSocket 代理端口 | 否 | `8081` |
 | `MACHINE_MONITOR_INTERVAL` | 机器健康监控轮询间隔（毫秒） | 否 | `30000` |
-| `SESSION_TIMEOUT` | **目前不生效**：manager 侧只解析并写进配置（秒），没有任何代码读取它。想调整会话回收，用 machine 侧的 `SESSION_ACTIVITY_TIMEOUT` / `DISCONNECTION_TIMEOUT`（见下） | 否 | `60` |
+| `SESSION_TIMEOUT` | **目前不生效**：manager 侧只解析并写进配置（秒），没有任何代码读取它。注意它和 machine 侧的同名变量（毫秒，等待客户端接入的超时）不是一回事 | 否 | `60` |
 | `SESSION_CONNECT_TIMEOUT_MS` | 会话创建后等待客户端接入的超时（**毫秒**），超时仍未接入则结算为 `expired` 并释放并发槽；`0` 表示关闭。超时结算时按已占用时长计费，想减少用户损失就调小这个值 | 否 | `300000`（5 分钟） |
 | `CORS_ORIGINS` | 允许的 CORS 来源，逗号分隔，空项忽略。未设置时：生产环境不放行任何来源，其它环境为 `http://localhost:3000`、`http://localhost:5173` | 否 | - |
 | `HTTPS` | 是否启用 HSTS，只认 `true` / `false`，且只在 `NODE_ENV=production` 时生效 | 否 | `false` |
 | `WEBHOOK_ALLOW_PRIVATE_NETWORKS` | 是否允许 webhook 发往内网 / 回环 / 链路本地 / 云元数据地址，只认 `true` / `false`。默认拦截（防 SSRF）；只有 webhook 消费者部署在内网时才设为 `true` | 否 | `false` |
+| `WEBHOOK_DELIVERY_INTERVAL_MS` | webhook 投递轮询间隔（**毫秒**）。manager 按这个间隔把 `webhook_events` 里未投递的事件 POST 到用户的 `webhook_url`；`0` 表示关闭投递器（事件只入库，不发送） | 否 | `5000`（5 秒） |
+| `WEBHOOK_MAX_DELIVERY_ATTEMPTS` | 单个 webhook 事件最多尝试多少次（≥1 的整数）。失败后按 `30s` / `2min` / `10min` / `1h` 的间隔退避重试（第 1 次失败等 30 秒，第 2 次等 2 分钟……超过 4 次一律 1 小时）；达到上限后不再重试，事件保持未投递并记录最后一次错误 | 否 | `5` |
+| `WEBHOOK_MAX_EVENT_AGE_MS` | 只投递「创建时间不超过这个时长」的事件（**毫秒**）。进程重启后，这个窗口内没发出去的事件会补发；更早的历史积压**既不会补发，也不会被标记或改写**（保持未投递留在表里，便于人工核对）。`0` 表示不限年龄、补发所有积压（升级后首次启动请慎重使用） | 否 | `3600000`（1 小时） |
 
 ## Database 数据库配置
 
@@ -53,7 +56,7 @@
 
 | 变量 | 说明 | 必填 | 默认值 |
 |------|------|------|--------|
-| `INSTANCE_TIMEOUT` | **目前不生效**：只做了环境变量校验，没有任何代码读取它。实例回收看 machine 侧的 `SESSION_ACTIVITY_TIMEOUT` / `DISCONNECTION_TIMEOUT`（见下） | 否 | `60000` |
+| `INSTANCE_TIMEOUT` | **目前不生效**：只做了环境变量校验，没有任何代码读取它。会话回收看 machine 侧的 `SESSION_TIMEOUT`（从未接入）和 `DISCONNECTION_TIMEOUT`（断开后），见下 | 否 | `60000` |
 | `MAX_SESSIONS_PER_USER` | 每用户最大同时活跃会话数 | 否 | `20` |
 | `MAX_INSTANCES` | 最大并发实例数 | 否 | `10` |
 | `PUBLIC_MACHINE_ENDPOINT` | 公网机器端点 | 否 | - |
@@ -98,9 +101,12 @@
 | `HEARTBEAT_INTERVAL` | 心跳间隔（毫秒） | 否 | `30000` |
 | `DISCONNECTION_TIMEOUT` | 断连回收等待（毫秒） | 否 | `10000` |
 | `ACTIVITY_REPORT_INTERVAL` | 活跃度上报间隔（毫秒） | 否 | `3000` |
-| `SESSION_ACTIVITY_TIMEOUT` | 会话无活跃回收时间（毫秒） | 否 | `10000` |
+| `SESSION_ACTIVITY_TIMEOUT` | 名义上是「会话无活跃回收时间」（毫秒），**实际上不会回收已连接的会话**：客户端连着的时候，机器端的 WebSocket 代理每秒都会刷新活跃时间，客户端什么都不做也不会超时。它只在「活跃时间不再被刷新、但断开事件又没触发」的异常情况下兜底。客户端断开后的回收只由 `DISCONNECTION_TIMEOUT` 决定，调这个值没有效果 | 否 | `10000` |
 
-> 会话什么时候被回收，实际由上面两个变量决定（manager 侧的 `SESSION_TIMEOUT` 和 `INSTANCE_TIMEOUT` 目前都没有代码读取）：已连接但超过 `SESSION_ACTIVITY_TIMEOUT` 没有任何活动 → 按断开处理；断开后超过 `DISCONNECTION_TIMEOUT` 没有重新接入 → 关闭浏览器。
+> 会话什么时候被回收（manager 侧的 `SESSION_TIMEOUT` 和 `INSTANCE_TIMEOUT` 目前都没有代码读取）：
+>
+> - 创建后一直没有客户端接入：机器端到 `SESSION_TIMEOUT` 关闭浏览器，管理端到 `SESSION_CONNECT_TIMEOUT_MS` 把会话结算为 `expired`。
+> - 客户端断开后超过 `DISCONNECTION_TIMEOUT` 没有重新接入 → 关闭浏览器。已连接的会话**不会**因为「不活跃」被回收（见上面 `SESSION_ACTIVITY_TIMEOUT` 的说明）。
 
 > 旧文档在这里还列过 `MANAGEMENT_SERVER_URL`、`STATUS_REPORT_INTERVAL`、`MACHINE_PORT`、`MAX_INSTANCES`，代码里并不读取，已移除；上面的"必填"列以代码为准，这些机器变量都有默认值。
 
@@ -186,6 +192,10 @@ LOG_LEVEL=info
 # HTTPS=true
 # webhook 消费者在内网时才打开（默认只允许发往公网地址）
 # WEBHOOK_ALLOW_PRIVATE_NETWORKS=true
+# webhook 投递：轮询间隔 / 单事件最多尝试次数 / 只补发多久以内创建的事件（都是毫秒）；间隔设 0 = 只入库不发送
+# WEBHOOK_DELIVERY_INTERVAL_MS=5000
+# WEBHOOK_MAX_DELIVERY_ATTEMPTS=5
+# WEBHOOK_MAX_EVENT_AGE_MS=3600000
 
 # ============ Demo ============
 DEMO_ENABLED=true

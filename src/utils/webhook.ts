@@ -92,19 +92,15 @@ export async function sendWebhookEvent(event: WebhookEvent): Promise<boolean> {
   }
 }
 
-// 处理待发送的 Webhook 事件
+/**
+ * 手动跑一轮投递，返回这一轮投递成功的事件数。
+ * 真正的逻辑在 webhook-delivery.service（退避 / 年龄上限 / 放弃都在那边），这里只做转发，
+ * 避免留下两套不同的重试语义。动态 import：service 那边要 import 本文件的 sendWebhookEvent，静态互相引用会成环。
+ */
 export async function processPendingWebhooks(limit: number = 10): Promise<number> {
-  const pendingEvents = await WebhookEventModel.findPending(limit);
-  let successCount = 0;
-
-  for (const event of pendingEvents) {
-    const success = await sendWebhookEvent(event);
-    if (success) {
-      successCount++;
-    }
-  }
-
-  return successCount;
+  const { deliverPendingWebhooks } = await import('../services/webhook-delivery.service.js');
+  const result = await deliverPendingWebhooks({ limit });
+  return result.delivered;
 }
 
 export default {

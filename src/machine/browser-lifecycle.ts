@@ -22,11 +22,14 @@ import { applyFingerprintToPage } from './browser-utils.js';
 import { CONFIG } from './config.js';
 import { resolvePathInsideRoots, storageStateFileSchema } from './grpc/launch-request.schema.js';
 import { isBrowserArgAllowed, rejectDisallowedBrowserArgs } from '@shared/validation/browser-args.js';
+import { recordBrowserPid, removeBrowserPid } from './browser-pid-registry.js';
 
 const puppeteer = puppeteerStealth.default;
 
 export interface LifecycleState extends ConnectionState {
   userSharedBrowsers: Map<number, string>;
+  /** 正在关闭中的会话（会话 ID → 在途的关闭 Promise），保证并发 / 重复的关闭只真正执行一次 */
+  closingSessions: Map<string, Promise<boolean>>;
   takeScreenshot(sessionId: string): Promise<string | undefined>;
   closeBrowser(sessionId: string): Promise<boolean>;
 }
@@ -143,6 +146,10 @@ export async function launchBrowser(
       }
       throw launchError;
     }
+
+    // 紧跟着登记 pid（#93）：机器端被强杀后，下次启动靠它找回并清理遗留的浏览器进程。
+    // 必须在任何其它 await 之前做，否则进程在登记前被杀就又留下一个没人认识的浏览器
+    recordBrowserPid(sessionId, browser.process()?.pid, userDataDir);
 
     const primaryPage = (await browser.pages())[0];
     if (options.viewport && primaryPage) {
@@ -442,10 +449,35 @@ export async function cleanupFailedLaunch(state: LifecycleState, sessionId: stri
     }
   }
   cleanupSessionMaps(state, sessionId);
+  removeBrowserPid(sessionId);
   logger.info(`Cleaned up session state for failed launch (sessionId: ${sessionId})`);
 }
 
-export async function closeBrowser(state: LifecycleState, sessionId: string): Promise<boolean> {
+export function closeBrowser(state: LifecycleState, sessionId: string): Promise<boolean> {
+  // 在途保护（#90）：显式关闭、断连事件里的 disconnectAction、断连定时器可能几乎同时到达，
+  // 以前两个调用都能通过「会话存在」的检查，sessionClosed 被上报两次。
+  // 已经有在途的关闭就直接复用它：所有调用方拿到同一个结果，关闭逻辑只跑一次
+  const inFlight = state.closingSessions.get(sessionId);
+  if (inFlight) {
+    logger.info(`关闭浏览器：该会话已有一次关闭在进行中，复用它 (sessionId: ${sessionId})`);
+    return inFlight;
+  }
+
+  // 先登记再执行：关闭逻辑放到下一个微任务里，保证它开始跑之前 Map 里已经有记录
+  const closing = (async () => {
+    await Promise.resolve();
+    try {
+      return await performCloseBrowser(state, sessionId);
+    } finally {
+      // 无论成功、失败还是抛错都摘掉在途标记；之后再调用走「会话不存在 → false」
+      state.closingSessions.delete(sessionId);
+    }
+  })();
+  state.closingSessions.set(sessionId, closing);
+  return closing;
+}
+
+async function performCloseBrowser(state: LifecycleState, sessionId: string): Promise<boolean> {
   const sessionRef = state.sessions.get(sessionId);
   if (!sessionRef) {
     logger.warn(`关闭浏览器：会话不存在 (sessionId: ${sessionId})`);
@@ -512,6 +544,7 @@ export async function closeBrowser(state: LifecycleState, sessionId: string): Pr
       logger.warn(`清理会话临时文件失败 (${sessionId}):`, cleanupError);
     }
 
+    removeBrowserPid(sessionId);
     state.emit('sessionClosed', sessionId, totalConnectedTime);
     logger.info(`浏览器已关闭 (sessionId: ${sessionId}, 总连接时长: ${totalConnectedTime}秒)`);
     return true;
@@ -524,6 +557,7 @@ export async function closeBrowser(state: LifecycleState, sessionId: string): Pr
     }
 
     cleanupSessionMaps(state, sessionId);
+    removeBrowserPid(sessionId);
     return false;
   }
 }

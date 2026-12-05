@@ -51,6 +51,10 @@ services:
       - MACHINE_BREAKER_MAX_COOLDOWN_MS=${MACHINE_BREAKER_MAX_COOLDOWN_MS:-600000}
       - PUBLIC_MANAGER_URL=${PUBLIC_MANAGER_URL}
       - WEBHOOK_ALLOW_PRIVATE_NETWORKS=${WEBHOOK_ALLOW_PRIVATE_NETWORKS:-}
+      # webhook 投递（毫秒）：轮询间隔（0 = 关闭投递器）/ 单事件最多尝试次数 / 只补发多久以内创建的事件（0 = 不限年龄）
+      - WEBHOOK_DELIVERY_INTERVAL_MS=${WEBHOOK_DELIVERY_INTERVAL_MS:-5000}
+      - WEBHOOK_MAX_DELIVERY_ATTEMPTS=${WEBHOOK_MAX_DELIVERY_ATTEMPTS:-5}
+      - WEBHOOK_MAX_EVENT_AGE_MS=${WEBHOOK_MAX_EVENT_AGE_MS:-3600000}
     healthcheck:
       test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"]
       interval: 30s

@@ -100,6 +100,34 @@ describe('CDP proxy reconnect during keepalive', () => {
     service.close();
   });
 
+  it('连接时间长不等于陈旧：客户端一直连着并持续发数据，超过 5 分钟也不能被清理或断开', async () => {
+    vi.useFakeTimers();
+    try {
+      mockFindById.mockResolvedValue(disconnectedSession(SessionStatus.CONNECTED));
+      const service = new NativeWebSocketProxyService(mockServer);
+      mockServer.emit(
+        'upgrade',
+        { url: '/ws/connect?sessionId=sess-long&apiKey=key-1', headers: {} },
+        mockSocket,
+        Buffer.alloc(0)
+      );
+      await vi.advanceTimersByTimeAsync(50);
+      expect(service.activeConnections.has('sess-long')).toBe(true);
+
+      // 客户端一直在线：每 20 秒发一次数据，跨过 5 分钟
+      for (let elapsed = 0; elapsed < 7 * 60; elapsed += 20) {
+        mockSocket.emit('data', Buffer.alloc(1));
+        await vi.advanceTimersByTimeAsync(20_000);
+      }
+
+      expect(service.activeConnections.has('sess-long')).toBe(true);
+      expect(mockHandleSessionDisconnect).not.toHaveBeenCalled();
+      service.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('still rejects sessions that reached a terminal state', async () => {
     mockFindById.mockResolvedValue(disconnectedSession(SessionStatus.COMPLETED));
     const service = await upgrade();

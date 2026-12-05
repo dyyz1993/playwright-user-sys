@@ -8,6 +8,24 @@ import { getSqliteClient } from './db-driver.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+/**
+ * 库里以文本形式取回来的时间（CURRENT_TIMESTAMP 默认值、手工 SQL 写入的；MySQL 开了 dateStrings 时所有时间都是）
+ * 是按哪个时区写下去的：SQLite 的 CURRENT_TIMESTAMP 恒为 UTC，MySQL 是连接时区。
+ * 解析这些文本时要带上它，不能用进程本地时区——主机时区不是 UTC 时会差出好几个小时
+ * （点数监控曾因此把一个刚创建的会话按 8 小时扣了 480 点）
+ */
+export function getDbTimestampZone(): string {
+  if (env.DB_TYPE === 'sqlite') {
+    return 'Z';
+  }
+  return getMysqlTimeZone();
+}
+
+/** MySQL2 需要 +00:00 格式的时区，不接受 UTC；TZ 设成 UTC 时换成 +00:00 */
+function getMysqlTimeZone(): string {
+  return (env.TZ === 'UTC' ? '+00:00' : env.TZ) || '+00:00';
+}
+
 // 数据库配置
 const createDatabaseConfig = () => {
   // 根据环境变量选择数据库类型
@@ -40,9 +58,7 @@ const createDatabaseConfig = () => {
         password: env.DB_PASSWORD || '',
         database: env.DB_NAME || 'playwright_user_sys',
         charset: 'utf8mb4',
-        // MySQL2 需要 +00:00 格式的时区，不接受 UTC
-        // 如果 TZ 设置为 UTC，转换为 +00:00
-        timezone: (env.TZ === 'UTC' ? '+00:00' : env.TZ) || '+00:00',
+        timezone: getMysqlTimeZone(),
         dateStrings: true,
       },
       // MySQL 连接池配置

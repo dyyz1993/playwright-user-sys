@@ -5,8 +5,9 @@ import { createWebhookEvent } from '../utils/webhook.js';
 import { handleMachineOfflineSessions } from './machine-offline.service.js';
 import { logger } from '@shared/utils/logger.js';
 import { connectionManager } from './machine-grpc/index.js';
-import { db } from '../config/database.js';
+import { db, getDbTimestampZone } from '../config/database.js';
 import { calculateCreditsUsed } from '@shared/utils/credits-calculator.js';
+import { toEpochMs } from '../utils/time.js';
 
 /**
  * 检查所有活跃会话的点数情况
@@ -86,15 +87,17 @@ export async function checkSessionCredits(): Promise<void> {
           let duration = 0;
 
           if (session.start_time) {
-            // 如果有开始时间，根据开始时间计算持续时间
+            // 如果有开始时间，根据开始时间计算持续时间。
+            // start_time 可能是库里的时间文本（CURRENT_TIMESTAMP 默认值 / MySQL 的 dateStrings），
+            // 必须按写入库时的时区解析：按进程本地时区读，主机不在 UTC 时一个刚创建的会话会被算成好几个小时
             const now = new Date();
-            const startTime = new Date(session.start_time);
-            const calculatedDuration = Math.floor((now.getTime() - startTime.getTime()) / 1000);
+            const startTimeMs = toEpochMs(session.start_time, getDbTimestampZone());
+            const calculatedDuration = startTimeMs === null ? 0 : Math.floor((now.getTime() - startTimeMs) / 1000);
 
             // 使用计算的持续时间和已记录的持续时间中的最大值
             duration = Math.max(calculatedDuration, session.duration || 0);
             logger.debug(
-              `✅点数监控: 会话 ${session.id} 的持续时间计算 - 开始时间: ${startTime.toISOString()}, 当前时间: ${now.toISOString()}, 计算持续时间: ${calculatedDuration}秒, 已记录持续时间: ${session.duration || 0}秒, 最终持续时间: ${duration}秒`
+              `✅点数监控: 会话 ${session.id} 的持续时间计算 - 开始时间: ${startTimeMs === null ? '读不出来' : new Date(startTimeMs).toISOString()}, 当前时间: ${now.toISOString()}, 计算持续时间: ${calculatedDuration}秒, 已记录持续时间: ${session.duration || 0}秒, 最终持续时间: ${duration}秒`
             );
           } else {
             // 如果没有开始时间，使用已记录的持续时间

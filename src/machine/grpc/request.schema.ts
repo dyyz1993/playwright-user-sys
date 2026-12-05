@@ -143,9 +143,10 @@ export type InjectFileInput = z.infer<ReturnType<typeof createInjectFileRequestS
 const subMessage = <T extends z.ZodRawShape>(shape: T) => z.object(shape).nullable().optional();
 
 /**
- * manager 发来的消息。注意 proto 里 ManagerMessage 的 oneof 只有
- * heartbeat_request / close_browser / restart 三项；shutdown / request_screenshot / error
- * 是 TS 类型里留着、但线上传不过来的分支——这里照样校验形状，方便单元测试和本地直连时也能挡住脏数据。
+ * manager 发来的消息。
+ * proto 里 ManagerMessage 的 oneof 有四项：heartbeat_request / close_browser / restart / request_screenshot。
+ * shutdown / error 是 TS 类型里留着、但线上传不过来的分支（machine 收到的是空对象，走不到这里）——
+ * 这里照样校验形状，方便单元测试和本地直连时也能挡住脏数据。
  */
 export const managerMessageSchema = z.object({
   // int64 → 字符串数字（proto 默认值 "0" 也算合法）

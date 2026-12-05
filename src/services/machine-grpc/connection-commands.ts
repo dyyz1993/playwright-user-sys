@@ -1,5 +1,7 @@
 import * as grpc from '@grpc/grpc-js';
 import { logger } from '@shared/utils/logger.js';
+import { withGrpcAuthMetadata } from '@shared/grpc/auth.js';
+import { getGrpcAuthSecret } from '../../config/env.js';
 import { withDeadline } from './connection-types.js';
 import type { ConnectionPool } from './connection-pool.js';
 import type { MachineLaunchOptions } from '@shared/types/index.js';
@@ -14,6 +16,13 @@ import type {
 
 export class ConnectionCommands {
   constructor(private pool: ConnectionPool) {}
+
+  /** 每次调用都新建 Metadata：机器标识照旧带，配置了密钥再追加 gRPC 鉴权头 */
+  private buildMetadata(machineId: string): grpc.Metadata {
+    const metadata = new grpc.Metadata();
+    metadata.set('machine_id', machineId);
+    return withGrpcAuthMetadata(metadata, getGrpcAuthSecret());
+  }
 
   sendCloseBrowserCommand(machineId: string, sessionId: string): void {
     try {
@@ -45,6 +54,11 @@ export class ConnectionCommands {
     }
   }
 
+  /**
+   * 这条命令到不了 machine：proto 的 ManagerMessage oneof 里没有 shutdown，序列化后是 0 字节，
+   * machine 收到的是空对象。保留调用是为了不改变 deleteMachine 的现有行为（只断开连接、删记录）。
+   * 不要"顺手"把它补进 proto——那会让删除在线机器变成关掉 machine 上的所有会话并让进程退出。
+   */
   sendShutdownCommand(machineId: string): void {
     const call = this.pool.get(machineId);
     if (!call) {
@@ -54,9 +68,9 @@ export class ConnectionCommands {
 
     try {
       call.write({ shutdown: { timestamp: Date.now(), permanent: true } });
-      logger.info(`永久关闭命令已发送 (${machineId})`);
+      logger.info(`已写入关闭命令 (${machineId})；该分支不在 proto 里，machine 不会收到`);
     } catch (error: unknown) {
-      logger.error(`发送永久关闭命令失败 (${machineId}):`, error);
+      logger.error(`写入关闭命令失败 (${machineId}):`, error);
     }
   }
 
@@ -128,8 +142,7 @@ export class ConnectionCommands {
     logger.info(`转换后的 proto 浏览器选项:`, protoOptions);
 
     const request = { session_id: sessionId, options: protoOptions, user_id: options.userId || 0 };
-    const metadata = new grpc.Metadata();
-    metadata.set('machine_id', machineId);
+    const metadata = this.buildMetadata(machineId);
 
     return withDeadline(
       new Promise((resolve, reject) => {
@@ -161,8 +174,7 @@ export class ConnectionCommands {
     logger.info(`向机器 ${machineId} 发送关闭浏览器请求 (sessionId: ${sessionId})`);
 
     const request = { session_id: sessionId };
-    const metadata = new grpc.Metadata();
-    metadata.set('machine_id', machineId);
+    const metadata = this.buildMetadata(machineId);
 
     return withDeadline(
       new Promise((resolve, reject) => {
@@ -224,8 +236,7 @@ export class ConnectionCommands {
     logger.info(`向机器 ${machineId} 发送获取状态请求`);
 
     const request = { machine_id: machineId };
-    const metadata = new grpc.Metadata();
-    metadata.set('machine_id', machineId);
+    const metadata = this.buildMetadata(machineId);
 
     return withDeadline(
       new Promise((resolve, reject) => {
@@ -261,8 +272,7 @@ export class ConnectionCommands {
   ): Promise<TransferFileResponse> {
     const client = await this.pool.getClient(machineId);
     if (!client) throw new Error(`Machine ${machineId} 未连接`);
-    const metadata = new grpc.Metadata();
-    metadata.set('machine_id', machineId);
+    const metadata = this.buildMetadata(machineId);
     return withDeadline(
       new Promise((resolve, reject) => {
         client.TransferFile(
@@ -292,8 +302,7 @@ export class ConnectionCommands {
   ): Promise<FileInjectResponse> {
     const client = await this.pool.getClient(machineId);
     if (!client) throw new Error(`Machine ${machineId} 未连接`);
-    const metadata = new grpc.Metadata();
-    metadata.set('machine_id', machineId);
+    const metadata = this.buildMetadata(machineId);
     return withDeadline(
       new Promise((resolve, reject) => {
         client.DownloadAndInjectFile(
@@ -328,8 +337,7 @@ export class ConnectionCommands {
   ): Promise<FileInjectResponse> {
     const client = await this.pool.getClient(machineId);
     if (!client) throw new Error(`Machine ${machineId} 未连接`);
-    const metadata = new grpc.Metadata();
-    metadata.set('machine_id', machineId);
+    const metadata = this.buildMetadata(machineId);
     return withDeadline(
       new Promise((resolve, reject) => {
         client.InjectFile(

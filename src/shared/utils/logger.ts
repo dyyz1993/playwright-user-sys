@@ -1,4 +1,3 @@
-import { config } from '../../config/index.js';
 import path from 'path';
 import fs from 'fs';
 import { STORAGE_CONFIG } from '../../config/storage.config.js';
@@ -38,8 +37,11 @@ const getLogFileName = () => {
 // 创建文件输出流
 let fileStream = fs.createWriteStream(getLogFileName(), { flags: 'a' });
 
-// 日志级别
-const logLevel = config.logging?.level || 'info';
+// 日志级别直接读环境变量，不经 config/index.ts：
+// logger 被机器端共用，而管理端配置在模块加载时就会校验 ADMIN_PASSWORD / JWT_SECRET，
+// 一旦从这里 import，只配了机器端变量的裸机部署就起不来（issue #73）。
+// 归一规则与管理端 env schema 一致：去空白、转小写，空串回落 info
+const logLevel = process.env.LOG_LEVEL?.trim().toLowerCase() || 'info';
 
 /**
  * 增强的日志工具类

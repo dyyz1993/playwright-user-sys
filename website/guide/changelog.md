@@ -54,6 +54,7 @@
 - 新纳入校验：`DB_FILENAME`、`SESSION_TIMEOUT`、`LOG_LEVEL`、`TZ`、`DEMO_MAX_SESSIONS`、`DEMO_IDLE_TIMEOUT`（manager）；`MACHINE_HEALTH_PORT`、`MACHINE_HEALTH_HOST`、`DATA_DIR`、`MACHINE_ID`、`MACHINE_NAME`、`MANAGER_HOST`、`CHROME_PATH`、`MACHINE_IP`（machine）
 - `MANAGER_HOST` 必须是 `host:port`（如 `manager:50051`），不带端口的写法会启动失败
 - 生产环境的 `JWT_SECRET` 不足 32 位时启动即失败（以前启动只检查有没有设置）；WebSocket 代理侧的 `getJwtSecret` 也补上了同样的长度检查（以前这一处会用短密钥签发）
+- **机器端只配自己的环境变量也能启动**：日志工具改为直接读 `LOG_LEVEL`，不再经管理端配置取值——那条 import 链会把管理端的 `ADMIN_PASSWORD` / `JWT_SECRET` 校验带进机器端进程，裸机部署（systemd / launchd）会被挡在启动阶段。Docker 部署因为 compose 把两边的变量都传进了机器容器才没暴露。另加两条测试守住这条边界：一条走 import 图，一条用子进程真实启动（#73）
 
 ### fix: 工具链
 

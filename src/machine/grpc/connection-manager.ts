@@ -3,6 +3,8 @@ import { logger } from '@shared/utils/logger.js';
 import { browserService } from '../browser.service.js';
 import { setGrpcConnected } from '../health.service.js';
 import { getCpuUsage, getMemoryUsage, getDiskUsage } from './system-info.js';
+import { managerMessageSchema } from './request.schema.js';
+import { formatZodIssues } from '@shared/utils/validation.js';
 import type { ManagerMessage, HeartbeatRequest, MachineMessage } from '../../shared/types/grpc.js';
 
 export class ConnectionManager {
@@ -209,11 +211,19 @@ export class ConnectionManager {
     }
   }
 
-  private async handleManagerMessage(message: ManagerMessage): Promise<void> {
+  private async handleManagerMessage(rawMessage: ManagerMessage): Promise<void> {
     try {
+      // 管理端流里的命令会直接触发关浏览器 / 重启 / 退出进程，形状不对的一律忽略，不让流崩掉
+      const parsed = managerMessageSchema.safeParse(rawMessage);
+      if (!parsed.success) {
+        logger.warn(`忽略不合法的管理端消息: ${formatZodIssues(parsed.error)}`);
+        return;
+      }
+      const message = parsed.data;
+
       if (message.heartbeat_request) {
         logger.debug(`收到心跳请求: ${JSON.stringify(message.heartbeat_request)}`);
-        this.handleHeartbeatRequest(message.heartbeat_request as HeartbeatRequest);
+        this.handleHeartbeatRequest(message.heartbeat_request ?? {});
         return;
       }
 
@@ -256,7 +266,7 @@ export class ConnectionManager {
         return;
       }
 
-      if (message.shutdown && typeof message.shutdown === 'object' && 'permanent' in message.shutdown) {
+      if (message.shutdown) {
         logger.info(`收到永久关闭命令，准备停止机器服务并退出`);
 
         try {

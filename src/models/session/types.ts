@@ -1,6 +1,7 @@
 import { Knex } from 'knex';
 import { SessionCreateOptions, SessionStatus } from '@shared/types/index.js';
 import { SessionRow } from '@shared/types/tables.js';
+import { sessionOptionsSchema } from '../../schemas/session.schema.js';
 
 export interface Session extends Omit<
   SessionRow,
@@ -45,16 +46,27 @@ export interface SessionFilterOptions {
 
 type SessionDbRow = SessionRow & Record<string, unknown>;
 
+/** options 是 JSON 列：解析出来是 unknown，要过 sessionOptionsSchema 才能当 SessionCreateOptions 用。
+ * JSON 解析失败、或者结构不是会话 options（比如是个数组 / 数字）都返回 null，和原来 JSON.parse 失败的行为一致。
+ */
 function parseOptionsField(raw: SessionDbRow): SessionCreateOptions | null {
   if (!raw.options) return null;
+
+  let parsed: unknown;
   if (typeof raw.options === 'string') {
     try {
-      return JSON.parse(raw.options) as SessionCreateOptions;
+      parsed = JSON.parse(raw.options);
     } catch {
+      // 列里存的不是合法 JSON：按"没有 options"处理
       return null;
     }
+  } else {
+    parsed = raw.options;
   }
-  return raw.options as SessionCreateOptions;
+
+  const result = sessionOptionsSchema.safeParse(parsed);
+  if (!result.success || result.data === null) return null;
+  return result.data;
 }
 
 function toDate(v: unknown): Date | null {

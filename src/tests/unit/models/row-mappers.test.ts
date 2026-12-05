@@ -11,7 +11,7 @@ describe('Session Row Mappers', () => {
     machine_id: 'machine-1',
     port: 9222,
     status: SessionStatus.CREATED,
-    options: JSON.stringify({ headless: true }),
+    options: JSON.stringify({ userAgent: 'test-agent' }),
     start_time: '2025-01-01T00:00:00.000Z',
     end_time: null,
     disconnected_at: null,
@@ -27,7 +27,7 @@ describe('Session Row Mappers', () => {
   describe('parseSessionOptions', () => {
     it('should parse string options to object', () => {
       const result = parseSessionOptions(baseRow as SessionRow & Record<string, unknown>);
-      expect(result.options).toEqual({ headless: true });
+      expect(result.options).toEqual({ userAgent: 'test-agent' });
     });
 
     it('should handle null options', () => {
@@ -37,15 +37,27 @@ describe('Session Row Mappers', () => {
     });
 
     it('should handle already-parsed object options', () => {
-      const row = { ...baseRow, options: { headless: false } } as SessionRow & Record<string, unknown>;
+      const row = { ...baseRow, options: { userAgent: 'local-agent' } } as SessionRow & Record<string, unknown>;
       const result = parseSessionOptions(row);
-      expect(result.options).toEqual({ headless: false });
+      expect(result.options).toEqual({ userAgent: 'local-agent' });
     });
 
     it('should handle invalid JSON options gracefully', () => {
       const row = { ...baseRow, options: '{invalid json' } as SessionRow & Record<string, unknown>;
       const result = parseSessionOptions(row);
       expect(result.options).toBeNull();
+    });
+
+    // options 现在过 sessionOptionsSchema：结构不对（数组）算 null，不认识的字段被丢掉
+    it('should return null when options is valid JSON but not an options object', () => {
+      const row = { ...baseRow, options: '[{"userAgent":"a"}]' } as SessionRow & Record<string, unknown>;
+      expect(parseSessionOptions(row).options).toBeNull();
+    });
+
+    it('should drop fields that are not part of session options', () => {
+      const row = { ...baseRow, options: JSON.stringify({ headless: true, userAgent: 'test-agent' }) } as SessionRow &
+        Record<string, unknown>;
+      expect(parseSessionOptions(row).options).toEqual({ userAgent: 'test-agent' });
     });
 
     it('should preserve all non-date fields as-is', () => {
@@ -107,7 +119,7 @@ describe('Session Row Mappers', () => {
 
     it('should parse string options to object', () => {
       const result = parseSessionRowWithDates(baseRow as SessionRow & Record<string, unknown>);
-      expect(result.options).toEqual({ headless: true });
+      expect(result.options).toEqual({ userAgent: 'test-agent' });
     });
 
     it('should handle invalid JSON options gracefully with dates', () => {

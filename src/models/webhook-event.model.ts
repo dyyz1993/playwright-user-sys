@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { db } from '../config/database.js';
 import { logger } from '@shared/utils/logger.js';
 import { WebhookEventType, PaginationQuery, PaginatedResponse } from '@shared/types/index.js';
@@ -5,13 +6,27 @@ import { WebhookEventRow } from '@shared/types/tables.js';
 
 type WebhookPayload = Record<string, unknown>;
 
+/** payload 是 JSON 列：列里存的必须是一个对象，数组 / 数字 / 字符串 / null 都不算 */
+const webhookPayloadSchema = z.record(z.string(), z.unknown());
+
+/** 非法 JSON 或结构不对时保留原始内容，方便排查 */
+const UNPARSEABLE_PAYLOAD = (raw: string): WebhookPayload => ({ raw });
+
 function safeParsePayload(raw: string): WebhookPayload {
+  let parsed: unknown;
   try {
-    return JSON.parse(raw);
+    parsed = JSON.parse(raw);
   } catch {
     logger.warn('Invalid JSON in webhook payload: %s', raw);
-    return { raw };
+    return UNPARSEABLE_PAYLOAD(raw);
   }
+
+  const result = webhookPayloadSchema.safeParse(parsed);
+  if (!result.success) {
+    logger.warn('Webhook payload is not an object: %s', raw);
+    return UNPARSEABLE_PAYLOAD(raw);
+  }
+  return result.data;
 }
 
 export interface WebhookEvent extends Omit<WebhookEventRow, 'payload' | 'last_attempt' | 'created_at' | 'updated_at'> {

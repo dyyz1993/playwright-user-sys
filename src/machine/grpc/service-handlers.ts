@@ -1,11 +1,18 @@
 import * as grpc from '@grpc/grpc-js';
 import os from 'os';
+import path from 'path';
 import { ZodError } from 'zod';
 import { logger } from '@shared/utils/logger.js';
 import { formatZodIssues } from '@shared/utils/validation.js';
 import { browserService } from '../browser.service.js';
 import { getCpuUsage } from './system-info.js';
 import { parseLaunchBrowserRequest } from './launch-request.schema.js';
+import {
+  closeBrowserRequestSchema,
+  createInjectFileRequestSchema,
+  downloadAndInjectFileRequestSchema,
+  transferFileRequestSchema,
+} from './request.schema.js';
 import type { BrowserLaunchOptions } from '../types.js';
 import type {
   LaunchBrowserRequest,
@@ -25,6 +32,14 @@ import type {
   FileInjectResponse,
 } from '../../shared/types/grpc.js';
 import type { ServerUnaryCall, sendUnaryData, ServerDuplexStream } from '@grpc/grpc-js';
+
+/** gRPC 端口没有鉴权：入参校验失败统一回 INVALID_ARGUMENT，错误文案里带字段名 */
+function invalidArgument(what: string, error: ZodError) {
+  return {
+    code: grpc.status.INVALID_ARGUMENT,
+    message: `无效的${what}: ${formatZodIssues(error)}`,
+  };
+}
 
 let activeUploads = 0;
 const MAX_CONCURRENT_UPLOADS = 10;
@@ -103,7 +118,14 @@ export const serviceImplementation = {
       const request = call.request;
       logger.info(`收到关闭浏览器请求:`, request);
 
-      const { session_id } = request;
+      // gRPC 端口没有鉴权：session_id 会一路传到用户数据目录的清理逻辑，先校验
+      const parsed = closeBrowserRequestSchema.safeParse(request);
+      if (!parsed.success) {
+        logger.warn(`关闭浏览器请求参数无效: ${formatZodIssues(parsed.error)}`);
+        callback(invalidArgument('关闭浏览器请求', parsed.error));
+        return;
+      }
+      const { session_id } = parsed.data;
 
       try {
         const success = await browserService.closeBrowser(session_id);
@@ -221,21 +243,24 @@ export const serviceImplementation = {
     call: ServerUnaryCall<TransferFileRequest, TransferFileResponse>,
     callback: sendUnaryData<TransferFileResponse>
   ) => {
+    // 先校验再占并发名额：非法请求不该挤占正常上传的配额
+    const parsed = transferFileRequestSchema.safeParse(call.request);
+    if (!parsed.success) {
+      logger.warn(`文件传输请求参数无效: ${formatZodIssues(parsed.error)}`);
+      callback(invalidArgument('文件传输请求', parsed.error));
+      return;
+    }
     checkAndIncrementUploadConcurrency();
     try {
-      const { session_id, filename, data } = call.request;
+      const { session_id, filename, data } = parsed.data;
       const { fileService } = await import('../services/file.service.js');
-      const { filePath: machineFilePath, originalName } = await fileService.storeFile(
-        session_id,
-        filename,
-        Buffer.from(data)
-      );
+      const { filePath: machineFilePath, originalName } = await fileService.storeFile(session_id, filename, data);
       callback(null, {
         success: true,
         error: '',
         machine_file_path: machineFilePath,
         filename: originalName,
-        size: Buffer.from(data).length,
+        size: data.length,
       });
     } catch (error: unknown) {
       const errMsg = error instanceof Error ? error.message : '文件传输失败';
@@ -250,9 +275,15 @@ export const serviceImplementation = {
     call: ServerUnaryCall<DownloadAndInjectFileRequest, FileInjectResponse>,
     callback: sendUnaryData<FileInjectResponse>
   ) => {
+    const parsed = downloadAndInjectFileRequestSchema.safeParse(call.request);
+    if (!parsed.success) {
+      logger.warn(`下载并注入请求参数无效: ${formatZodIssues(parsed.error)}`);
+      callback(invalidArgument('下载并注入请求', parsed.error));
+      return;
+    }
     checkAndIncrementUploadConcurrency();
     try {
-      const { session_id, url, selector, frame_selector, filename, download_timeout } = call.request;
+      const { session_id, url, selector, frame_selector, filename, download_timeout } = parsed.data;
       const { fileService } = await import('../services/file.service.js');
       const { browserInjectService } = await import('../services/browser-inject.service.js');
       const { filePath, size } = await fileService.downloadFromUrl(session_id, url, {
@@ -285,8 +316,23 @@ export const serviceImplementation = {
     call: ServerUnaryCall<InjectFileRequest, FileInjectResponse>,
     callback: sendUnaryData<FileInjectResponse>
   ) => {
+    // machine_file_path 只允许落在 machine 的临时目录内，否则等于开放任意文件读取。
+    // 两个根目录都要放行：TransferFile / DownloadAndInjectFile 落盘用的是 fileService 的默认目录
+    // （相对 cwd 的 data/temp，不读 DATA_DIR），而配置里的 tempDir 是 `${DATA_DIR}/temp`；
+    // 只认其中一个的话，DATA_DIR 不等于 cwd/data 的部署里"上传后注入"会全部被拒。
+    const { CONFIG } = await import('../config.js');
+    const parsed = createInjectFileRequestSchema([CONFIG.tempDir, path.resolve('data', 'temp')]).safeParse(
+      call.request
+    );
+    if (!parsed.success) {
+      logger.warn(`文件注入请求参数无效: ${formatZodIssues(parsed.error)}`);
+      callback(invalidArgument('文件注入请求', parsed.error));
+      return;
+    }
+    // 响应里回显调用方传来的原路径（可能是相对路径），不要换成解析后的绝对路径
+    const { machine_file_path: rawMachineFilePath } = call.request;
     try {
-      const { session_id, machine_file_path, selector, frame_selector } = call.request;
+      const { session_id, machine_file_path, selector, frame_selector } = parsed.data;
       const { browserInjectService } = await import('../services/browser-inject.service.js');
       const result = await browserInjectService.injectFile({
         sessionId: session_id,
@@ -297,7 +343,7 @@ export const serviceImplementation = {
       callback(null, {
         success: result.success,
         error: result.error || '',
-        machine_file_path: machine_file_path,
+        machine_file_path: rawMachineFilePath,
         filename: '',
         size: 0,
       });

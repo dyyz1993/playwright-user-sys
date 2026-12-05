@@ -1,6 +1,8 @@
 import { Page, Browser } from 'puppeteer-core';
 import { EventEmitter } from 'events';
 import { logger } from '@shared/utils/logger.js';
+import { formatZodIssues } from '@shared/utils/validation.js';
+import { clipShapeSchema } from './schemas/ws-events.schema.js';
 import type { SessionConfig, BrowserLaunchOptions, BrowserInstance, SessionInfo } from './types.js';
 import { takeScreenshot as takeScreenshotFn } from './session_handlers/screenshot.js';
 import {
@@ -184,8 +186,14 @@ export class BrowserService extends EventEmitter {
       changed = true;
     }
     if (newConfig.clip !== undefined && JSON.stringify(currentConfig.clip) !== JSON.stringify(newConfig.clip)) {
-      currentConfig.clip = newConfig.clip;
-      changed = true;
+      // clip 会被加到每次鼠标坐标上（getTransformedCoordinates），NaN / 负数 / 超大值都会把点击打到页面外
+      const clipResult = clipShapeSchema.safeParse(newConfig.clip);
+      if (clipResult.success) {
+        currentConfig.clip = clipResult.data;
+        changed = true;
+      } else {
+        logger.warn(`忽略非法的 clip 配置 (sessionId: ${sessionId}): ${formatZodIssues(clipResult.error)}`);
+      }
     }
     if (newConfig.interactionMode !== undefined && currentConfig.interactionMode !== newConfig.interactionMode) {
       currentConfig.interactionMode = newConfig.interactionMode;

@@ -5,6 +5,7 @@ import crypto from 'crypto';
 import { execFile } from 'child_process';
 import { logger } from '@shared/utils/logger.js';
 import { STORAGE_CONFIG } from '../../config/storage.config.js';
+import { isPathInsideRoots, safeFileIdSchema, safeSessionIdSchema } from '../schemas/file.schema.js';
 
 const DEFAULT_TEMP_DIR = 'data/temp';
 const SCREENSHOT_DIR = path.join('data', 'screenshots');
@@ -22,6 +23,7 @@ export class FileService {
   }
 
   async storeChunk(sessionId: string, fileId: string, chunkData: Buffer, chunkIndex: number): Promise<void> {
+    assertSafeIds(sessionId, fileId);
     const dir = path.join(this.tempDir, sessionId, fileId);
     await fs.mkdir(dir, { recursive: true });
     const chunkPath = path.join(dir, `${String(chunkIndex).padStart(6, '0')}.chunk`);
@@ -29,6 +31,7 @@ export class FileService {
   }
 
   async completeFile(sessionId: string, fileId: string, filename: string): Promise<string> {
+    assertSafeIds(sessionId, fileId);
     const dir = path.join(this.tempDir, sessionId, fileId);
     const finalDir = path.join(this.tempDir, sessionId);
     await fs.mkdir(finalDir, { recursive: true });
@@ -61,6 +64,7 @@ export class FileService {
     url: string,
     options?: { filename?: string; timeout?: number }
   ): Promise<{ filePath: string; size: number }> {
+    assertSafeIds(sessionId);
     await this.checkDiskSpace(500 * 1024 * 1024);
 
     const parsedUrl = new URL(url);
@@ -133,6 +137,7 @@ export class FileService {
     filename: string,
     data: Buffer
   ): Promise<{ filePath: string; originalName: string; machineFilePath?: string; realPath?: string }> {
+    assertSafeIds(sessionId);
     await this.checkDiskSpace(500 * 1024 * 1024);
 
     if (data.length > this.maxFileSize) {
@@ -166,6 +171,8 @@ export class FileService {
   }
 
   async cleanupSessionFiles(sessionId: string): Promise<void> {
+    // 这里是递归删除，session id 必须先过格式校验再拼路径
+    assertSafeIds(sessionId);
     const sessionDir = path.join(this.tempDir, sessionId);
     try {
       await fs.rm(sessionDir, { recursive: true });
@@ -317,9 +324,8 @@ export class FileService {
   }
 
   validateFilePath(filePath: string): boolean {
-    const resolved = path.resolve(filePath);
-    const tempDir = path.resolve(this.tempDir);
-    return resolved.startsWith(tempDir);
+    // 用根目录包含性判断代替字符串前缀：`/data/temp-evil/x` 以前会被 `/data/temp` 前缀放行
+    return isPathInsideRoots(filePath, [this.tempDir]);
   }
 
   private async checkDiskSpace(minRequiredBytes: number): Promise<void> {
@@ -345,6 +351,14 @@ export class FileService {
         throw error;
       }
     }
+  }
+}
+
+/** session id / file id 会被拼进路径（cleanupSessionFiles 还会递归删除），格式不对直接拒绝 */
+function assertSafeIds(sessionId: string, fileId?: string): void {
+  safeSessionIdSchema.parse(sessionId);
+  if (fileId !== undefined) {
+    safeFileIdSchema.parse(fileId);
   }
 }
 

@@ -1,4 +1,5 @@
 import { WebSocket, RawData } from 'ws';
+import { z } from 'zod';
 import { browserService, SessionConfig } from '../browser.service.js';
 import { Page, Frame } from 'puppeteer-core';
 import { logger } from '@shared/utils/logger.js';
@@ -18,6 +19,25 @@ import {
 import { handleRawFocusEvent, mapEventType, mapRawEventType } from './events-focus.js';
 import { handleMouseEvents, handleNavigate, handleGoBack, handleGoForward, handleReload } from './events-mouse.js';
 import { handleTabAction, handlePaste } from './events-tab.js';
+import { formatZodIssues } from '@shared/utils/validation.js';
+import type { TabActionData } from './events-types.js';
+import {
+  wsEnvelopeSchema,
+  mouseDataSchema,
+  keyDataSchema,
+  wrappedEventSchema,
+  clipShapeInputSchema,
+  inputMessageSchema,
+  fileUploadStartSchema,
+  fileUploadChunkSchema,
+  browseDirSchema,
+  fileInjectInBrowserSchema,
+  injectFileSchema,
+  tabMessageSchema,
+  navigateMessageSchema,
+  pasteMessageSchema,
+  WS_MESSAGE_MAX_BYTES,
+} from '../schemas/ws-events.schema.js';
 
 export { activeEventConnections } from './events-types.js';
 
@@ -162,7 +182,13 @@ export async function handleEventsConnection(ws: WebSocket, sessionId: string): 
   }
 }
 
-async function handleIncomingEventMessage(ws: WebSocket, message: RawData): Promise<void> {
+/**
+ * 校验 + 分发一条入站消息。导出只是为了单测，外部请走 handleEventsConnection。
+ *
+ * 热路径（鼠标移动、按键）每条都会走到这里，所以只做一次 safeParse、通过后把原对象
+ * 交给处理函数，不做额外的拷贝或转换；校验失败只忽略，绝不抛错、绝不断连接。
+ */
+export async function handleIncomingEventMessage(ws: WebSocket, message: RawData): Promise<void> {
   const connectionInfo = activeEventConnections.get(ws);
   if (!connectionInfo) {
     logger.warn('Received message for a non-tracked WebSocket connection.');
@@ -179,7 +205,21 @@ async function handleIncomingEventMessage(ws: WebSocket, message: RawData): Prom
   let requestType = 'unknown';
 
   try {
-    const eventData = JSON.parse(message.toString());
+    const text = message.toString();
+    if (Buffer.byteLength(text) > WS_MESSAGE_MAX_BYTES) {
+      logger.warn(`'/events' message from session ${sessionId} exceeds ${WS_MESSAGE_MAX_BYTES} bytes, dropped`);
+      return;
+    }
+    const raw: unknown = JSON.parse(text);
+    const envelopeResult = wsEnvelopeSchema.safeParse(raw);
+    if (!envelopeResult.success) {
+      logger.warn(
+        `Dropping malformed '/events' message from session ${sessionId}: ${envelopeResult.error.issues[0]?.message}`
+      );
+      sendResponse(ws, 'unknown', { success: false, error: 'Malformed message' });
+      return;
+    }
+    const eventData = envelopeResult.data;
 
     eventType = eventData.type;
     requestType = eventType;
@@ -187,65 +227,181 @@ async function handleIncomingEventMessage(ws: WebSocket, message: RawData): Prom
 
     logger.info(`Received event from session ${sessionId}:`, eventType, data);
 
-    switch (eventType) {
-      case 'fileUploadStart':
-        await handleFileUploadStart(ws, sessionId, data);
-        break;
+    // ---- 热路径：只校验用到的字段，失败就忽略 ----
+    if (RAW_MOUSE_TYPES.has(eventType) || RAW_KEY_TYPES.has(eventType)) {
+      const hotData = data === undefined ? {} : data;
+      const hotResult = (RAW_KEY_TYPES.has(eventType) ? keyDataSchema : mouseDataSchema).safeParse(hotData);
+      if (!hotResult.success) {
+        logger.debug(
+          `Ignoring invalid hot event '${eventType}' from session ${sessionId}: ${hotResult.error.issues[0]?.message}`
+        );
+        return;
+      }
+      handleMouseEvents(mapRawEventType(eventType), isRecord(hotData) ? hotData : {}, page, ws, sessionId, requestType);
+      return;
+    }
 
-      case 'fileUploadChunk':
-        await handleFileUploadChunk(ws, sessionId, data);
+    switch (eventType) {
+      case 'fileUploadStart': {
+        const parsed = parseControlMessage(fileUploadStartSchema, data, sessionId, eventType);
+        if (!parsed) {
+          sendInvalidResponse(ws, requestType);
+          return;
+        }
+        await handleFileUploadStart(ws, sessionId, parsed);
         break;
+      }
+
+      case 'fileUploadChunk': {
+        const parsed = parseControlMessage(fileUploadChunkSchema, data, sessionId, eventType);
+        if (!parsed) {
+          sendInvalidResponse(ws, requestType);
+          return;
+        }
+        await handleFileUploadChunk(ws, sessionId, parsed);
+        break;
+      }
 
       case 'fileList':
         await handleFileList(ws, sessionId, requestType);
         break;
 
       case 'browseDir':
-        await handleBrowseDir(ws, eventData, requestType);
-        break;
-
-      case 'getThumbnail':
-        await handleGetThumbnail(ws, eventData, requestType);
-        break;
-
-      case 'updateClip':
-      case 'event': {
-        const innerEvent = eventData.event || eventData;
-        const innerType = innerEvent.type || '';
-        const innerData = innerEvent.data || {};
-
-        const mappedType = mapEventType(innerType);
-
-        const normalizedData = {
-          ...innerData,
-          type: mappedType,
-        };
-
-        handleMouseEvents(mappedType, normalizedData, page, ws, sessionId, requestType);
+      case 'getThumbnail': {
+        // viewer 发 {type,data:{path}}，老客户端把 path 放顶层，两种都认
+        const parsed = parseControlMessage(browseDirSchema, eventData, sessionId, eventType);
+        if (!parsed) {
+          sendResponse(ws, requestType, { success: false, error: 'Access denied: path not allowed' });
+          return;
+        }
+        const requestedPath = parsed.path ?? parsed.data?.path;
+        if (!requestedPath) {
+          // browseDir 缺 path 时沿用原来的默认根目录 '/'；getThumbnail 缺 path 没法读文件
+          if (eventType === 'browseDir') {
+            await handleBrowseDir(ws, '/', requestType);
+            return;
+          }
+          sendResponse(ws, requestType, { success: false, error: 'Missing path' });
+          return;
+        }
+        if (eventType === 'browseDir') {
+          await handleBrowseDir(ws, requestedPath, requestType);
+        } else {
+          await handleGetThumbnail(ws, requestedPath, requestType);
+        }
         break;
       }
 
-      case 'paste':
-        // data 缺失时回退传整个 eventData，兼容旧客户端顶层字段 {type:'paste',text:'...'}
-        await handlePaste(ws, sessionId, data ?? eventData, requestType);
-        break;
+      case 'updateClip':
+      case 'event': {
+        const innerEvent = eventData.event ?? eventData;
+        const innerResult = wrappedEventSchema.safeParse(innerEvent);
+        if (!innerResult.success) {
+          logger.debug(`Ignoring malformed wrapped event from session ${sessionId}`);
+          return;
+        }
+        const innerType = innerResult.data.type;
+        const innerData = innerResult.data.data ?? {};
+        const mappedType = mapEventType(innerType);
 
-      case 'fileInjectInBrowser':
-        await handleFileInjectInBrowser(ws, sessionId, data);
-        break;
+        if (WRAPPED_MOUSE_TYPES.has(innerType) || WRAPPED_KEY_TYPES.has(innerType)) {
+          const hotResult = (WRAPPED_KEY_TYPES.has(innerType) ? keyDataSchema : mouseDataSchema).safeParse(innerData);
+          if (!hotResult.success) {
+            logger.debug(
+              `Ignoring invalid hot event '${innerType}' from session ${sessionId}: ${hotResult.error.issues[0]?.message}`
+            );
+            return;
+          }
+          handleMouseEvents(mappedType, isRecord(innerData) ? innerData : {}, page, ws, sessionId, requestType);
+          return;
+        }
 
-      case 'injectFile':
-        await handleInjectFile(ws, sessionId, eventData, page);
-        break;
+        if (innerType === 'input') {
+          // 热路径与控制类的折中：输入法上屏也会高频发，失败同样忽略，但保留 warn 级别便于排查
+          const parsed = parseControlMessage(inputMessageSchema, innerData, sessionId, 'input');
+          if (!parsed) {
+            sendInvalidResponse(ws, requestType);
+            return;
+          }
+          handleMouseEvents(mappedType, parsed, page, ws, sessionId, requestType);
+          return;
+        }
 
-      case 'tab':
-        await handleTabAction(ws, sessionId, page, eventData, requestType);
+        if (innerType === 'updateClip') {
+          const clipResult = clipShapeInputSchema.safeParse(innerData);
+          if (!clipResult.success) {
+            logger.warn(
+              `Ignoring invalid updateClip from session ${sessionId}: ${clipResult.error.issues[0]?.message}`
+            );
+            return;
+          }
+          // 沿用原有行为：updateClip 不改 session config，也不回响应
+          return;
+        }
+
+        // init / touch* 等没有处理逻辑的内层类型：照旧交给 handleMouseEvents 走它的 default 分支
+        handleMouseEvents(mappedType, isRecord(innerData) ? innerData : {}, page, ws, sessionId, requestType);
+        return;
+      }
+
+      case 'paste': {
+        const parsed = parseControlMessage(pasteMessageSchema, eventData, sessionId, eventType);
+        if (!parsed) {
+          sendInvalidResponse(ws, requestType);
+          return;
+        }
+        // data 缺失时回退传整个消息，兼容旧客户端顶层字段 {type:'paste',text:'...'}
+        await handlePaste(ws, sessionId, parsed.data ?? parsed, requestType);
         break;
+      }
+
+      case 'fileInjectInBrowser': {
+        const parsed = parseControlMessage(fileInjectInBrowserSchema, data, sessionId, eventType);
+        if (!parsed) {
+          sendInvalidResponse(ws, requestType);
+          return;
+        }
+        await handleFileInjectInBrowser(ws, sessionId, parsed);
+        break;
+      }
+
+      case 'injectFile': {
+        const parsed = parseControlMessage(injectFileSchema, eventData, sessionId, eventType);
+        if (!parsed) {
+          sendNotification(ws, 'injectResult', { success: false, error: 'Invalid fileId' });
+          return;
+        }
+        await handleInjectFile(ws, sessionId, parsed.fileId, parsed.selector ?? 'input[type="file"]', page);
+        break;
+      }
+
+      case 'tab': {
+        // action / tabId 可能在顶层，也可能在 data 里
+        const top = tabMessageSchema.safeParse(eventData);
+        const nested = eventData.data === undefined ? top : tabMessageSchema.safeParse(eventData.data);
+        if (!top.success || !nested.success) {
+          const failed = top.success ? nested : top;
+          logger.warn(`Ignoring invalid 'tab' message from session ${sessionId}: ${failed.error?.issues[0]?.message}`);
+          return;
+        }
+        const tabData: TabActionData = {
+          action: top.data.action ?? nested.data.action,
+          tabId: top.data.tabId ?? nested.data.tabId,
+        };
+        await handleTabAction(ws, sessionId, page, tabData, requestType);
+        break;
+      }
 
       case 'page.goto':
-      case 'navigate':
-        await handleNavigate(ws, sessionId, page, data, requestType);
+      case 'navigate': {
+        const parsed = parseControlMessage(navigateMessageSchema, data, sessionId, eventType);
+        if (!parsed) {
+          sendInvalidResponse(ws, requestType);
+          return;
+        }
+        await handleNavigate(ws, sessionId, page, parsed, requestType);
         break;
+      }
 
       case 'goBack':
         await handleGoBack(ws, page, requestType);
@@ -258,19 +414,6 @@ async function handleIncomingEventMessage(ws: WebSocket, message: RawData): Prom
       case 'reload':
         await handleReload(ws, page, requestType);
         break;
-
-      case 'mousemove':
-      case 'mousedown':
-      case 'mouseup':
-      case 'click':
-      case 'wheel':
-      case 'mousewheel': // 部分客户端（VOT 面板等）发 mousewheel 而非 wheel，缺此别名会掉进 default 被拒
-      case 'keydown':
-      case 'keyup': {
-        const mappedType = mapRawEventType(eventType);
-        handleMouseEvents(mappedType, data || {}, page, ws, sessionId, requestType);
-        break;
-      }
 
       default:
         logger.warn(`Unhandled event type received: ${eventType}`);
@@ -292,6 +435,37 @@ async function handleIncomingEventMessage(ws: WebSocket, message: RawData): Prom
       handlePageCloseOrCrash(ws, sessionId, 'browser_closed');
     }
   }
+}
+
+const RAW_MOUSE_TYPES = new Set(['mousemove', 'mousedown', 'mouseup', 'click', 'wheel', 'mousewheel']);
+const RAW_KEY_TYPES = new Set(['keydown', 'keyup']);
+const WRAPPED_MOUSE_TYPES = new Set([
+  'mousedown',
+  'mousemove',
+  'mouseup',
+  'click',
+  'wheel',
+  'mousewheel',
+  'contextmenu',
+]);
+const WRAPPED_KEY_TYPES = new Set(['keydown', 'keyup']);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** 控制类消息：校验失败返回 null 并记 warn，由调用方决定怎么回错 */
+function parseControlMessage<T>(schema: z.ZodType<T>, input: unknown, sessionId: string, eventType: string): T | null {
+  const result = schema.safeParse(input);
+  if (!result.success) {
+    logger.warn(`Ignoring invalid '${eventType}' message from session ${sessionId}: ${formatZodIssues(result.error)}`);
+    return null;
+  }
+  return result.data;
+}
+
+function sendInvalidResponse(ws: WebSocket, requestType: string): void {
+  sendResponse(ws, requestType, { success: false, error: 'Invalid message' });
 }
 
 function cleanupEventConnection(ws: WebSocket): void {

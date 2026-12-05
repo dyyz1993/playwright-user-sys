@@ -186,10 +186,15 @@ export const serviceImplementation = {
         return;
       }
 
-      logger.warn(
+      // 真回收到了才用 warn；一个都没回收是常态（管理端每条过载心跳都会问一次），用 info
+      const summary =
         `提前回收空闲会话 (空闲阈值: ${result.effectiveMinIdleMs}ms, 请求阈值: ${min_idle_ms}ms, 最多: ${max_count}个, ` +
-          `已回收: [${result.reclaimed.join(', ')}], 跳过: ${result.skipped})`
-      );
+        `已回收: [${result.reclaimed.join(', ')}], 跳过: ${result.skipped})`;
+      if (result.reclaimed.length > 0) {
+        logger.warn(summary);
+      } else {
+        logger.info(summary);
+      }
       callback(null, {
         reclaimed_session_ids: result.reclaimed,
         skipped: result.skipped,

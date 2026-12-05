@@ -67,7 +67,8 @@ export async function reclaimIdleSessionsOnMachine(
   const triggerLabel = options.trigger === 'capacity' ? '并发槽已满' : '机器持续过载';
 
   if (reclaimedSessionIds.length === 0) {
-    logger.warn(
+    // info 而不是 warn：机器持续过载时每条心跳都会走到这里（30 秒一次），没有可回收的本身不是异常
+    logger.info(
       `资源紧张时没有可回收的空闲会话 (${machineId}, 触发: ${triggerLabel}, 空闲阈值 ${minIdleMs}ms, 最多 ${options.maxCount} 个, 跳过 ${skipped} 个)`
     );
     return { machineId, reclaimedSessionIds, skipped };

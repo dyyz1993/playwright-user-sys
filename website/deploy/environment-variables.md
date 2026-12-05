@@ -14,6 +14,7 @@
 | `SESSION_TIMEOUT` | **目前不生效**：manager 侧只解析并写进配置（秒），没有任何代码读取它。想调整会话回收，用 machine 侧的 `SESSION_ACTIVITY_TIMEOUT` / `DISCONNECTION_TIMEOUT`（见下） | 否 | `60` |
 | `CORS_ORIGINS` | 允许的 CORS 来源，逗号分隔，空项忽略。未设置时：生产环境不放行任何来源，其它环境为 `http://localhost:3000`、`http://localhost:5173` | 否 | - |
 | `HTTPS` | 是否启用 HSTS，只认 `true` / `false`，且只在 `NODE_ENV=production` 时生效 | 否 | `false` |
+| `WEBHOOK_ALLOW_PRIVATE_NETWORKS` | 是否允许 webhook 发往内网 / 回环 / 链路本地 / 云元数据地址，只认 `true` / `false`。默认拦截（防 SSRF）；只有 webhook 消费者部署在内网时才设为 `true` | 否 | `false` |
 
 ## Database 数据库配置
 
@@ -155,6 +156,8 @@ PROXY_PORT=8081
 LOG_LEVEL=info
 # CORS_ORIGINS=https://app.example.com,https://admin.example.com
 # HTTPS=true
+# webhook 消费者在内网时才打开（默认只允许发往公网地址）
+# WEBHOOK_ALLOW_PRIVATE_NETWORKS=true
 
 # ============ Demo ============
 DEMO_ENABLED=true

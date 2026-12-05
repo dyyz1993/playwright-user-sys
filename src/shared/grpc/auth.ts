@@ -6,7 +6,6 @@ export const GRPC_AUTH_METADATA_KEY = 'x-grpc-auth';
 /** 低于这个长度的密钥不阻止启动，只告警：太短的密钥容易被暴力猜出 */
 export const GRPC_AUTH_SECRET_MIN_LENGTH = 16;
 
-/** 判断是否在调用处读取；返回 undefined 表示未配置鉴权（行为与加鉴权之前完全一致） */
 /**
  * 时间安全比较：先各自 sha256 再 timingSafeEqual，比较耗时只与固定摘要长度有关，
  * 不会通过响应时间泄漏密钥长度或首个不同字符的位置。

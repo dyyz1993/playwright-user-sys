@@ -276,6 +276,9 @@ export class ConnectionMessageHandler {
           break;
 
         case 'closed':
+          const closeReason = status.reason;
+          const isReclaimed = closeReason !== undefined && RECLAIM_REASONS.includes(closeReason);
+
           // 任意终态都已是结算完毕的会话：不再重复扣费，也不重复递减机器实例计数
           if (
             session.status === SessionStatus.DISCONNECTED ||
@@ -283,12 +286,24 @@ export class ConnectionMessageHandler {
             session.status === SessionStatus.EXPIRED ||
             session.status === SessionStatus.COMPLETED
           ) {
+            // 例外：刚被回收的会话。机器端回收时会关浏览器，客户端连接先断，disconnected 可能先到一步
+            // （apiKey 直连路径上是管理端自己结算的）。带回收原因的 closed 说明它其实是被回收的：
+            // 改记为 expired + 原因并补发 session.expired；计费和实例计数保持断开结算时的值
+            if (session.status === SessionStatus.DISCONNECTED && isReclaimed) {
+              const reclaimed = await SessionModel.markReclaimedAfterDisconnect(session_id, closeReason);
+              if (reclaimed) {
+                await createWebhookEvent(session.user_id, WebhookEventType.SESSION_EXPIRED, {
+                  session_id,
+                  duration: reclaimed.duration ?? 0,
+                  expired_at: new Date(),
+                  reason: closeReason,
+                });
+                logger.info(`会话断开后确认是被回收的（${closeReason}），已改记为过期 (${session_id})`);
+              }
+            }
             logger.info(`会话已是终态，跳过重复处理 (${session_id}), 当前状态: ${session.status}`);
             break;
           }
-
-          const closeReason = status.reason;
-          const isReclaimed = closeReason !== undefined && RECLAIM_REASONS.includes(closeReason);
 
           if (session.status === SessionStatus.CREATED && !isReclaimed) {
             // 从未接入过就关闭：与管理端巡检保持同一结果（expired + session.expired）。

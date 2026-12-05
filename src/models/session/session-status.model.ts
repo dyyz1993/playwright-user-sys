@@ -203,6 +203,21 @@ export const statusMethods = {
   },
 
   /**
+   * 会话刚被按「客户端断开」结算（disconnected），随后机器端报告它其实是被回收的（closed + 回收原因）：
+   * 机器端回收时会关浏览器，客户端连接会先断，disconnected 可能先到一步（端到端实测）。
+   * 这里只把结果改成「已过期 + 原因」，计费、时长、机器实例计数都保持断开结算时的值（那一步已经做过）。
+   * 只对 status = disconnected 的行生效：返回更新后的会话；已被别的流程改走或不存在时返回 null。
+   */
+  async markReclaimedAfterDisconnect(id: string, reason: string): Promise<Session | null> {
+    const updateResult = await db('sessions')
+      .where({ id, status: SessionStatus.DISCONNECTED })
+      .update({ status: SessionStatus.EXPIRED, error_message: reason, updated_at: new Date() });
+
+    const rowsAffected = Array.isArray(updateResult) ? updateResult[0] : updateResult;
+    return rowsAffected > 0 ? crudMethods.findById(id) : null;
+  },
+
+  /**
    * @param reason 过期原因（如 resource_pressure / connect_timeout）。传了才写 error_message，
    *   给用户 / 管理员看「为什么过期」；不传时行为与之前完全一致
    */

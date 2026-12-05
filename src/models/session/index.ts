@@ -19,6 +19,7 @@ class SessionModel {
   static markConnected = statusMethods.markConnected;
   static markDisconnected = statusMethods.markDisconnected;
   static markExpired = statusMethods.markExpired;
+  static markReclaimedAfterDisconnect = statusMethods.markReclaimedAfterDisconnect;
   static markError = statusMethods.markError;
   static checkExpiredSessions = statusMethods.checkExpiredSessions;
 

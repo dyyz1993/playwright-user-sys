@@ -13,6 +13,32 @@ export interface ConnectionState {
 }
 
 /**
+ * 正在被机器端回收（空闲超时 / 资源紧张）而关闭的会话及其原因。
+ * 放在模块级 WeakMap 而不是加到 state 上：closeBrowser 和 handleDisconnection 要共用这一份判断，又不改 state 的形状。
+ * 键是 state.sessions 这个 Map 而不是 state 本身：线上的 BrowserService.getState() 每次调用都返回一个新的对象字面量
+ * （共用同一批 Map），拿 state 当键的话登记和查询永远对不上（端到端实测踩过）。
+ */
+const reclaimReasons = new WeakMap<ConnectionState['sessions'], Map<string, SessionCloseReason>>();
+
+/** 登记一次带原因的关闭。必须在关闭开始前调用：proxy 的 socket close 回调在 browser.close() 期间就会跑 */
+export function setReclaimReason(state: ConnectionState, sessionId: string, reason: SessionCloseReason): void {
+  let reasons = reclaimReasons.get(state.sessions);
+  if (!reasons) {
+    reasons = new Map();
+    reclaimReasons.set(state.sessions, reasons);
+  }
+  reasons.set(sessionId, reason);
+}
+
+export function clearReclaimReason(state: ConnectionState, sessionId: string): void {
+  reclaimReasons.get(state.sessions)?.delete(sessionId);
+}
+
+export function getReclaimReason(state: ConnectionState, sessionId: string): SessionCloseReason | undefined {
+  return reclaimReasons.get(state.sessions)?.get(sessionId);
+}
+
+/**
  * 清除会话的"等待客户端接入"超时定时器（如有）
  */
 export function clearConnectTimer(state: ConnectionState, sessionId: string): void {
@@ -102,6 +128,15 @@ export function handleDisconnection(
   sessionId: string,
   closeBrowserFn: (sessionId: string) => Promise<boolean>
 ): void {
+  // 机器端自己回收会话（空闲超时 / 资源紧张）时浏览器被关，还连着的客户端连接会跟着断：这不是「用户断开」。
+  // 不上报 disconnected、也不起断连定时器，让随后带原因的 closed 成为这次关闭唯一的状态上报。
+  // 否则管理端先收到 disconnected 就按终态结算了，带原因的 closed 会被跳过，回收原因丢失（端到端实测）
+  const reclaimReason = getReclaimReason(state, sessionId);
+  if (reclaimReason) {
+    logger.info(`客户端连接随会话回收一起断开，不按用户断开处理 (sessionId: ${sessionId}, 原因: ${reclaimReason})`);
+    return;
+  }
+
   logger.info(`开始处理用户断开连接 (sessionId: ${sessionId})`);
   if (state.disconnectionTimers.has(sessionId)) {
     logger.warn(`断开连接处理已在进行中 (sessionId: ${sessionId})`);

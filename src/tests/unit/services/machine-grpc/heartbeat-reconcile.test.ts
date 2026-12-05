@@ -11,6 +11,7 @@ const mockSessionFindById = vi.fn();
 const mockSessionUpdate = vi.fn().mockResolvedValue(undefined);
 const mockMarkDisconnected = vi.fn().mockResolvedValue(undefined);
 const mockMarkExpired = vi.fn();
+const mockMarkReclaimedAfterDisconnect = vi.fn();
 const mockReconcileMachineSessions = vi.fn().mockResolvedValue(0);
 const mockCreateWebhookEvent = vi.fn().mockResolvedValue(undefined);
 const mockUpdateMachineStatus = vi.fn();
@@ -31,6 +32,7 @@ vi.mock('../../../../models/session/index.js', () => ({
     update: mockSessionUpdate,
     markDisconnected: mockMarkDisconnected,
     markExpired: mockMarkExpired,
+    markReclaimedAfterDisconnect: mockMarkReclaimedAfterDisconnect,
   },
 }));
 
@@ -81,6 +83,7 @@ describe('ConnectionMessageHandler - heartbeat reconcile', () => {
     mockSessionUpdate.mockResolvedValue(undefined);
     mockMarkDisconnected.mockResolvedValue(undefined);
     mockMarkExpired.mockResolvedValue({ id: 'sess-1', status: SessionStatus.EXPIRED, duration: 60 });
+    mockMarkReclaimedAfterDisconnect.mockResolvedValue(null);
     mockReconcileMachineSessions.mockResolvedValue(0);
     mockCreateWebhookEvent.mockResolvedValue(undefined);
     mockHandleHeartbeatOverload.mockReset();
@@ -296,6 +299,71 @@ describe('ConnectionMessageHandler - heartbeat reconcile', () => {
       expect(mockMarkExpired).not.toHaveBeenCalled();
       expect(mockMarkDisconnected).not.toHaveBeenCalled();
       expect(mockMachineDecrement).not.toHaveBeenCalled();
+      expect(mockCreateWebhookEvent).not.toHaveBeenCalled();
+    });
+
+    it.each(['idle_timeout', 'resource_pressure'])(
+      'HR-15: 会话已是 disconnected（关浏览器时客户端连接先断，端到端实测）+ reason=%s → 改记为过期并补发 session.expired，不重复结算',
+      async (reason) => {
+        mockSessionFindById.mockResolvedValue(session(SessionStatus.DISCONNECTED));
+        mockMarkReclaimedAfterDisconnect.mockResolvedValue({
+          id: 'sess-1',
+          status: SessionStatus.EXPIRED,
+          duration: 40,
+        });
+
+        await handler.handle('machine-1', {
+          session_status: { session_id: 'sess-1', status: 'closed', duration: 5, reason },
+        });
+
+        expect(mockMarkReclaimedAfterDisconnect).toHaveBeenCalledWith('sess-1', reason);
+        // 断开那一步已经结算过：不能再走 markExpired / markDisconnected，也不能再动实例计数
+        expect(mockMarkExpired).not.toHaveBeenCalled();
+        expect(mockMarkDisconnected).not.toHaveBeenCalled();
+        expect(mockMachineDecrement).not.toHaveBeenCalled();
+        expect(webhookTypes()).toEqual([WebhookEventType.SESSION_EXPIRED]);
+        expect(mockCreateWebhookEvent).toHaveBeenCalledWith(1, WebhookEventType.SESSION_EXPIRED, {
+          session_id: 'sess-1',
+          duration: 40,
+          expired_at: expect.any(Date),
+          reason,
+        });
+      }
+    );
+
+    it('HR-16: disconnected + reason，但改记时行已被别的流程改走（返回 null）→ 不发事件', async () => {
+      mockSessionFindById.mockResolvedValue(session(SessionStatus.DISCONNECTED));
+      mockMarkReclaimedAfterDisconnect.mockResolvedValue(null);
+
+      await handler.handle('machine-1', {
+        session_status: { session_id: 'sess-1', status: 'closed', duration: 5, reason: 'idle_timeout' },
+      });
+
+      expect(mockCreateWebhookEvent).not.toHaveBeenCalled();
+      expect(mockMarkExpired).not.toHaveBeenCalled();
+    });
+
+    it.each([SessionStatus.ERROR, SessionStatus.COMPLETED])(
+      'HR-17: 终态 %s + reason=idle_timeout → 仍跳过（只有 disconnected 才改记）',
+      async (status) => {
+        mockSessionFindById.mockResolvedValue(session(status));
+
+        await handler.handle('machine-1', {
+          session_status: { session_id: 'sess-1', status: 'closed', duration: 5, reason: 'idle_timeout' },
+        });
+
+        expect(mockMarkReclaimedAfterDisconnect).not.toHaveBeenCalled();
+        expect(mockMarkExpired).not.toHaveBeenCalled();
+        expect(mockCreateWebhookEvent).not.toHaveBeenCalled();
+      }
+    );
+
+    it('HR-18: disconnected + 不带 reason 的 closed → 跳过，不改记', async () => {
+      mockSessionFindById.mockResolvedValue(session(SessionStatus.DISCONNECTED));
+
+      await handler.handle('machine-1', { session_status: { session_id: 'sess-1', status: 'closed', duration: 60 } });
+
+      expect(mockMarkReclaimedAfterDisconnect).not.toHaveBeenCalled();
       expect(mockCreateWebhookEvent).not.toHaveBeenCalled();
     });
 

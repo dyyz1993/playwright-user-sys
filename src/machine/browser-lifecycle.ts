@@ -13,7 +13,12 @@ import {
   handleTargetChangeHandler,
   createDisconnectHandler,
 } from './browser-target-handlers.js';
-import { scheduleConnectTimeout, clearConnectTimer } from './browser-connection.js';
+import {
+  scheduleConnectTimeout,
+  clearConnectTimer,
+  setReclaimReason,
+  clearReclaimReason,
+} from './browser-connection.js';
 import type { ConnectionState } from './browser-connection.js';
 import { convertPuppeteerOptions as convertPuppeteerOptionsFn } from './session_handlers/puppeteer-config.js';
 import { CLIPBOARD_INTERCEPTOR_SCRIPT } from './session_handlers/clipboard-constants.js';
@@ -468,7 +473,11 @@ export function closeBrowser(state: LifecycleState, sessionId: string, reason?: 
     return inFlight;
   }
 
-  // 先登记再执行：关闭逻辑放到下一个微任务里，保证它开始跑之前 Map 里已经有记录
+  // 先登记再执行：关闭逻辑放到下一个微任务里，保证它开始跑之前 Map 里已经有记录。
+  // 回收原因同理：browser.close() 期间客户端 socket 就会断，那时 handleDisconnection 必须已经查得到
+  if (reason) {
+    setReclaimReason(state, sessionId, reason);
+  }
   const closing = (async () => {
     await Promise.resolve();
     try {
@@ -476,6 +485,7 @@ export function closeBrowser(state: LifecycleState, sessionId: string, reason?: 
     } finally {
       // 无论成功、失败还是抛错都摘掉在途标记；之后再调用走「会话不存在 → false」
       state.closingSessions.delete(sessionId);
+      clearReclaimReason(state, sessionId);
     }
   })();
   state.closingSessions.set(sessionId, closing);

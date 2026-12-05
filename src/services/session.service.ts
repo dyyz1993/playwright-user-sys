@@ -131,6 +131,36 @@ export async function releaseSession(options: ReleaseSessionOptions): Promise<Re
 const SESSION_COST = 1;
 
 /**
+ * 创建会话失败时退回预扣的点数。
+ * 调用方拿到的是错误、拿不到可用会话，这 1 点不能收。退款失败只记日志：
+ * 不能让它盖掉原始的启动错误。
+ */
+async function refundPreDeductedCredits(sessionId: string, userId: number): Promise<void> {
+  try {
+    await db.transaction(async (trx) => {
+      await trx('users').where({ id: userId }).increment('credits', SESSION_COST);
+      await trx('sessions').where({ id: sessionId }).update({ credits_used: 0 });
+      const userAfterRefund = await trx('users').where({ id: userId }).first();
+
+      const now = new Date();
+      await trx('credit_history').insert({
+        user_id: userId,
+        amount: SESSION_COST,
+        action: 'refund',
+        balance_after: userAfterRefund!.credits,
+        description: `Session launch failed refund: ${sessionId.substring(0, 8)}...`,
+        metadata: JSON.stringify({ type: 'launch_failed_refund', session_id: sessionId }),
+        created_at: now,
+        updated_at: now,
+      });
+    });
+    logger.info(`已退回启动失败会话的预扣点数 (sessionId: ${sessionId}, ${SESSION_COST} 点)`);
+  } catch (refundError: unknown) {
+    logger.error(`退回预扣点数失败 (sessionId: ${sessionId}):`, refundError);
+  }
+}
+
+/**
  * 创建浏览器会话的核心服务
  * 从controller抽离出来，供API和WebSocket直连两种方式共同使用
  * @param userId 用户ID
@@ -312,6 +342,10 @@ export async function createBrowserSession(
       machineBreaker.recordLaunchFailure(machineId, error);
     }
     const errMsg = error instanceof Error ? error.message : String(error);
+    // 调用方拿不到可用会话，预扣的点数要退回去（Demo 会话没有预扣）
+    if (!isDemo) {
+      await refundPreDeductedCredits(sessionId, userId);
+    }
     const errorCode = (error as { code?: string }).code;
     if (
       errorCode === 'SHARED_SESSION_EXISTS' ||

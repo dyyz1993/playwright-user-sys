@@ -185,6 +185,132 @@ describe('markDisconnected - status: ERROR 结算模式', () => {
   });
 });
 
+/**
+ * 结算时已记录的消耗只增不减（issue #88）
+ *
+ * 点数监控按会话墙钟把 duration / credits_used 记在会话行上；客户端断开时机器上报的却是
+ * "客户端累计附着时长"。以前 markDisconnected 直接用后者覆盖，值被改小，客户端在保活期内
+ * 重连后监控按墙钟把差额再扣一遍 —— 同一段时间收两次钱。
+ */
+describe('markDisconnected - 已记录的消耗只增不减', () => {
+  let userId: number;
+  let machineId: string;
+
+  beforeAll(async () => {
+    await initDatabase();
+  });
+
+  beforeEach(async () => {
+    await clearAllTables();
+
+    const user = await UserModel.create({
+      username: `max_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+      password: await hashPassword('password123'),
+      role: UserRole.USER,
+      status: UserStatus.ACTIVE,
+      credits: 100,
+    });
+    if (!user) {
+      throw new Error('Failed to create test user');
+    }
+    userId = user.id;
+
+    machineId = `machine-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const machine = await MachineModel.register({
+      id: machineId,
+      hostname: 'test-machine',
+      ip: '127.0.0.1',
+      grpcPort: 50051,
+      proxyPort: 8080,
+      maxInstances: 10,
+    });
+    if (!machine) {
+      throw new Error('Failed to create test machine');
+    }
+  });
+
+  async function createSession(port: number): Promise<NonNullable<Awaited<ReturnType<typeof SessionModel.create>>>> {
+    const session = await SessionModel.create({ user_id: userId, machine_id: machineId, port });
+    if (!session) {
+      throw new Error('Failed to create session');
+    }
+    return session;
+  }
+
+  /** 模拟点数监控已经按墙钟记过账：会话行记 (duration, credits)，用户余额相应扣减 */
+  async function markBilledByMonitor(sessionId: string, duration: number, credits: number): Promise<void> {
+    await db('sessions').where({ id: sessionId }).update({ duration, credits_used: credits });
+    await db('users').where({ id: userId }).decrement('credits', credits);
+  }
+
+  it('上报时长短于已记录时长：保留已记录值，不扣点、不写流水', async () => {
+    const session = await createSession(30001);
+    await SessionModel.markConnected(session.id);
+    await markBilledByMonitor(session.id, 200, 4);
+
+    const updated = await SessionModel.markDisconnected(session.id, 24);
+
+    expect(updated!.status).toBe(SessionStatus.DISCONNECTED);
+    expect(updated!.duration).toBe(200);
+    expect(updated!.credits_used).toBe(4);
+    expect((await UserModel.findById(userId))!.credits).toBe(96);
+    expect(await db('credit_history').where({ user_id: userId })).toHaveLength(0);
+  });
+
+  it('ERROR 结算同样保留已记录值', async () => {
+    const session = await createSession(30002);
+    await markBilledByMonitor(session.id, 200, 4);
+
+    const updated = await SessionModel.markDisconnected(session.id, 30, { status: SessionStatus.ERROR, error: REASON });
+
+    expect(updated!.status).toBe(SessionStatus.ERROR);
+    expect(updated!.duration).toBe(200);
+    expect(updated!.credits_used).toBe(4);
+    expect((await UserModel.findById(userId))!.credits).toBe(96);
+  });
+
+  it('上报时长长于已记录时长：采用上报值，只补扣差额', async () => {
+    const session = await createSession(30001);
+    await markBilledByMonitor(session.id, 200, 4);
+
+    const updated = await SessionModel.markDisconnected(session.id, 260);
+
+    expect(updated!.duration).toBe(260);
+    expect(updated!.credits_used).toBe(5);
+    expect((await UserModel.findById(userId))!.credits).toBe(95);
+    const history = await db('credit_history').where({ user_id: userId });
+    expect(history).toHaveLength(1);
+    expect(Number(history[0].amount)).toBe(1);
+  });
+
+  it('断开 → 重连 → 再断开：两次结算加起来只收墙钟对应的点数', async () => {
+    const session = await createSession(30001);
+    await SessionModel.markConnected(session.id);
+    await markBilledByMonitor(session.id, 245, 5);
+
+    // 第一次断开：机器上报 24 秒
+    await SessionModel.markDisconnected(session.id, 24);
+    // 保活期内重连，状态回到 connected；第二次断开：机器上报 26 秒
+    await SessionModel.markConnected(session.id);
+    const updated = await SessionModel.markDisconnected(session.id, 26);
+
+    expect(updated!.status).toBe(SessionStatus.DISCONNECTED);
+    expect(updated!.credits_used).toBe(5);
+    expect((await UserModel.findById(userId))!.credits).toBe(95);
+    expect(await db('credit_history').where({ user_id: userId })).toHaveLength(0);
+  });
+
+  it('会话行没有已记录时长时，行为与以前一致（采用上报值）', async () => {
+    const session = await createSession(30001);
+
+    const updated = await SessionModel.markDisconnected(session.id, 130);
+
+    expect(updated!.duration).toBe(130);
+    expect(updated!.credits_used).toBe(3);
+    expect((await UserModel.findById(userId))!.credits).toBe(97);
+  });
+});
+
 describe('handleMachineOfflineSessions（DB 级）', () => {
   let userId: number;
   let machineId: string;

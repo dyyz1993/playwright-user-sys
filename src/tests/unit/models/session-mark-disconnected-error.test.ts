@@ -230,7 +230,7 @@ describe('handleMachineOfflineSessions（DB 级）', () => {
     const creditsBefore = (await UserModel.findById(userId))!.credits;
     expect(creditsBefore).toBe(99);
 
-    const count = await handleMachineOfflineSessions(machineId, REASON);
+    const count = await handleMachineOfflineSessions(machineId, REASON, { force: true });
 
     expect(count).toBe(2);
     for (const id of [created.id, connected.id]) {
@@ -255,7 +255,7 @@ describe('handleMachineOfflineSessions（DB 级）', () => {
 
     // 再次触发（幂等）：没有新的结算、没有新的扣点
     vi.mocked((await import('../../../utils/webhook.js')).createWebhookEvent).mockClear();
-    expect(await handleMachineOfflineSessions(machineId, REASON)).toBe(0);
+    expect(await handleMachineOfflineSessions(machineId, REASON, { force: true })).toBe(0);
     expect((await UserModel.findById(userId))!.credits).toBe(99 - 4);
     expect((await db('credit_history').where({ user_id: userId })).length).toBe(2);
     expect(vi.mocked((await import('../../../utils/webhook.js')).createWebhookEvent)).not.toHaveBeenCalled();
@@ -267,7 +267,7 @@ describe('handleMachineOfflineSessions（DB 级）', () => {
     await setStartTime(first.id, TWO_BILLING_MINUTES_AGO());
     await setStartTime(second.id, TWO_BILLING_MINUTES_AGO());
 
-    await handleMachineOfflineSessions(machineId, REASON);
+    await handleMachineOfflineSessions(machineId, REASON, { force: true });
 
     const { createWebhookEvent } = await import('../../../utils/webhook.js');
     expect(

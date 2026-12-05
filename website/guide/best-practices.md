@@ -75,22 +75,23 @@ async function safeSessionWork(apiKey: string) {
 }
 ```
 
-### 1.3 自动释放超时会话
+### 1.3 让用完的会话及时结束
 
-配置 `INSTANCE_TIMEOUT` 环境变量：
+`create` 没有「单个会话最长存活时间」之类的参数（传 `timeout` 会返回 400），会话按持续时长计费，挂在那里不操作也在计费。所以：
 
-```bash
-# .env
-INSTANCE_TIMEOUT=120000  # 2 分钟无活动自动释放
-```
+- **用完就 `release`**（见 1.2 的 `finally`），不要等服务端回收
+- 客户端连续 `SESSION_ACTIVITY_TIMEOUT`（默认 30 分钟）没有发来任何 CDP 数据消息，服务端会回收浏览器，会话变成 `expired`。只维持 WebSocket 心跳（回 pong）不算在用
+- 资源紧张时，空闲超过 `SESSION_IDLE_RECLAIM_MIN_MS`（默认 5 分钟）的会话可能被提前回收，空闲最久的先来；这段时间里发过消息的会话不会被回收
 
-程序化设置：
+确实要长时间空闲又不想被回收的话，定期发一条真正的 CDP 指令。Playwright：
 
 ```typescript
-const session = await client.sessions.create({
-  timeout: 120000, // 毫秒
-});
+const cdp = await page.context().newCDPSession(page);
+// 间隔要比服务端的 SESSION_ACTIVITY_TIMEOUT 短
+setInterval(() => cdp.send('Runtime.evaluate', { expression: 'void 0' }).catch(() => {}), 60_000);
 ```
+
+会话被回收后（收到 `session.expired` webhook，`reason` 是 `idle_timeout` / `resource_pressure`），拿旧的 `sessionId` 重连会得到 410，要重新创建会话。
 
 ### 1.4 批量操作
 
@@ -499,8 +500,14 @@ async function createSessionWithRetry(client: Client) {
       try {
         return await client.sessions.create();
       } catch (error: any) {
+        // 503 = 所有机器并发已满 / 都过载 / 都在熔断冷却：暂时不可用，
+        // 按服务端给的 Retry-After 等待（SDK 会把它放在 error.retryAfterSeconds，缺省 30 秒）
+        if (error.status === 503) {
+          await new Promise((resolve) => setTimeout(resolve, (error.retryAfterSeconds ?? 30) * 1000));
+        }
+
         // 不可重试的错误，直接抛出
-        if (error.message.includes('MAX_SESSIONS_REACHED')) {
+        if (error.message.includes('Session limit reached')) {
           bail(error);
           return;
         }

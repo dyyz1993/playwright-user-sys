@@ -103,6 +103,11 @@ export async function createSession(request: FastifyRequest, reply: FastifyReply
         return sendError(reply, errMsg, 400);
       }
 
+      // 所有机器都在启动失败熔断冷却：是暂时不可用而不是服务器出错，带上可重试时间回 503
+      if (errMsg.includes('所有机器都在启动失败熔断冷却中')) {
+        return sendError(reply, errMsg, 503);
+      }
+
       return sendError(reply, '启动浏览器实例失败: ' + errMsg, 500);
     }
   } catch (error: unknown) {

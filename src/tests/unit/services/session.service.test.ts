@@ -15,6 +15,16 @@ const mockConnectionManager = {
   closeBrowser: vi.fn(),
 };
 
+// Shared mock for 启动失败熔断器 - 验证 createBrowserSession 会按启动结果记账
+const mockMachineBreaker = {
+  recordLaunchSuccess: vi.fn(),
+  recordLaunchFailure: vi.fn(),
+};
+
+vi.mock('../../../services/machine-circuit-breaker.service.js', () => ({
+  machineBreaker: mockMachineBreaker,
+}));
+
 vi.mock('uuid', () => ({
   v4: vi.fn().mockReturnValue('session-001'),
 }));
@@ -211,6 +221,9 @@ describe('SessionService', () => {
       })
     );
     expect(createWebhookEvent).toHaveBeenCalledWith(1, WebhookEventType.SESSION_CREATED, expect.any(Object));
+    // 启动成功：清掉这台机器的启动失败计数，且不记失败
+    expect(mockMachineBreaker.recordLaunchSuccess).toHaveBeenCalledWith('machine-001');
+    expect(mockMachineBreaker.recordLaunchFailure).not.toHaveBeenCalled();
   });
 
   // ========================================
@@ -351,6 +364,11 @@ describe('SessionService', () => {
       status: SessionStatus.ERROR,
     });
     expect(MachineModel.decrementInstanceCount).toHaveBeenCalledWith('machine-001');
+    // 启动失败：按错误记一笔，且不记成功
+    expect(mockMachineBreaker.recordLaunchFailure).toHaveBeenCalledTimes(1);
+    expect(mockMachineBreaker.recordLaunchFailure.mock.calls[0][0]).toBe('machine-001');
+    expect((mockMachineBreaker.recordLaunchFailure.mock.calls[0][1] as Error).message).toBe('启动失败');
+    expect(mockMachineBreaker.recordLaunchSuccess).not.toHaveBeenCalled();
   });
 
   // ========================================
@@ -675,6 +693,10 @@ describe('SessionService', () => {
       status: SessionStatus.ERROR,
     });
     expect(machinesChain.decrement).toHaveBeenCalledWith('instance_count', 1);
+    // 会话级错误同样交给熔断器分类（由熔断器忽略，不计数）
+    expect(mockMachineBreaker.recordLaunchFailure).toHaveBeenCalledTimes(1);
+    expect((mockMachineBreaker.recordLaunchFailure.mock.calls[0][1] as Error).message).toBe('活跃的共享数据会话');
+    expect(mockMachineBreaker.recordLaunchSuccess).not.toHaveBeenCalled();
   });
 
   // ========================================

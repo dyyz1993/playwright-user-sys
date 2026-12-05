@@ -130,6 +130,16 @@ export const envObjectSchema = z.object({
   MACHINE_MONITOR_INTERVAL: unsetIfBlank(positiveIntSchema.default(30000)),
   /** 公共访问的机器端点, 覆盖机器实际 IP, 例: 'example.com:8082' */
   PUBLIC_MACHINE_ENDPOINT: z.string().optional(),
+  /** 机器 CPU 使用率过载阈值(%), 分配会话时超过的机器会被优先避开, 默认 85 */
+  MACHINE_CPU_OVERLOAD_THRESHOLD: unsetIfBlank(z.coerce.number().min(0).max(100).default(85)),
+  /** 机器内存压力过载阈值(%), 分配会话时超过的机器会被优先避开, 默认 90 */
+  MACHINE_MEMORY_OVERLOAD_THRESHOLD: unsetIfBlank(z.coerce.number().min(0).max(100).default(90)),
+  /** 同一台机器连续启动浏览器失败多少次后熔断(暂停分配), 0 表示不熔断, 默认 1 */
+  MACHINE_BREAKER_FAILURE_THRESHOLD: unsetIfBlank(nonNegativeIntSchema.default(1)),
+  /** 首次熔断的冷却时长(毫秒), 冷却期内再失败则翻倍, 0 表示不熔断, 默认 60000 */
+  MACHINE_BREAKER_COOLDOWN_MS: unsetIfBlank(nonNegativeIntSchema.default(60000)),
+  /** 熔断冷却时长上限(毫秒), 默认 600000 */
+  MACHINE_BREAKER_MAX_COOLDOWN_MS: unsetIfBlank(nonNegativeIntSchema.default(600000)),
   /** gRPC 服务端共享密钥, 可选；设置后 manager / machine 的 gRPC 端口要求调用方在元数据 x-grpc-auth 里带同一个值 */
   GRPC_AUTH_SECRET: unsetIfBlank(z.string().min(1).optional()),
 });

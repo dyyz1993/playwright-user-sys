@@ -1,6 +1,13 @@
 import { db } from '../config/database.js';
 import { env } from '../config/env.js';
 import { logger } from '@shared/utils/logger.js';
+import { machineBreaker } from './machine-circuit-breaker.service.js';
+
+/** 启动失败熔断摘要：处于冷却中的机器，以及有熔断记录的机器总数 */
+export interface CircuitBreakerSummary {
+  tripped: Array<{ machineId: string; trips: number; remainingSeconds: number }>;
+  tracked: number;
+}
 
 export interface MetricsMemory {
   rss: number;
@@ -32,6 +39,7 @@ export interface ComponentStatus {
   activeConnections?: number;
   machines?: number;
   error?: string;
+  circuitBreaker?: CircuitBreakerSummary;
 }
 
 export interface HealthResponse {
@@ -91,12 +99,25 @@ export async function checkGrpc(
     return {
       status: activeConnections.length > 0 ? 'ok' : 'disabled',
       machines,
+      circuitBreaker: getCircuitBreakerSummary(),
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'gRPC check failed';
     logger.error(`Health check - gRPC error: ${message}`);
     return { status: 'error', error: message };
   }
+}
+
+// 从熔断器汇总当前处于冷却中的机器
+function getCircuitBreakerSummary(): CircuitBreakerSummary {
+  const snapshot = machineBreaker.getSnapshot();
+  const tripped: CircuitBreakerSummary['tripped'] = [];
+  for (const [machineId, state] of Object.entries(snapshot)) {
+    if (state.remainingMs > 0) {
+      tripped.push({ machineId, trips: state.trips, remainingSeconds: Math.ceil(state.remainingMs / 1000) });
+    }
+  }
+  return { tripped, tracked: Object.keys(snapshot).length };
 }
 
 const startTime = Date.now();

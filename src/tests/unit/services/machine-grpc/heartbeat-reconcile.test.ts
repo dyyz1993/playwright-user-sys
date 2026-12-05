@@ -100,11 +100,14 @@ describe('ConnectionMessageHandler - heartbeat reconcile', () => {
 
     expect(mockReconcileMachineSessions).toHaveBeenCalledTimes(1);
     expect(mockReconcileMachineSessions).toHaveBeenCalledWith('machine-1', heartbeat);
-    // 对账是追加步骤，不影响原有心跳处理
+    // 对账是追加步骤，不影响原有心跳处理。
+    // 实例数不再随指标无条件覆盖（会抹掉启动中会话的预留），改为落库后用机器上报值单独校正
     expect(mockMachineUpdate).toHaveBeenCalledWith(
       'machine-1',
-      expect.objectContaining({ instanceCount: 1, status: 'online' })
+      expect.objectContaining({ cpuUsage: 10, memoryUsage: 20, status: 'online' })
     );
+    const { MachineModel } = await import('../../../../models/machine.model.js');
+    expect(MachineModel.syncInstanceCount).toHaveBeenCalledWith('machine-1', 1);
   });
 
   it('HR-02: 旧机器端心跳（不带 active_session_ids）原样透传给对账，且不触发任何会话结算', async () => {

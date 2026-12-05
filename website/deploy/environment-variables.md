@@ -57,6 +57,11 @@
 | `MAX_SESSIONS_PER_USER` | 每用户最大同时活跃会话数 | 否 | `20` |
 | `MAX_INSTANCES` | 最大并发实例数 | 否 | `10` |
 | `PUBLIC_MACHINE_ENDPOINT` | 公网机器端点 | 否 | - |
+| `MACHINE_CPU_OVERLOAD_THRESHOLD` | 分配会话时的机器 CPU 过载阈值（%），超过的机器会被优先避开 | 否 | `85` |
+| `MACHINE_MEMORY_OVERLOAD_THRESHOLD` | 分配会话时的机器内存压力过载阈值（%），超过的机器会被优先避开 | 否 | `90` |
+| `MACHINE_BREAKER_FAILURE_THRESHOLD` | 同一台机器连续启动浏览器失败多少次后熔断（暂停分配），`0` 表示不熔断 | 否 | `1` |
+| `MACHINE_BREAKER_COOLDOWN_MS` | 首次熔断的冷却时长（毫秒），冷却期内再失败则翻倍 | 否 | `60000` |
+| `MACHINE_BREAKER_MAX_COOLDOWN_MS` | 熔断冷却时长上限（毫秒） | 否 | `600000` |
 
 ### 会话超时与心跳对账（双向）
 
@@ -65,6 +70,14 @@
   - 库里活跃、但机器上报列表里没有的会话：按断开结算。创建不足 3 分钟的会话有宽限，不会被误结算（浏览器可能还在启动）。
   - 机器上报列表里有、但管理端已不是活跃会话的浏览器（`error` / `expired` / `completed`，或库里已无此行）：视为幽灵浏览器，管理端通知机器关闭，每台机器每条心跳最多关 20 个。`disconnected`（保活期内可重连）的会话不会被管理端关闭。
 
+
+### 机器负载与内存压力口径
+
+- 分配会话时，管理端在"实例数未满"的机器里优先选 CPU 和内存压力都没超过阈值的（仍按实例数从少到多）；所有机器都超阈值时照常分配，不会拒绝服务。机器指标超过 90 秒没有更新时视为未知，不参与过载判定；指标是否新鲜看**管理端收到心跳的时刻**，不看数据库里的 `last_seen`。
+- **实例数（`instance_count`）每条心跳校正**：以前心跳直接用机器上报的活跃浏览器数覆盖，会把"刚创建、浏览器还在启动"的会话预留抹掉（库里已是 `created`、机器列表里还没有），容量判断 `instance_count < max_instances` 被超发。现在每条心跳管理端按 **max(库内 `created` / `connected` 会话数, 机器上报的存活浏览器数)** 校正：偏大时只在"读到的旧值没被别人改过"的情况下才写小（比较并交换），偏小时只升不降；期间有会话创建 / 结算改过就留给下条心跳。校正始终开启，没有开关。
+- 机器上报的内存压力 = **max(内存使用率, swap 使用率)**。内存使用率按**可用内存**计算：Linux 用 `MemAvailable / MemTotal`，macOS 用 `vm_stat` 的 free + inactive + speculative 页；swap 使用率 = 已用 swap / 总 swap。没有 swap 时只看内存使用率。和旧口径 `(total - free) × 100%` 相比，新口径把可回收的缓存算作可用，通常数值更低；但只要 swap 开始被占用就会抬升。
+- **容器内读 cgroup，读不到回退宿主机**：同一台宿主机上的多个容器用 `os.cpus()` / `/proc/meminfo` 读到的都是宿主机全局的数，区分不出谁出事。所以机器端在 Linux 上优先读自己的 cgroup v2 用量——CPU 用 `cpu.stat` 两次采样的差值，按 `cpu.max` 的配额（`quota / period`，没有配额时用宿主机核数）换算成百分比；内存用 `(memory.current − inactive_file) / memory.max`。**上报的 CPU = max(容器自身 CPU%, 宿主机全局 CPU%)**（前者说明自己的会话把它压满，后者说明被同机其它负载饿死）。不是 cgroup v2、或文件读不到（裸机、macOS、Windows、`memory.max` 为 `max`）时，行为和以前完全一致。
+- **按启动结果熔断**：机器端启动浏览器失败（30 秒内没等到 DevTools 端点、gRPC 超时 / 不可用、Chrome 启动失败等）会被管理端记一笔；同一台机器连续失败达到 `MACHINE_BREAKER_FAILURE_THRESHOLD` 次就进入冷却，冷却期内不再给它分配新会话（先剔除它再做负载过滤；**所有有容量的机器都在冷却中则直接拒绝本次创建**：接口回 503 并提示可重试时间，不回退到冷却中的机器——否则单机部署时每个请求都还会去那台机器上等一次启动超时）。冷却期满自动恢复；冷却期内再失败，冷却时间翻倍（上限 `MACHINE_BREAKER_MAX_COOLDOWN_MS`）；启动成功一次即清零。会话级错误（已有共享数据会话、达到并发上限等）不算机器故障，不计数。`/health` 的 `components.grpc.circuitBreaker` 里能看到正在冷却的机器。
 
 ## Machine 机器服务配置
 
@@ -161,6 +174,11 @@ INSTANCE_TIMEOUT=60000
 SESSION_TIMEOUT=60
 PROXY_PORT=8081
 SESSION_CONNECT_TIMEOUT_MS=300000
+MACHINE_CPU_OVERLOAD_THRESHOLD=85
+MACHINE_MEMORY_OVERLOAD_THRESHOLD=90
+MACHINE_BREAKER_FAILURE_THRESHOLD=1
+MACHINE_BREAKER_COOLDOWN_MS=60000
+MACHINE_BREAKER_MAX_COOLDOWN_MS=600000
 
 # ============ Logging / CORS ============
 LOG_LEVEL=info

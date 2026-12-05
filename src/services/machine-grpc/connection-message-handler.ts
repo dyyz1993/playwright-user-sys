@@ -1,5 +1,7 @@
 import { logger } from '@shared/utils/logger.js';
 import { MachineModel } from '../../models/machine.model.js';
+import type { UpdateMachineInput } from '../../models/machine.model.js';
+import { noteHeartbeat } from '../machine-heartbeat-tracker.service.js';
 import { calculateCreditsUsed } from '@shared/utils/credits-calculator.js';
 import type { ConnectionCommands } from './connection-commands.js';
 import type { MachineMessage, Heartbeat, SessionScreenshot, SessionStatusUpdate } from '../../shared/types/grpc.js';
@@ -44,6 +46,8 @@ export class ConnectionMessageHandler {
   }
 
   private async handleHeartbeat(machineId: string, heartbeat: Heartbeat): Promise<void> {
+    // 先记下收到心跳的时刻（分配会话时用它判断机器指标是否新鲜），后面的落库失败不影响
+    noteHeartbeat(machineId);
     try {
       logger.debug(`收到心跳 (${machineId}): ${JSON.stringify(heartbeat)}`);
 
@@ -76,12 +80,16 @@ export class ConnectionMessageHandler {
         logger.warn(`机器 ${machineId} 在数据库中不存在，跳过内存更新`);
       }
 
-      await MachineModel.update(machineId, {
+      const updateData: UpdateMachineInput = {
         cpuUsage: heartbeat.cpu_usage,
         memoryUsage: heartbeat.memory_usage,
-        instanceCount: heartbeat.active_sessions,
         status: 'online',
-      });
+      };
+      // 心跳带磁盘使用率时一并落库（此前 machines.disk_usage 一直没有写入）
+      if (heartbeat.disk_usage !== undefined && Number.isFinite(heartbeat.disk_usage)) {
+        updateData.diskUsage = heartbeat.disk_usage;
+      }
+      await MachineModel.update(machineId, updateData);
 
       logger.debug(`机器状态已更新 (${machineId})`);
 
@@ -94,6 +102,15 @@ export class ConnectionMessageHandler {
       }
     } catch (error: unknown) {
       logger.error(`处理心跳时出错 (${machineId}):`, error);
+    }
+
+    // 指标落库之后再校正实例数（issue #76）：以前直接拿 active_sessions 无条件覆盖，会把"刚创建、
+    // 浏览器还在启动"的会话预留抹掉导致超发；现在取 max(库内活跃会话, 机器上报) 且防并发丢更新。
+    // 出错只记日志，不影响心跳其余处理
+    try {
+      await MachineModel.syncInstanceCount(machineId, heartbeat.active_sessions);
+    } catch (error: unknown) {
+      logger.error(`按心跳校正实例数失败 (${machineId}):`, error);
     }
   }
 

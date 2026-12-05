@@ -1,4 +1,6 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+import { adminMachinesPageQuerySchema, adminMachineIdParamSchema } from '../../schemas/admin-pages.schema.js';
+import { redirectInvalidInput } from './invalid-input.js';
 import { getMachinesPageData } from '../../controllers/admin/machines-page.controller.js';
 import { getMachineDetailPageData } from '../../controllers/admin/machine-detail-page.controller.js';
 import { getSafeErrorMessage } from '../../utils/response.js';
@@ -12,7 +14,7 @@ export default async function adminMachinePageRoutes(fastify: FastifyInstance): 
       try {
         if (!requireAdmin(request, reply)) return reply.redirect('/admin');
 
-        const query = request.query as Parameters<typeof getMachinesPageData>[0];
+        const query = adminMachinesPageQuerySchema.parse(request.query);
         const data = await getMachinesPageData(query);
 
         return reply.view('pages/machines', {
@@ -23,6 +25,8 @@ export default async function adminMachinePageRoutes(fastify: FastifyInstance): 
           flash: request.flash,
         });
       } catch (error: unknown) {
+        const redirected = redirectInvalidInput(request, reply, error, '/admin/machines');
+        if (redirected) return redirected;
         request.log.error({ err: error }, '获取机器列表失败');
         request.flash('error', '获取机器列表失败: ' + getSafeErrorMessage(error));
         return reply.redirect('/admin');
@@ -37,8 +41,13 @@ export default async function adminMachinePageRoutes(fastify: FastifyInstance): 
       try {
         if (!requireAdmin(request, reply)) return reply.redirect('/admin');
 
-        const params = request.params as { id: string };
-        const data = await getMachineDetailPageData(params.id);
+        // 非法 id 必然查不到：按"机器不存在"处理
+        const params = adminMachineIdParamSchema.safeParse(request.params);
+        if (!params.success) {
+          request.flash('error', '机器不存在');
+          return reply.redirect('/admin/machines');
+        }
+        const data = await getMachineDetailPageData(params.data.id);
 
         if (!data) {
           request.flash('error', '机器不存在');

@@ -1,4 +1,6 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+import { adminCreditsPageQuerySchema } from '../../schemas/admin-pages.schema.js';
+import { redirectInvalidInput } from './invalid-input.js';
 import { getCreditsHistoryPageData } from '../../controllers/admin/credits-page.controller.js';
 import { getSafeErrorMessage } from '../../utils/response.js';
 
@@ -8,7 +10,7 @@ export default async function adminCreditsPageRoutes(fastify: FastifyInstance): 
     { onRequest: [fastify.verifyJWT] },
     async (request: FastifyRequest, reply: FastifyReply) => {
       try {
-        const query = request.query as Parameters<typeof getCreditsHistoryPageData>[0];
+        const query = adminCreditsPageQuerySchema.parse(request.query);
         const data = await getCreditsHistoryPageData(query);
 
         return reply.view('pages/credits-history', {
@@ -19,6 +21,8 @@ export default async function adminCreditsPageRoutes(fastify: FastifyInstance): 
           flash: request.flash,
         });
       } catch (error: unknown) {
+        const redirected = redirectInvalidInput(request, reply, error, '/admin/credits/history');
+        if (redirected) return redirected;
         request.log.error({ err: error }, '获取积分历史失败');
         request.flash('error', '获取积分历史失败: ' + getSafeErrorMessage(error));
         return reply.redirect('/admin');

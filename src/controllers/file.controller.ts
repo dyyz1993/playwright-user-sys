@@ -1,12 +1,75 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
+import { ZodError } from 'zod';
 import { sendSuccess, sendError, getSafeErrorMessage } from '../utils/response.js';
-import { CleanupTempFilesQueryRoute } from '@shared/types/routes.js';
+import { formatZodIssues } from '@shared/utils/validation.js';
 import { SessionModel } from '../models/session/index.js';
 import { logger } from '@shared/utils/logger.js';
 import { validateFileUpload } from '../utils/file-validation.js';
+import {
+  cleanupTempQuerySchema,
+  contentLengthHeaderSchema,
+  MAX_FILE_SIZE,
+  sessionIdParamSchema,
+  type CleanupTempQuery,
+} from '../schemas/file.schema.js';
 import fs from 'fs';
 import { pipeline } from 'stream/promises';
 import path from 'path';
+
+const FILE_TOO_LARGE_MESSAGE = `文件大小超过限制 (${MAX_FILE_SIZE / 1024 / 1024}MB)`;
+
+/** multipart 插件在文件超过 limits.fileSize 时抛的错误码 */
+const FILE_TOO_LARGE_CODE = 'FST_REQ_FILE_TOO_LARGE';
+
+/** handler 里的 schema.parse() 失败：统一回 400，不要落成 500；不是 ZodError 返回 null */
+function sendZodError(reply: FastifyReply, error: unknown): FastifyReply | null {
+  if (error instanceof ZodError) {
+    return sendError(reply, '无效的请求数据: ' + formatZodIssues(error), 400);
+  }
+  return null;
+}
+
+/** multipart 插件在文件流上抛的"超过大小上限"也回 400，而不是 500 */
+function sendFileTooLarge(reply: FastifyReply, error: unknown): FastifyReply | null {
+  if (typeof error === 'object' && error !== null && 'code' in error && error.code === FILE_TOO_LARGE_CODE) {
+    return sendError(reply, FILE_TOO_LARGE_MESSAGE, 400);
+  }
+  return null;
+}
+
+/** 兜底的 500：记日志并回固定文案 */
+function send500(request: FastifyRequest, reply: FastifyReply, error: unknown, message: string): FastifyReply {
+  request.log.error({ err: error }, message);
+  return sendError(reply, message, 500);
+}
+
+/** 校验 Content-Length 头的格式（大小不以它为准，见 contentLengthHeaderSchema 的说明） */
+function isContentLengthValid(request: FastifyRequest): boolean {
+  const header = request.headers['content-length'];
+  if (header === undefined) return true;
+  return contentLengthHeaderSchema.safeParse(header).success;
+}
+
+/**
+ * 校验 multipart 文件名（空名 / 超长 / 危险扩展名），失败返回给客户端的文案。
+ * 三条上传接口共用同一套规则。
+ */
+function validateMultipartFilename(file: { filename: string; mimetype: string }): string | null {
+  try {
+    validateFileUpload(file.filename, file.mimetype, 0);
+    return null;
+  } catch (validationError: unknown) {
+    return validationError instanceof Error ? validationError.message : '文件验证失败';
+  }
+}
+
+/** 写盘后发现文件被 multipart 截断：删掉残片并回 400 */
+async function rejectTruncatedFile(filePath: string, reply: FastifyReply) {
+  await fs.promises.unlink(filePath).catch((err: Error) => {
+    logger.warn('删除超限文件残片失败', { filePath, error: err.message });
+  });
+  return sendError(reply, FILE_TOO_LARGE_MESSAGE, 400);
+}
 
 // 确保上传目录存在
 const uploadDir = path.join(process.cwd(), 'data', 'uploads');
@@ -29,19 +92,22 @@ export async function uploadFile(request: FastifyRequest, reply: FastifyReply) {
       return sendError(reply, '需要管理员权限', 403);
     }
 
+    if (!isContentLengthValid(request)) {
+      return sendError(reply, 'Content-Length 格式无效', 400);
+    }
+
     const file = await request.file();
 
     if (!file) {
       return sendError(reply, '没有上传文件', 400);
     }
 
-    // Validate file security
-    try {
-      const contentLength = request.headers['content-length'];
-      const fileSize = contentLength ? parseInt(contentLength, 10) : 0;
-      validateFileUpload(file.filename, file.mimetype, fileSize);
-    } catch (validationError: unknown) {
-      return sendError(reply, validationError instanceof Error ? validationError.message : '文件验证失败', 400);
+    // 文件名 / 扩展名在落盘前校验；大小以真实字节数为准，落盘后再查
+    const filenameError = validateMultipartFilename(file);
+    if (filenameError) {
+      // 不消费文件流的话请求体会挂着，主动排空
+      file.file.resume();
+      return sendError(reply, filenameError, 400);
     }
 
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
@@ -49,6 +115,11 @@ export async function uploadFile(request: FastifyRequest, reply: FastifyReply) {
     const filePath = path.join(uploadDir, fileName);
 
     await pipeline(file.file, fs.createWriteStream(filePath));
+
+    // truncated 为 true 表示真实字节数超过了 multipart 的 fileSize 上限，多出来的部分已被丢弃
+    if (file.file.truncated) {
+      return rejectTruncatedFile(filePath, reply);
+    }
 
     const fileUrl = `/uploads/${fileName}`;
 
@@ -66,8 +137,9 @@ export async function uploadFile(request: FastifyRequest, reply: FastifyReply) {
       '文件上传成功'
     );
   } catch (error: unknown) {
-    request.log.error({ err: error }, '文件上传失败');
-    return sendError(reply, '文件上传失败', 500);
+    return (
+      sendZodError(reply, error) ?? sendFileTooLarge(reply, error) ?? send500(request, reply, error, '文件上传失败')
+    );
   }
 }
 
@@ -88,12 +160,23 @@ export async function uploadTempFile(request: FastifyRequest, reply: FastifyRepl
       return sendError(reply, '没有上传文件', 400);
     }
 
+    // 与 /api/files/upload 同一套文件名规则（此前完全没有校验）
+    const filenameError = validateMultipartFilename(file);
+    if (filenameError) {
+      file.file.resume();
+      return sendError(reply, filenameError, 400);
+    }
+
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
     const fileName = uniqueSuffix + '-' + path.basename(file.filename);
     const filePath = path.join(tempDir, fileName);
 
     // 保存文件
     await pipeline(file.file, fs.createWriteStream(filePath));
+
+    if (file.file.truncated) {
+      return rejectTruncatedFile(filePath, reply);
+    }
 
     // 返回文件信息
     const fileUrl = `/temp/${fileName}`;
@@ -111,8 +194,9 @@ export async function uploadTempFile(request: FastifyRequest, reply: FastifyRepl
       '临时文件上传成功'
     );
   } catch (error: unknown) {
-    request.log.error({ err: error }, '临时文件上传失败');
-    return sendError(reply, '临时文件上传失败', 500);
+    return (
+      sendZodError(reply, error) ?? sendFileTooLarge(reply, error) ?? send500(request, reply, error, '临时文件上传失败')
+    );
   }
 }
 
@@ -147,13 +231,13 @@ export async function getFileList(request: FastifyRequest, reply: FastifyReply) 
 /**
  * 清理临时文件
  */
-export async function cleanupTempFiles(request: FastifyRequest<CleanupTempFilesQueryRoute>, reply: FastifyReply) {
+export async function cleanupTempFiles(request: FastifyRequest, reply: FastifyReply) {
   try {
     if (!request.user) {
       return sendError(reply, '需要认证', 401);
     }
 
-    const hours = parseInt(request.query.hours || '24');
+    const { hours }: CleanupTempQuery = cleanupTempQuerySchema.parse(request.query);
     const cutoffTime = Date.now() - hours * 60 * 60 * 1000;
 
     let deletedCount = 0;
@@ -180,8 +264,7 @@ export async function cleanupTempFiles(request: FastifyRequest<CleanupTempFilesQ
       '临时文件清理完成'
     );
   } catch (error: unknown) {
-    request.log.error({ err: error }, '清理临时文件失败');
-    return sendError(reply, '清理临时文件失败', 500);
+    return sendZodError(reply, error) ?? send500(request, reply, error, '清理临时文件失败');
   }
 }
 
@@ -196,6 +279,25 @@ export async function uploadFileForSession(request: FastifyRequest, reply: Fasti
       return sendError(reply, '没有上传文件', 400);
     }
 
+    // 与 /api/files/upload 同一套文件名规则
+    const filenameError = validateMultipartFilename(data);
+    if (filenameError) {
+      data.file.resume();
+      return sendError(reply, filenameError, 400);
+    }
+
+    const chunks: Buffer[] = [];
+    for await (const chunk of data.file) {
+      chunks.push(chunk as Buffer);
+    }
+    const fileBuffer = Buffer.concat(chunks);
+
+    // 以真实落盘的字节数为准（buffer 长度），不信任客户端自报的 content-length
+    if (data.file.truncated) {
+      return sendError(reply, FILE_TOO_LARGE_MESSAGE, 400);
+    }
+
+    // multipart 的 fields 要等文件流消费完才齐，所以放在读流之后取
     const sessionIdField = data.fields?.sessionId;
     let sessionId: string | undefined;
     if (Array.isArray(sessionIdField)) {
@@ -218,6 +320,8 @@ export async function uploadFileForSession(request: FastifyRequest, reply: Fasti
       return sendError(reply, '缺少 sessionId', 400);
     }
 
+    sessionId = sessionIdParamSchema.parse({ sessionId }).sessionId;
+
     const session = await SessionModel.findById(sessionId);
     if (!session || session.user_id !== request.user.id) {
       return sendError(reply, '会话不存在或不属于该用户', 404);
@@ -226,13 +330,7 @@ export async function uploadFileForSession(request: FastifyRequest, reply: Fasti
       return sendError(reply, '会话不是活跃状态', 400);
     }
 
-    const chunks: Buffer[] = [];
-    for await (const chunk of data.file) {
-      chunks.push(chunk as Buffer);
-    }
-    const fileBuffer = Buffer.concat(chunks);
-
-    if (fileBuffer.length > 100 * 1024 * 1024) {
+    if (fileBuffer.length > MAX_FILE_SIZE) {
       return sendError(reply, '文件大小超过限制 (100MB)', 400);
     }
 
@@ -264,6 +362,7 @@ export async function uploadFileForSession(request: FastifyRequest, reply: Fasti
       '文件上传成功'
     );
   } catch (error: unknown) {
+    if (sendZodError(reply, error) || sendFileTooLarge(reply, error)) return reply;
     logger.error('文件上传失败:', error);
     return sendError(reply, getSafeErrorMessage(error) || '文件上传失败', 500);
   }
@@ -278,12 +377,12 @@ export async function getSessionFiles(request: FastifyRequest, reply: FastifyRep
       return sendError(reply, '需要认证', 401);
     }
 
-    const { sessionId } = request.params as { sessionId: string };
-
-    // 验证 sessionId 格式为 UUID，防止路径遍历
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sessionId)) {
+    // sessionId 会被拼进磁盘路径：格式限制为 UUID，防止路径遍历
+    const parsedParams = sessionIdParamSchema.safeParse(request.params);
+    if (!parsedParams.success) {
       return sendError(reply, '无效的会话ID格式', 400);
     }
+    const { sessionId } = parsedParams.data;
 
     const session = await SessionModel.findById(sessionId);
     if (!session || session.user_id !== request.user.id) {
@@ -327,8 +426,7 @@ export async function getSessionFiles(request: FastifyRequest, reply: FastifyRep
 
     return sendSuccess(reply, { files });
   } catch (error: unknown) {
-    request.log.error({ err: error }, '获取会话文件列表失败');
-    return sendError(reply, '获取会话文件列表失败', 500);
+    return sendZodError(reply, error) ?? send500(request, reply, error, '获取会话文件列表失败');
   }
 }
 

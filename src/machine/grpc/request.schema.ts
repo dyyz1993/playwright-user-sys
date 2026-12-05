@@ -91,6 +91,24 @@ export const transferFileRequestSchema = z.object({
 
 export type TransferFileInput = z.infer<typeof transferFileRequestSchema>;
 
+/**
+ * 提前回收空闲会话（#100）：manager 发起，但 gRPC 端口本身没有鉴权，阈值和数量都要卡在合理范围，
+ * 不能让一个请求把刚停顿几秒的会话全部关掉（机器端另有 SESSION_IDLE_RECLAIM_MIN_MS 下限兜底）。
+ */
+export const reclaimIdleSessionsRequestSchema = z.object({
+  // int64 → 字符串数字；没传时线上是 "0"。范围 1 秒 ~ 24 小时
+  min_idle_ms: wireNumber.pipe(
+    z
+      .number()
+      .int('min_idle_ms 必须是整数')
+      .min(1000, 'min_idle_ms 范围 1000~86400000 毫秒')
+      .max(86_400_000, 'min_idle_ms 范围 1000~86400000 毫秒')
+  ),
+  max_count: z.number().int('max_count 必须是整数').min(1, 'max_count 范围 1~100').max(100, 'max_count 范围 1~100'),
+});
+
+export type ReclaimIdleSessionsInput = z.infer<typeof reclaimIdleSessionsRequestSchema>;
+
 export const downloadAndInjectFileRequestSchema = z.object({
   session_id: sessionIdSchema,
   url: httpUrlSchema,

@@ -14,8 +14,10 @@ const timeoutVars = [
   'HEARTBEAT_INTERVAL',
   'DISCONNECTION_TIMEOUT',
   'ACTIVITY_REPORT_INTERVAL',
-  'SESSION_ACTIVITY_TIMEOUT',
+  'SESSION_IDLE_RECLAIM_MIN_MS',
 ] as const;
+/** 允许 0（= 关闭该功能）的超时类变量：目前只有 SESSION_ACTIVITY_TIMEOUT（0 = 关闭空闲回收，#99） */
+const timeoutVarsAllowZero = ['SESSION_ACTIVITY_TIMEOUT'] as const;
 
 describe('machine env schema: 缺省值', () => {
   it('与改造前的手工兜底一致', () => {
@@ -30,7 +32,9 @@ describe('machine env schema: 缺省值', () => {
       HEARTBEAT_INTERVAL: 30000,
       DISCONNECTION_TIMEOUT: 10000,
       ACTIVITY_REPORT_INTERVAL: 3000,
-      SESSION_ACTIVITY_TIMEOUT: 10000,
+      // 2026-12 之前这个变量不生效，默认值直接取部署配置一直在用的 30 分钟（#99）
+      SESSION_ACTIVITY_TIMEOUT: 1800000,
+      SESSION_IDLE_RECLAIM_MIN_MS: 300000,
       DATA_DIR: expect.stringMatching(/data$/),
       MACHINE_ID: undefined,
       MACHINE_NAME: undefined,
@@ -86,6 +90,56 @@ describe('machine env schema: 超时 / 间隔类变量（毫秒）', () => {
     for (const value of ['-1', '0', 'abc', '1.5', 'Infinity']) {
       expect(machineEnvSchema.safeParse({ [name]: value }).success, `${name}=${value}`).toBe(false);
     }
+  });
+
+  it.each(timeoutVarsAllowZero)('%s 拒绝 -1 / abc / 小数（0 另行允许）', (name) => {
+    for (const value of ['-1', 'abc', '1.5', 'Infinity']) {
+      expect(machineEnvSchema.safeParse({ [name]: value }).success, `${name}=${value}`).toBe(false);
+    }
+  });
+});
+
+describe('machine env schema: SESSION_ACTIVITY_TIMEOUT（#99 空闲回收）', () => {
+  it('默认 1800000（30 分钟）', () => {
+    expect(parseMachineEnv({}).SESSION_ACTIVITY_TIMEOUT).toBe(1800000);
+  });
+
+  it('接受 0（关闭空闲回收）和正整数', () => {
+    for (const value of ['0', 0, '1', '60000']) {
+      const result = machineEnvSchema.safeParse({ SESSION_ACTIVITY_TIMEOUT: value });
+      expect(result.success, `SESSION_ACTIVITY_TIMEOUT=${value}`).toBe(true);
+      if (result.success) {
+        expect(result.data.SESSION_ACTIVITY_TIMEOUT).toBe(Number(value));
+      }
+    }
+  });
+
+  it('拒绝负数 / abc / 小数 / Infinity', () => {
+    for (const value of ['-1', '-0.5', 'abc', '1.5', 'Infinity']) {
+      expect(machineEnvSchema.safeParse({ SESSION_ACTIVITY_TIMEOUT: value }).success, String(value)).toBe(false);
+    }
+    expect(() => parseMachineEnv({ SESSION_ACTIVITY_TIMEOUT: '-1' })).toThrow(/SESSION_ACTIVITY_TIMEOUT/);
+  });
+
+  it('空字符串按未设置 → 默认 30 分钟', () => {
+    expect(parseMachineEnv({ SESSION_ACTIVITY_TIMEOUT: '' }).SESSION_ACTIVITY_TIMEOUT).toBe(1800000);
+  });
+});
+
+describe('machine env schema: SESSION_IDLE_RECLAIM_MIN_MS（#100 提前回收的本机下限）', () => {
+  it('默认 300000（5 分钟）', () => {
+    expect(parseMachineEnv({}).SESSION_IDLE_RECLAIM_MIN_MS).toBe(300000);
+  });
+
+  it('接受正整数', () => {
+    expect(parseMachineEnv({ SESSION_IDLE_RECLAIM_MIN_MS: '120000' }).SESSION_IDLE_RECLAIM_MIN_MS).toBe(120000);
+  });
+
+  it('拒绝 0 / 负数 / abc / 小数 / Infinity', () => {
+    for (const value of ['0', 0, '-1', 'abc', '1.5', 'Infinity']) {
+      expect(machineEnvSchema.safeParse({ SESSION_IDLE_RECLAIM_MIN_MS: value }).success, String(value)).toBe(false);
+    }
+    expect(() => parseMachineEnv({ SESSION_IDLE_RECLAIM_MIN_MS: '0' })).toThrow(/SESSION_IDLE_RECLAIM_MIN_MS/);
   });
 });
 

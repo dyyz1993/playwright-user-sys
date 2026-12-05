@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { successResponseSchema, timestampSchema, paginatedResponseSchema } from './common.schema.js';
+import { SessionStatus } from '@shared/types/index.js';
 import { browserArgsSchema } from '@shared/validation/browser-args.js';
 import { requestViewportSchema } from '@shared/validation/browser-options.js';
 import { isValidTimezone } from '@shared/validation/timezone.js';
@@ -176,3 +177,73 @@ export const uploadUrlRequestSchema = z.object({
   filename: z.string().optional(),
   downloadTimeout: z.number().int().positive().optional(),
 });
+
+// ---------------------------------------------------------------------------
+// 会话列表查询（GET /api/sessions、GET /api/sessions/admin/all）
+// ---------------------------------------------------------------------------
+
+/** 可排序的字段，与 models/session/session-queries.model.ts 里的白名单一致 */
+export const SESSION_SORT_FIELDS = [
+  'id',
+  'user_id',
+  'machine_id',
+  'status',
+  'port',
+  'duration',
+  'credits_used',
+  'start_time',
+  'end_time',
+  'created_at',
+  'updated_at',
+] as const;
+
+export const sortOrderSchema = z.enum(['asc', 'desc']);
+
+// 路由层用的原始输入：只约束类型，不做归一（带 transform 的 schema 进 zodToRequestSchema 会丢信息）
+export const sessionListQueryInputSchema = z.object({
+  page: z.string().optional(),
+  limit: z.string().optional(),
+  sort: z.string().optional(),
+  order: z.string().optional(),
+  status: z.nativeEnum(SessionStatus).optional(),
+});
+
+const clampPositiveInt =
+  (fallback: number, max?: number) =>
+  (val: string | undefined): string => {
+    const num = parseInt(val ?? '', 10);
+    // 原行为是兜底而不是报错：非法 / 越界的 page、limit 回落成默认值
+    if (isNaN(num) || num < 1) return String(fallback);
+    return String(max !== undefined ? Math.min(max, num) : num);
+  };
+
+/**
+ * handler 里 parse 用。page/limit/sort/order 沿用 model 原来的兜底规则（不报错）：
+ * - page 非法或 < 1 → 1；limit 非法或 < 1 → 10，上限 100
+ * - sort 不在白名单 → created_at；order 大小写不敏感，不是 asc/desc → desc
+ * 输出保持字符串，形状与 model 的 PaginationQuery 入参一致。
+ */
+export const sessionListQuerySchema = sessionListQueryInputSchema
+  .extend({
+    page: z.string().optional().transform(clampPositiveInt(1)),
+    limit: z.string().optional().transform(clampPositiveInt(10, 100)),
+    sort: z
+      .string()
+      .optional()
+      .transform((val) =>
+        (SESSION_SORT_FIELDS as readonly string[]).includes(val ?? '') ? (val as SessionSortField) : 'created_at'
+      ),
+    order: z
+      .string()
+      .optional()
+      .transform((val) => {
+        const lower = val?.toLowerCase() ?? '';
+        return lower === 'asc' || lower === 'desc' ? lower : 'desc';
+      }),
+  })
+  .transform(({ status: _status, ...query }) => query);
+
+export type SessionSortField = (typeof SESSION_SORT_FIELDS)[number];
+export type SessionListQueryInput = z.infer<typeof sessionListQueryInputSchema>;
+/** 下发给 model 的查询参数（status 目前 model 不支持过滤，见 controller 注释） */
+export type SessionListQuery = z.infer<typeof sessionListQuerySchema>;

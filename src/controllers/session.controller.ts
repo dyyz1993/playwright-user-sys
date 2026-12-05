@@ -8,7 +8,13 @@ import { UserModel } from '../models/user.model.js';
 import { sendSuccess, sendError, sendCreated, getSafeErrorMessage, logAndSendError } from '../utils/response.js';
 import { SessionStatus, SessionCreateOptions, WebhookEventType } from '@shared/types/index.js';
 import { createWebhookEvent } from '../utils/webhook.js';
-import { createSessionRequestSchema, injectFileRequestSchema, uploadUrlRequestSchema } from '../schemas/index.js';
+import {
+  createSessionRequestSchema,
+  injectFileRequestSchema,
+  uploadUrlRequestSchema,
+  sessionListQuerySchema,
+  apiKeyHeaderSchema,
+} from '../schemas/index.js';
 import { env } from '../config/env.js';
 import { formatZodIssues } from '@shared/utils/validation.js';
 import {
@@ -143,7 +149,8 @@ export async function getUserSessions(request: FastifyRequest<PaginationQueryRou
     }
 
     const userId = request.user.id;
-    const query = request.query;
+    // page/limit/sort/order 的兜底规则在 schema 里（非法值回落默认值，不报错）；status 只做合法性校验
+    const query = sessionListQuerySchema.parse(request.query);
 
     // 获取用户的所有会话
     const paginatedSessions = await SessionModel.findByUserId(userId, query);
@@ -225,7 +232,8 @@ export async function getAllSessions(request: FastifyRequest<PaginationQueryRout
       return sendError(reply, '无权访问', 403);
     }
 
-    const query = request.query;
+    // page/limit/sort/order 的兜底规则在 schema 里（非法值回落默认值，不报错）；status 只做合法性校验
+    const query = sessionListQuerySchema.parse(request.query);
 
     // 获取所有会话
     const paginatedSessions = await SessionModel.findAll(query);
@@ -303,10 +311,12 @@ export async function getSessionScreenshot(request: FastifyRequest<IdParamRoute>
       return sendError(reply, '会话不存在', 404);
     }
 
-    const apiKey = request.headers['x-api-key'] as string;
-    if (!apiKey) {
+    // 请求头可能是 string[]，统一按 unknown 交给 schema；缺失 / 空串都维持 401
+    const apiKeyHeader = apiKeyHeaderSchema.safeParse(request.headers);
+    if (!apiKeyHeader.success) {
       return sendError(reply, 'API Key 不能为空', 401);
     }
+    const apiKey = apiKeyHeader.data['x-api-key'];
 
     const user = await UserModel.findByApiKey(apiKey);
     if (!user) {

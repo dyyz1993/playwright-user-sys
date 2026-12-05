@@ -342,6 +342,30 @@ describe('UserController', () => {
   // ========================================
   // USER-06: 获取用户详情-无效ID
   // ========================================
+  it.each([
+    // 已知坏样本：以前 parseInt 会放过去或落到"用户不存在"的几种 id
+    ['0', 'parseInt 得 0 → 以前查库后 404'],
+    ['-5', '负数 → 以前查库后 404'],
+    ['abc', '纯字母'],
+    ['', '空串'],
+    // 注：numericIdParamSchema 沿用 parseInt 语义，'12abc' / '1.5' 这种带数字前缀的仍然放行（原有行为，未改）
+  ])('用户 id %j（%s）现在一律 400，不查库', async (id, _why) => {
+    const { getUserById } = await import('../../../controllers/user.controller.js');
+
+    const request = {
+      user: { id: 1, role: UserRole.ADMIN },
+      params: { id },
+      log: { error: vi.fn() },
+    } as unknown as Record<string, unknown>;
+
+    const reply = {} as unknown as Record<string, unknown>;
+
+    await getUserById(request, reply);
+
+    expect(UserModel.findById).not.toHaveBeenCalled();
+    expect(sendError).toHaveBeenCalledWith(reply, '无效的用户 ID', 400);
+  });
+
   it('无效的用户ID应该返回400错误', async () => {
     const { getUserById } = await import('../../../controllers/user.controller.js');
 

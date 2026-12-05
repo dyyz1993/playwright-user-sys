@@ -813,6 +813,23 @@ describe('SessionTimeoutService', () => {
       expect(mockCloseBrowser).not.toHaveBeenCalled();
     });
 
+    it('ST-49: 会话已被别的路径结算过（markExpired 返回 null）时返回 false，不重复发 webhook、不关浏览器', async () => {
+      // 提前回收的流消息和 RPC 响应各上报一次：第二次 markExpired 什么都没改
+      mockMarkExpired.mockResolvedValue(null);
+      const { settleExpiredSession } = await import('../../../services/session-timeout.service.js');
+
+      const settled = await settleExpiredSession(session, {
+        duration: 0,
+        now,
+        notifyMachine: true,
+        reason: 'resource_pressure',
+      });
+
+      expect(settled).toBe(false);
+      expect(mockCreateWebhookEvent).not.toHaveBeenCalled();
+      expect(mockCloseBrowser).not.toHaveBeenCalled();
+    });
+
     it('ST-47: reason 透传给 markExpired 并加进 webhook payload', async () => {
       const { settleExpiredSession } = await import('../../../services/session-timeout.service.js');
 

@@ -6,12 +6,17 @@ import { logger } from '@shared/utils/logger.js';
 import type { BrowserOptions } from './types.js';
 import { CHROMIUM_LOCK_FILES, CHROMIUM_LOCK_SUBDIRS } from './browser-constants.js';
 
+/** 用户数据根目录：<cwd>/data/user-data。所有会话 profile 都在它下面，关闭会话时只清理这棵树里的目录 */
+export function getUserDataRoot(): string {
+  return path.join(process.cwd(), 'data', 'user-data');
+}
+
 export function calculateUserDataDir(
   userId: number | undefined,
   sessionId: string,
   sharedUserData: boolean = false
 ): string {
-  const baseDir = path.join(process.cwd(), 'data', 'user-data');
+  const baseDir = getUserDataRoot();
 
   if (sharedUserData && userId) {
     const sharedDir = path.join(baseDir, String(userId), 'shared');

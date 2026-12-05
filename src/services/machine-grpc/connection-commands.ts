@@ -2,6 +2,7 @@ import * as grpc from '@grpc/grpc-js';
 import { logger } from '@shared/utils/logger.js';
 import { withDeadline } from './connection-types.js';
 import type { ConnectionPool } from './connection-pool.js';
+import type { MachineLaunchOptions } from '@shared/types/index.js';
 import type {
   ManagerMessage,
   SessionResponse,
@@ -74,38 +75,7 @@ export class ConnectionCommands {
     }
   }
 
-  async launchBrowser(
-    machineId: string,
-    sessionId: string,
-    options: {
-      userAgent?: string;
-      proxy?: string;
-      viewport?: { width: number; height: number };
-      args?: string[];
-      storageStatePath?: string;
-      storageState?: {
-        cookies?: Array<{
-          name: string;
-          value: string;
-          domain: string;
-          path: string;
-          expires?: number;
-          httpOnly?: boolean;
-          secure?: boolean;
-          sameSite?: string;
-        }>;
-        origins?: Array<{
-          origin: string;
-          localStorage: Record<string, string> | Array<{ name: string; value: string }>;
-        }>;
-      };
-      sharedUserData?: boolean | string;
-      timezone?: string;
-      proxyBypass?: string;
-      userDataDir?: string;
-      userId?: number;
-    }
-  ): Promise<SessionResponse> {
+  async launchBrowser(machineId: string, sessionId: string, options: MachineLaunchOptions): Promise<SessionResponse> {
     if (!this.pool.has(machineId)) {
       throw new Error(`机器未连接: ${machineId}`);
     }
@@ -122,7 +92,8 @@ export class ConnectionCommands {
     if (options.userAgent) protoOptions.user_agent = options.userAgent;
     if (options.proxy) protoOptions.proxy = options.proxy;
     if (options.viewport) protoOptions.viewport = { width: options.viewport.width, height: options.viewport.height };
-    if (options.args && Array.isArray(options.args)) protoOptions.args = options.args;
+    // REST 入口的 browserArgs 已经过白名单；machine 侧还会再校验一次
+    if (options.browserArgs && Array.isArray(options.browserArgs)) protoOptions.args = options.browserArgs;
     if (options.storageStatePath) protoOptions.storage_state_path = options.storageStatePath;
 
     if (options.storageState) {
@@ -151,10 +122,8 @@ export class ConnectionCommands {
     if (options.sharedUserData !== undefined) protoOptions.shared_user_data = options.sharedUserData;
     if (options.timezone) protoOptions.timezone = options.timezone;
     if (options.proxyBypass) protoOptions.proxy_bypass = options.proxyBypass;
-    if (options.userDataDir) {
-      protoOptions.user_data_dir = options.userDataDir;
-      logger.warn(`userDataDir 参数已废弃，客户端传递了自定义路径: ${options.userDataDir}`);
-    }
+    // userDataDir 不再转发：用户数据目录由 machine 按 userId / sessionId 推导
+    // （关闭会话时会对该目录做递归删除，不能让调用方指定路径）
 
     logger.info(`转换后的 proto 浏览器选项:`, protoOptions);
 

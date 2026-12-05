@@ -3,9 +3,11 @@ import * as http from 'http';
 import * as url from 'url';
 import jwt from 'jsonwebtoken';
 import httpProxy from 'http-proxy';
+import { ZodError } from 'zod';
 import { UserModel } from '../models/user.model.js';
 import { SessionModel } from '../models/session/index.js';
 import { logger } from '@shared/utils/logger.js';
+import { formatZodIssues } from '@shared/utils/validation.js';
 import { createBrowserSession, handleSessionDisconnect } from './session.service.js';
 import { memoryStore } from './memory-store.service.js';
 import { SessionStatus } from '@shared/types/index.js';
@@ -179,7 +181,7 @@ export class NativeWebSocketProxyService {
   ): Promise<void> {
     const cid = { connectionId: connId, sessionId };
     try {
-      existingSessionQuerySchema.parse(queryParams);
+      const { token: queryToken } = existingSessionQuerySchema.parse(queryParams);
 
       let userId: number;
 
@@ -192,7 +194,6 @@ export class NativeWebSocketProxyService {
         }
         userId = apiUser.id;
       } else {
-        const queryToken = queryParams.token as string | undefined;
         const token: string | null = queryToken || extractTokenFromHeaderOrCookie(request);
 
         if (!token) {
@@ -306,6 +307,13 @@ export class NativeWebSocketProxyService {
         }
       });
     } catch (error: unknown) {
+      // 参数不合法是客户端的问题：回 400 并带上原因，不要混成 500
+      if (error instanceof ZodError) {
+        const reason = formatZodIssues(error);
+        logger.warn(`已有会话代理：连接参数无效: ${reason}`, cid);
+        rejectUpgrade(socket, 400, reason);
+        return;
+      }
       logger.error(`已有会话代理失败:`, { ...cid, error: (error as Error).message });
       rejectUpgrade(socket, 500);
     }
@@ -330,7 +338,7 @@ export class NativeWebSocketProxyService {
       const safeParams = { ...validatedParams, apiKey: '***REDACTED***' };
       logger.info(`WebSocket连接参数: ${JSON.stringify(safeParams)}`, cid());
 
-      const user = await UserModel.findByApiKey(validatedParams.apiKey as string);
+      const user = await UserModel.findByApiKey(validatedParams.apiKey);
       if (!user) {
         logger.error('无效的API密钥', cid());
         rejectUpgrade(socket, 401);
@@ -420,6 +428,16 @@ export class NativeWebSocketProxyService {
 
       logger.info(`WebSocket代理转发已设置`, cid());
     } catch (error: unknown) {
+      // 参数不合法是客户端的问题：回 400 并带上原因，不要混成 500
+      if (error instanceof ZodError) {
+        const reason = formatZodIssues(error);
+        logger.warn(`WebSocket连接参数无效: ${reason}`, cid());
+        if (sessionId) {
+          this.cleanupConnection(sessionId, connId);
+        }
+        rejectUpgrade(socket, 400, reason);
+        return;
+      }
       logger.error('处理WebSocket连接失败:', { ...cid(), error: (error as Error).message });
 
       if (sessionId) {

@@ -2,6 +2,7 @@ import { logger } from '@shared/utils/logger.js';
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { UserRole } from '@shared/types/index.js';
 import { zodToJsonSchema } from 'zod-to-json-schema';
+import { zodToRequestSchema } from '../schemas/route-schema.js';
 import {
   adminLoginRequestSchema,
   adminLoginResponseSchema,
@@ -24,7 +25,7 @@ export default async function adminApiAuthRoutes(fastify: FastifyInstance): Prom
         },
       },
       schema: {
-        body: zodToJsonSchema(adminLoginRequestSchema),
+        body: zodToRequestSchema(adminLoginRequestSchema),
         response: {
           200: zodToJsonSchema(adminLoginResponseSchema),
           400: zodToJsonSchema(errorResponseSchema),

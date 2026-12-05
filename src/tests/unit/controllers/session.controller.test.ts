@@ -166,6 +166,49 @@ describe('SessionController', () => {
     );
   });
 
+  // 已知坏样本：严格模式生效之前，调用方发的顶层 args 被静默丢弃（#65）；
+  // 严格模式生效后如果不收下它，这些调用方会从"参数没生效"变成直接 400
+  it('顶层 args 是 browserArgs 的别名：归一成 browserArgs 后再交给服务层', async () => {
+    vi.mocked(createBrowserSession).mockResolvedValue({
+      sessionId: 'session-123',
+      status: SessionStatus.CREATED,
+      browserWSEndpoint: 'ws://localhost:9222',
+      created_at: new Date(),
+    });
+
+    const { createSession } = await import('../../../controllers/session.controller.js');
+
+    const request = {
+      user: { id: 1, role: UserRole.USER },
+      body: { args: ['--site-per-process'] },
+      log: { info: vi.fn(), error: vi.fn() },
+    };
+    const reply = { code: vi.fn(), send: vi.fn() };
+
+    await createSession(request as unknown as Record<string, unknown>, reply as unknown as Record<string, unknown>);
+
+    expect(createBrowserSession).toHaveBeenCalledWith(1, { browserArgs: ['--site-per-process'] });
+    expect(sendError).not.toHaveBeenCalled();
+  });
+
+  it('args 和 browserArgs 同时传：400，不交给服务层', async () => {
+    const { createSession } = await import('../../../controllers/session.controller.js');
+    // mock 是跨用例复用的同一个 spy，先清掉前面用例留下的调用记录
+    vi.mocked(createBrowserSession).mockClear();
+
+    const request = {
+      user: { id: 1, role: UserRole.USER },
+      body: { args: ['--mute-audio'], browserArgs: ['--site-per-process'] },
+      log: { info: vi.fn(), error: vi.fn() },
+    };
+    const reply = { code: vi.fn(), send: vi.fn() };
+
+    await createSession(request as unknown as Record<string, unknown>, reply as unknown as Record<string, unknown>);
+
+    expect(createBrowserSession).not.toHaveBeenCalled();
+    expect(sendError).toHaveBeenCalledWith(reply, '无效的请求数据: browserArgs: args 和 browserArgs 只能传一个', 400);
+  });
+
   // ========================================
   // SESS-02: 创建会话-未认证
   // ========================================

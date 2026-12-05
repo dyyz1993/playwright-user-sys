@@ -1,5 +1,14 @@
 import { z } from 'zod';
 import { successResponseSchema, timestampSchema, paginatedResponseSchema } from './common.schema.js';
+import { browserArgsSchema } from '@shared/validation/browser-args.js';
+import { requestViewportSchema } from '@shared/validation/browser-options.js';
+import { isValidTimezone } from '@shared/validation/timezone.js';
+
+// IANA 时区名（如 Asia/Shanghai），用 Intl 校验，和浏览器的时区模拟取值一致
+const timezoneSchema = z
+  .string()
+  .min(1)
+  .refine(isValidTimezone, { message: '无效的时区（需为 IANA 时区名，如 Asia/Shanghai）' });
 
 // Cookie 模式
 const cookieSchema = z.object({
@@ -49,35 +58,53 @@ export const sessionOptionsSchema = z
     storageState: storageStateSchema.optional(),
     sharedUserData: z.boolean().optional(),
     timezone: z.string().optional(),
-    userDataDir: z.string().optional(),
+    browserArgs: z.array(z.string()).optional(),
   })
   .nullable();
 
-// 创建会话请求模式
-export const createSessionRequestSchema = z
+// 创建会话请求的原始输入，路由层用它生成 JSON Schema。
+// JSON Schema 只能表达输入形态（zod-to-json-schema 不表达 transform），所以别名 args 归一到 browserArgs
+// 放在 controller 的 parse 里做（下面的 createSessionRequestSchema）。
+// 顶层是 strict 的：传了这里没列的字段（拼错、或者接口还不支持的字段）直接 400，而不是悄悄丢掉。
+// 嵌套对象（viewport / storageState）保持默认的宽松模式：Puppeteer / Playwright 导出的 storageState
+// 里带着 priority、sameParty 这类我们用不到的字段，照样能直接传进来。
+export const createSessionRequestInputSchema = z
   .object({
     userAgent: z.string().optional(),
     proxy: z.string().optional(),
+    // 按站点代理分流：不走代理的地址列表（对应 Chromium 的 --proxy-bypass-list）
+    proxyBypass: z.string().min(1).max(2048).optional(),
     cookies: z.record(z.string()).optional(),
     localStorage: z.record(z.string()).optional(),
-    viewport: z
-      .object({
-        width: z.number().int().positive(),
-        height: z.number().int().positive(),
-      })
-      .optional(),
-    // 新增参数
-    storageStatePath: z.string().optional(),
+    viewport: requestViewportSchema.optional(),
+    // storageStatePath 是 machine 上的文件路径，只允许落在数据目录或系统临时目录内
+    storageStatePath: z.string().min(1).max(1024).optional(),
     storageState: storageStateSchema.optional(),
     // 共享用户数据目录
     // 当 sharedUserData 为 true 时，所有会话共享同一个用户数据目录
     // 当 sharedUserData 为 false 或未设置时，每个会话有独立的用户数据目录
+    // 用户数据目录只由 userId / sessionId 推导，不接受客户端指定路径（关闭会话时会对它做递归删除）
     sharedUserData: z.boolean().optional(),
-    // @deprecated userDataDir 已废弃，出于安全考虑不再允许客户端指定任意路径
-    // 请使用 sharedUserData 参数控制是否共享用户数据目录
-    userDataDir: z.string().optional(),
+    // 浏览器时区，作用于整个会话：主页和之后新开的页面
+    timezone: timezoneSchema.optional(),
+    // 追加到 Chromium 启动命令行的参数，只放行白名单内的开关（见 shared/validation/browser-args.ts）
+    browserArgs: browserArgsSchema.optional(),
+    // browserArgs 的别名。issue #65 之前就有调用方在发顶层 args（那时被静默丢弃）；
+    // 顶层改成 strict 之后不收下它的话，这些调用方会从"参数没生效"变成直接 400
+    args: browserArgsSchema.optional(),
   })
-  .strict(); // 严格模式：拒绝未知字段如 "options"
+  .strict();
+
+// handler 里 parse 用：把别名 args 归一到 browserArgs
+export const createSessionRequestSchema = createSessionRequestInputSchema.transform((body, ctx) => {
+  const { args, browserArgs, ...rest } = body;
+  if (args !== undefined && browserArgs !== undefined) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['browserArgs'], message: 'args 和 browserArgs 只能传一个' });
+    return z.NEVER;
+  }
+  const merged = browserArgs ?? args;
+  return merged === undefined ? rest : { ...rest, browserArgs: merged };
+});
 
 // 会话基本信息模式
 export const sessionBaseSchema = z.object({

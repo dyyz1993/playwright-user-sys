@@ -10,6 +10,7 @@ import { SessionStatus, SessionCreateOptions, WebhookEventType } from '@shared/t
 import { createWebhookEvent } from '../utils/webhook.js';
 import { createSessionRequestSchema, injectFileRequestSchema, uploadUrlRequestSchema } from '../schemas/index.js';
 import { env } from '../config/env.js';
+import { formatZodIssues } from '@shared/utils/validation.js';
 import {
   serializeSessionTimestamps,
   toSessionDetail,
@@ -89,6 +90,11 @@ export async function createSession(request: FastifyRequest, reply: FastifyReply
 
       if (errMsg.includes('Session limit reached')) {
         return sendError(reply, errMsg, 429);
+      }
+
+      // machine 侧 gRPC 入口把请求判为无效参数（REST 校验之后仍漏网的边界情况）：这是客户端问题，回 400
+      if (errMsg.includes('无效的启动浏览器请求')) {
+        return sendError(reply, errMsg, 400);
       }
 
       return sendError(reply, '启动浏览器实例失败: ' + errMsg, 500);
@@ -416,6 +422,9 @@ export async function injectFileToSession(request: FastifyRequest<IdParamRoute>,
     );
     return sendSuccess(reply, result, '文件注入成功');
   } catch (error: unknown) {
+    if (error instanceof z.ZodError) {
+      return sendError(reply, '无效的请求数据: ' + formatZodIssues(error), 400);
+    }
     logger.error('文件注入失败:', error);
     return sendError(reply, getSafeErrorMessage(error) || '文件注入失败', 500);
   }
@@ -495,6 +504,9 @@ export async function uploadUrlToSession(request: FastifyRequest<IdParamRoute>, 
     });
     return sendSuccess(reply, result, 'URL 文件下载并注入成功');
   } catch (error: unknown) {
+    if (error instanceof z.ZodError) {
+      return sendError(reply, '无效的请求数据: ' + formatZodIssues(error), 400);
+    }
     logger.error('URL 文件注入失败:', error);
     return sendError(reply, getSafeErrorMessage(error) || 'URL 文件注入失败', 500);
   }

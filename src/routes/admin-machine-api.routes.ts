@@ -1,5 +1,6 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { zodToJsonSchema } from 'zod-to-json-schema';
+import { zodToRequestSchema } from '../schemas/route-schema.js';
 import { z } from 'zod';
 import { errorResponseSchema, idParamSchema, numericIdParamSchema } from '../schemas/index.js';
 import { UpdateMachineBodyRoute } from '@shared/types/routes.js';
@@ -15,7 +16,7 @@ export default async function adminMachineApiRoutes(fastify: FastifyInstance): P
     {
       onRequest: [authenticate],
       schema: {
-        params: zodToJsonSchema(idParamSchema),
+        params: zodToRequestSchema(idParamSchema),
         response: {
           200: zodToJsonSchema(
             z.object({
@@ -64,7 +65,7 @@ export default async function adminMachineApiRoutes(fastify: FastifyInstance): P
     {
       onRequest: [authenticate],
       schema: {
-        params: zodToJsonSchema(idParamSchema),
+        params: zodToRequestSchema(idParamSchema),
         body: {
           type: 'object',
           properties: {
@@ -147,7 +148,7 @@ export default async function adminMachineApiRoutes(fastify: FastifyInstance): P
     {
       onRequest: [authenticate],
       schema: {
-        params: zodToJsonSchema(idParamSchema),
+        params: zodToRequestSchema(idParamSchema),
         response: {
           200: zodToJsonSchema(
             z.object({

@@ -14,7 +14,7 @@
  * INT-CONN-010: 多个浏览器实例管理
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 
 describe('Puppeteer 连接层集成测试', () => {
   let testUser: any;
@@ -365,23 +365,27 @@ describe('Puppeteer 连接层集成测试', () => {
   /**
    * INT-CONN-009: 清理失败的浏览器启动
    * 测试能够清理启动失败的浏览器实例
+   *
+   * 以前这里靠传一个不存在的 userDataDir 让 Chromium 启动失败；现在 userDataDir 由服务端推导、
+   * 不再接受调用方指定（该路径在关会话时会被递归删除），所以改成直接让 launch 失败。
    */
   it('INT-CONN-009: 应该能清理失败的浏览器启动', async () => {
+    const { default: puppeteerExtra } = await import('puppeteer-extra');
+    // launch 是 PuppeteerExtra 实例上的方法，但包的类型声明里没有列出来，这里按最小结构断言
+    const launchable = puppeteerExtra as unknown as { launch: (...args: unknown[]) => Promise<unknown> };
+    const launchSpy = vi.spyOn(launchable, 'launch').mockRejectedValue(new Error('模拟浏览器启动失败'));
     const sessionId = `test-session-fail-${Date.now()}`;
 
-    // 尝试使用无效的可执行文件路径启动浏览器
-    // 这应该会失败并清理
+    // 让浏览器启动失败，验证错误会抛出
     let errorThrown = false;
     try {
-      await browserService.launchBrowser(sessionId, {
-        headless: true,
-        // 使用无效的 Chrome 路径期望失败
-        userDataDir: '/invalid/path/that/does/not/exist',
-      } as any);
+      await browserService.launchBrowser(sessionId, { headless: true });
     } catch (error) {
       // 预期会失败
       errorThrown = true;
       expect(error).toBeTruthy();
+    } finally {
+      launchSpy.mockRestore();
     }
 
     // Verify error was thrown

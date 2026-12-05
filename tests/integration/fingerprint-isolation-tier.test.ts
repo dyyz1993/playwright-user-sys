@@ -628,11 +628,15 @@ describe('浏览器指纹隔离测试 (TIER-101 ~ TIER-120)', () => {
         const fp1 = await getFingerprint(tab1);
         const fp2 = await getFingerprint(tab2);
 
+        // 两个 Tab 都超时的话会拿到同一个兜底哈希，"相等"就成了空话：先确认两边都真的测到了音频数据
+        expect(fp1.audio.data).toBeDefined();
+        expect(fp2.audio.data).toBeDefined();
+
         // AudioContext 指纹应该相同
         expect(fp1.audio.hash).toBe(fp2.audio.hash);
         expect(fp1.audio.sampleRate).toBe(fp2.audio.sampleRate);
         console.log(`   AudioContext 指纹: ${fp1.audio.hash}`);
-        console.log(`   Sample Rate: ${fp1.audio.sampleRate} Hz`);
+        console.log(`   Sample Rate: ${fp1.audio.sampleRate} Hz, sum: ${fp1.audio.data} / ${fp2.audio.data}`);
         console.log('   ✅ AudioContext 指纹相同');
 
         console.log('✅ TIER-104 测试通过');

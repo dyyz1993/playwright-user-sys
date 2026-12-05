@@ -3,6 +3,7 @@ import { UserModel } from '../models/user.model.js';
 import { MachineModel } from '../models/machine.model.js';
 import { WebhookEventType } from '@shared/types/index.js';
 import { createWebhookEvent } from '../utils/webhook.js';
+import { handleMachineOfflineSessions } from './machine-offline.service.js';
 import { logger } from '@shared/utils/logger.js';
 import { connectionManager } from './machine-grpc/index.js';
 import { db } from '../config/database.js';
@@ -37,16 +38,19 @@ export async function checkSessionCredits(): Promise<void> {
 
     for (const session of invalidSessions) {
       try {
-        // 计算会话持续时间（使用已记录的持续时间）
-        const duration = session.duration || 0;
+        if (!session.machine_id) {
+          // 没有分配到机器的会话：没有机器可等，直接按断开结算
+          await SessionModel.markDisconnected(session.id, session.duration || 0);
+          logger.debug(`标记无机器会话为已断开 (sessionId: ${session.id})`);
+          continue;
+        }
 
-        // 标记会话为已断开
-        await SessionModel.markDisconnected(session.id, duration);
-        logger.debug(
-          `标记无效会话为已断开 (sessionId: ${session.id}, 机器: ${session.machine_id || '无'}, 持续时间: ${duration}s)`
-        );
+        // 机器没有连接：走统一的离线结算。重连窗口的判断在那边做（窗口内只排期，
+        // 窗口过后结算为 error 并发 webhook）。不在这里直接 markDisconnected：
+        // 那样会和窗口过后的延迟结算抢同一批会话，谁先到决定会话最后是 disconnected 还是 error
+        await handleMachineOfflineSessions(session.machine_id, '机器离线：机器未连接');
       } catch (error: unknown) {
-        logger.error(`标记无效会话时出错 (${session.id}):`, error);
+        logger.error(`处理离线机器上的会话时出错 (${session.id}):`, error);
       }
     }
 

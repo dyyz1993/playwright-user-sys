@@ -122,15 +122,9 @@ export class MachineModel {
         delete updateData[key];
       }
     });
-    if (updateData.status === 'offline') {
-      await db('sessions').where({ machine_id: id }).update({
-        status: SessionStatus.DISCONNECTED,
-        disconnected_at: new Date(),
-        updated_at: new Date(),
-      });
-      logger.info(`❌ 机器 ${id} 已离线，已关闭所有会话`);
-    }
-
+    // 注意：机器状态更新不触碰会话。离线机器上的活跃会话由
+    // machine-offline.service.ts 的 handleMachineOfflineSessions 统一结算，
+    // 不能在这里按 machine_id 批量改写（会把早已结束的历史会话一并改掉）。
     await db('machines').where({ id }).update(updateData);
     return this.findById(id);
   }

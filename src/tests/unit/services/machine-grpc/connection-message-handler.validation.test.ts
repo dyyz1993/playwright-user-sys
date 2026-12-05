@@ -30,6 +30,8 @@ const mockUpdateMachineStatus = vi.hoisted(() => vi.fn());
 vi.mock('../../../../services/memory-store.service.js', () => ({
   memoryStore: {
     updateMachineStatus: mockUpdateMachineStatus,
+    // 心跳先写内存再落库（防数据库卡顿误判离线），与这里的断言无关
+    touchMachineHeartbeat: vi.fn().mockReturnValue(true),
     getMachine: vi.fn().mockReturnValue(undefined),
   },
 }));

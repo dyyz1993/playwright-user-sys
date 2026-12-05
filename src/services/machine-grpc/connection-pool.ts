@@ -18,21 +18,32 @@ export class ConnectionPool {
   }
 
   add(machineId: string, call: grpc.ServerDuplexStream<MachineMessage, ManagerMessage>): void {
-    if (this.connections.has(machineId)) {
-      this.remove(machineId);
+    const existing = this.connections.get(machineId);
+    if (existing) {
+      // 同一台机器重建流不是离线：只结束旧连接并覆盖，不走 remove()（否则会把
+      // 机器标成离线并结算其上的活跃会话）。旧流迟到的 end/error 事件由
+      // MachineConnectionManager 按「是否仍是当前连接」过滤。
+      try {
+        existing.end();
+      } catch (error: unknown) {
+        logger.error(`结束机器旧连接时出错 (${machineId}):`, error);
+      }
     }
     this.connections.set(machineId, call);
     logger.info(`机器连接已添加: ${machineId}`);
   }
 
   async remove(machineId: string): Promise<void> {
+    // 幂等：池里没有这台机器说明已被移除（end 和 error 各触发一次时不能重复处理）
     const call = this.connections.get(machineId);
-    if (call) {
-      try {
-        call.end();
-      } catch (error: unknown) {
-        logger.error(`结束机器连接时出错 (${machineId}):`, error);
-      }
+    if (!call) {
+      return;
+    }
+
+    try {
+      call.end();
+    } catch (error: unknown) {
+      logger.error(`结束机器连接时出错 (${machineId}):`, error);
     }
 
     this.connections.delete(machineId);
@@ -62,6 +73,14 @@ export class ConnectionPool {
       }
     } catch (error: unknown) {
       logger.error(`更新机器状态失败 (${machineId}):`, error);
+    }
+
+    // 标记离线后结算该机器上的活跃会话（只处理 created / connected，带终态守卫）
+    try {
+      const { handleMachineOfflineSessions } = await import('../machine-offline.service.js');
+      await handleMachineOfflineSessions(machineId, '机器离线：连接断开');
+    } catch (sessionError: unknown) {
+      logger.error(`处理离线机器 ${machineId} 上的会话失败:`, sessionError);
     }
   }
 

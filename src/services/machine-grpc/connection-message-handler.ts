@@ -47,7 +47,11 @@ export class ConnectionMessageHandler {
     try {
       logger.debug(`收到心跳 (${machineId}): ${JSON.stringify(heartbeat)}`);
 
+      // 先把心跳写进内存，再去碰数据库：数据库断连 / 拿连接卡住时，
+      // 内存里的 last_heartbeat 也必须是新的，否则 checkMachineStatus 会把活着的机器误判为离线
       const { memoryStore } = await import('../memory-store.service.js');
+      memoryStore.touchMachineHeartbeat(machineId, heartbeat);
+
       const machine = await MachineModel.findById(machineId);
 
       logger.debug(`findById 返回: machine=${machine ? '存在' : 'null'}`);

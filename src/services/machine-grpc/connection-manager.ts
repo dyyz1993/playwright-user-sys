@@ -38,12 +38,17 @@ export class MachineConnectionManager extends EventEmitter {
 
     call.on('end', () => {
       logger.info(`机器连接已结束: ${machineId}`);
-      this.removeConnection(machineId);
+      // 只有触发事件的仍是当前连接才移除：旧流被新流替换后迟到的事件不能把新流摘掉
+      if (this.pool.get(machineId) === call) {
+        void this.removeConnection(machineId);
+      }
     });
 
     call.on('error', (error: unknown) => {
       logger.error(`机器连接错误 (${machineId}):`, error);
-      this.removeConnection(machineId);
+      if (this.pool.get(machineId) === call) {
+        void this.removeConnection(machineId);
+      }
     });
 
     MachineModel.update(machineId, { status: 'online' })

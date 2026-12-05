@@ -13,6 +13,9 @@
  * → 验证 userDataDir 路径和清理逻辑
  *
  * 测试编号: TIER-080 ~ TIER-089
+ *
+ * 建会话的请求体不带 url：POST /api/sessions 从来不支持这个字段，以前被静默丢弃，
+ * 现在顶层是严格模式（未知字段 400，见 issue #66），带上它这组用例会全部建会话失败。
  */
 
 // 在导入任何模块之前设置环境变量
@@ -353,9 +356,7 @@ describe('用户数据持久化集成测试', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${user.token}`,
       },
-      body: JSON.stringify({
-        url: 'https://example.com',
-      }),
+      body: JSON.stringify({}),
     });
 
     expect(response.ok).toBe(true);
@@ -432,7 +433,6 @@ describe('用户数据持久化集成测试', () => {
         Authorization: `Bearer ${user.token}`,
       },
       body: JSON.stringify({
-        url: 'https://example.com',
         sharedUserData: true,
       }),
     });
@@ -563,7 +563,6 @@ describe('用户数据持久化集成测试', () => {
         Authorization: `Bearer ${user.token}`,
       },
       body: JSON.stringify({
-        url: 'https://example.com',
         sharedUserData: true,
       }),
     });
@@ -607,9 +606,7 @@ describe('用户数据持久化集成测试', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${user.token}`,
       },
-      body: JSON.stringify({
-        url: 'https://example.com',
-      }),
+      body: JSON.stringify({}),
     });
 
     expect(response.ok).toBe(true);
@@ -720,7 +717,6 @@ describe('用户数据持久化集成测试', () => {
         Authorization: `Bearer ${user.token}`,
       },
       body: JSON.stringify({
-        url: 'https://example.com',
         sharedUserData: true,
       }),
     });
@@ -812,9 +808,7 @@ describe('用户数据持久化集成测试', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${user.token}`,
       },
-      body: JSON.stringify({
-        url: 'https://example.com',
-      }),
+      body: JSON.stringify({}),
     });
 
     // 在空间检查功能实现后，这里应该返回错误

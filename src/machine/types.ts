@@ -37,6 +37,7 @@ export interface BrowserOptions {
   proxy?: string;
   proxyBypass?: string;
   viewport?: { width: number; height: number };
+  /** 追加的 Chromium 启动参数。只能来自 gRPC 入口校验后的白名单结果（见 grpc/launch-request.schema.ts） */
   args?: string[];
   defaultViewport?: { width: number; height: number };
   headless?: boolean;
@@ -69,11 +70,17 @@ export interface BrowserOptions {
 
   sharedUserData?: boolean;
 
+  /**
+   * 仅内部使用：由 launchBrowser 按 userId / sessionId 推导后写入，再交给 Puppeteer。
+   * 绝不接受外部传入的路径——关闭会话时会对这个目录做递归删除。
+   */
   userDataDir?: string;
 }
 
 export interface BrowserLaunchOptions extends BrowserOptions {
   sessionConfig?: Partial<SessionConfig>;
+  /** 会话归属的用户，用来推导用户数据目录 */
+  userId?: number;
 }
 
 export interface BrowserInstance {

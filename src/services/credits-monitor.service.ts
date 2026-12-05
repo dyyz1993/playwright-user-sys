@@ -3,6 +3,7 @@ import { UserModel } from '../models/user.model.js';
 import { MachineModel } from '../models/machine.model.js';
 import { WebhookEventType } from '@shared/types/index.js';
 import { createWebhookEvent } from '../utils/webhook.js';
+import { mayStillReconnect } from './machine-offline.service.js';
 import { logger } from '@shared/utils/logger.js';
 import { connectionManager } from './machine-grpc/index.js';
 import { db } from '../config/database.js';
@@ -37,6 +38,12 @@ export async function checkSessionCredits(): Promise<void> {
 
     for (const session of invalidSessions) {
       try {
+        // 机器只是暂时没有连接（管理端刚启动、网络抖动、重连窗口内）时不在这里结算：
+        // 统一的离线处理会在重连窗口过后再处理，免得每次管理端重启都把活会话结算掉
+        if (session.machine_id && mayStillReconnect(session.machine_id)) {
+          continue;
+        }
+
         // 计算会话持续时间（使用已记录的持续时间）
         const duration = session.duration || 0;
 

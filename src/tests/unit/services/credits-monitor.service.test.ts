@@ -33,6 +33,12 @@ vi.mock('../../../models/machine.model.js', () => ({
   },
 }));
 
+const mockMayStillReconnect = vi.fn<boolean, [string], boolean>(() => false);
+
+vi.mock('../../../services/machine-offline.service.js', () => ({
+  mayStillReconnect: mockMayStillReconnect,
+}));
+
 vi.mock('../../../services/machine-grpc/index.js', () => ({
   connectionManager: {
     getActiveConnections: mockGetActiveConnections,
@@ -93,6 +99,26 @@ describe('CreditsMonitorService', () => {
     await checkSessionCredits();
 
     expect(mockMarkDisconnected).toHaveBeenCalledWith('sess-001', 0);
+  });
+
+  it('CM-08: 机器可能只是暂时失联（重连窗口内）时不在这里结算', async () => {
+    const session = {
+      id: 'sess-001',
+      user_id: 1,
+      machine_id: 'machine-001',
+      status: SessionStatus.CONNECTED,
+      duration: 0,
+      start_time: null,
+      credits_used: 0,
+    };
+    mockFindActiveSessions.mockResolvedValue([session]);
+    mockGetActiveConnections.mockReturnValue([]);
+    mockMayStillReconnect.mockReturnValue(true);
+
+    await checkSessionCredits();
+
+    expect(mockMarkDisconnected).not.toHaveBeenCalled();
+    expect(mockMayStillReconnect).toHaveBeenCalledWith('machine-001');
   });
 
   it('CM-03: 应该扣除用户点数', async () => {

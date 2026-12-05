@@ -512,7 +512,7 @@ describe('会话生命周期集成测试', () => {
     const creditsBefore = Number((await db('users').where({ id: testUser.id }).first()).credits);
     const lastHistoryId = (await db('credit_history').max('id as maxId').first()).maxId || 0;
 
-    const count = await handleMachineOfflineSessions(testMachine.id, REASON);
+    const count = await handleMachineOfflineSessions(testMachine.id, REASON, { force: true });
 
     expect(count).toBe(2);
 
@@ -542,7 +542,7 @@ describe('会话生命周期集成测试', () => {
     expect(newHistory.length).toBe(2);
 
     // 幂等：再次触发没有新的结算、没有新的扣点
-    expect(await handleMachineOfflineSessions(testMachine.id, REASON)).toBe(0);
+    expect(await handleMachineOfflineSessions(testMachine.id, REASON, { force: true })).toBe(0);
     expect(Number((await db('users').where({ id: testUser.id }).first()).credits)).toBe(creditsAfter);
     expect((await db('credit_history').where('id', '>', lastHistoryId)).length).toBe(2);
   });

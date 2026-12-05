@@ -2,7 +2,7 @@
  * machine-offline.service 单元测试
  * 机器离线时的统一会话结算入口
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 import { SessionStatus, WebhookEventType } from '../../../shared/types/index.js';
 
 vi.mock('../../../models/session/index.js', () => ({
@@ -38,7 +38,14 @@ vi.mock('../../../services/memory-store.service.js', () => ({
     updateSessionStatus: vi.fn(),
     getAllSessions: vi.fn().mockReturnValue([]),
     markMachineOffline: vi.fn(),
+    getMachine: vi.fn().mockReturnValue(undefined),
   },
+}));
+
+const mockIsConnected = vi.fn<boolean, [string], boolean>(() => false);
+
+vi.mock('../../../services/machine-grpc/index.js', () => ({
+  connectionManager: { isConnected: mockIsConnected },
 }));
 
 vi.mock('@shared/utils/logger.js', () => ({
@@ -91,7 +98,7 @@ describe('handleMachineOfflineSessions', () => {
       activeSession('s2'),
     ] as never);
 
-    await handleMachineOfflineSessions('m1', REASON);
+    await handleMachineOfflineSessions('m1', REASON, { force: true });
 
     expect(SessionModel.findActiveSessionsByMachineId).toHaveBeenCalledTimes(1);
     expect(SessionModel.findActiveSessionsByMachineId).toHaveBeenCalledWith('m1');
@@ -106,7 +113,7 @@ describe('handleMachineOfflineSessions', () => {
       activeSession('s2', { status: SessionStatus.CONNECTED }),
     ] as never);
 
-    await handleMachineOfflineSessions('m1', REASON);
+    await handleMachineOfflineSessions('m1', REASON, { force: true });
 
     expect(SessionModel.markDisconnected).toHaveBeenCalledTimes(2);
     expect(SessionModel.markDisconnected).toHaveBeenCalledWith('s1', 0, {
@@ -122,7 +129,7 @@ describe('handleMachineOfflineSessions', () => {
   it('不额外调用 deductCredits / decrementInstanceCount / markError', async () => {
     vi.mocked(SessionModel.findActiveSessionsByMachineId).mockResolvedValue([activeSession('s1')] as never);
 
-    await handleMachineOfflineSessions('m1', REASON);
+    await handleMachineOfflineSessions('m1', REASON, { force: true });
 
     // 不该发生的事：重复扣点
     expect(UserModel.deductCredits).not.toHaveBeenCalled();
@@ -145,7 +152,7 @@ describe('handleMachineOfflineSessions', () => {
       return { id, status: SessionStatus.ERROR, duration: 60 };
     });
 
-    const count = await handleMachineOfflineSessions('m1', REASON);
+    const count = await handleMachineOfflineSessions('m1', REASON, { force: true });
 
     expect(count).toBe(2);
     expect(SessionModel.markDisconnected).toHaveBeenCalledTimes(3);
@@ -164,7 +171,7 @@ describe('handleMachineOfflineSessions', () => {
         : { id, status: SessionStatus.ERROR, duration: 5 }
     );
 
-    const count = await handleMachineOfflineSessions('m1', REASON);
+    const count = await handleMachineOfflineSessions('m1', REASON, { force: true });
 
     expect(count).toBe(1);
     expect(createWebhookEvent).toHaveBeenCalledTimes(1);
@@ -177,7 +184,7 @@ describe('handleMachineOfflineSessions', () => {
       activeSession('s2'),
     ] as never);
 
-    await handleMachineOfflineSessions('m1', REASON);
+    await handleMachineOfflineSessions('m1', REASON, { force: true });
 
     expect(createWebhookEvent).toHaveBeenCalledTimes(2);
     for (const call of vi.mocked(createWebhookEvent).mock.calls) {
@@ -196,7 +203,7 @@ describe('handleMachineOfflineSessions', () => {
     vi.mocked(SessionModel.findActiveSessionsByMachineId).mockResolvedValue([activeSession('s1')] as never);
     vi.mocked(createWebhookEvent).mockRejectedValueOnce(new Error('webhook down'));
 
-    await expect(handleMachineOfflineSessions('m1', REASON)).resolves.toBe(1);
+    await expect(handleMachineOfflineSessions('m1', REASON, { force: true })).resolves.toBe(1);
     expect(logger.error).toHaveBeenCalledWith(`发送会话 s1 的离线 webhook 失败:`, expect.any(Error));
   });
 
@@ -209,7 +216,7 @@ describe('handleMachineOfflineSessions', () => {
       id === 's1' ? { id, machine_id: 'm1', status: SessionStatus.CONNECTED, last_activity: new Date() } : undefined
     );
 
-    await handleMachineOfflineSessions('m1', REASON);
+    await handleMachineOfflineSessions('m1', REASON, { force: true });
 
     expect(memoryStore.updateSessionStatus).toHaveBeenCalledTimes(1);
     const updated = vi.mocked(memoryStore.updateSessionStatus).mock.calls[0][0];
@@ -221,7 +228,7 @@ describe('handleMachineOfflineSessions', () => {
   it('没有活跃会话时返回 0 且不发 webhook', async () => {
     vi.mocked(SessionModel.findActiveSessionsByMachineId).mockResolvedValue([]);
 
-    await expect(handleMachineOfflineSessions('m1', REASON)).resolves.toBe(0);
+    await expect(handleMachineOfflineSessions('m1', REASON, { force: true })).resolves.toBe(0);
     expect(SessionModel.markDisconnected).not.toHaveBeenCalled();
     expect(createWebhookEvent).not.toHaveBeenCalled();
   });
@@ -237,8 +244,8 @@ describe('handleMachineOfflineSessions', () => {
       return { id, status: SessionStatus.ERROR, duration: 1 };
     });
 
-    const first = handleMachineOfflineSessions('m1', REASON);
-    const second = handleMachineOfflineSessions('m1', REASON);
+    const first = handleMachineOfflineSessions('m1', REASON, { force: true });
+    const second = handleMachineOfflineSessions('m1', REASON, { force: true });
     release();
 
     await expect(first).resolves.toBe(1);
@@ -247,7 +254,7 @@ describe('handleMachineOfflineSessions', () => {
     expect(createWebhookEvent).toHaveBeenCalledTimes(1);
 
     // 进行中的处理结束后可以再次触发
-    await expect(handleMachineOfflineSessions('m1', REASON)).resolves.toBe(1);
+    await expect(handleMachineOfflineSessions('m1', REASON, { force: true })).resolves.toBe(1);
   });
 
   it('不同机器互不影响：一台机器处理中不阻塞另一台', async () => {
@@ -266,10 +273,10 @@ describe('handleMachineOfflineSessions', () => {
       return { id, status: SessionStatus.ERROR, duration: 1 };
     });
 
-    const first = handleMachineOfflineSessions('m1', REASON);
+    const first = handleMachineOfflineSessions('m1', REASON, { force: true });
     // 等上一条调用的动态 import 完成（vitest 对同一 mock 模块的并发首次 import 不稳定）
     await new Promise((resolve) => setTimeout(resolve, 10));
-    const second = handleMachineOfflineSessions('m2', '机器离线：连接断开');
+    const second = handleMachineOfflineSessions('m2', '机器离线：连接断开', { force: true });
 
     // m2 不必等 m1 结算完成
     await expect(second).resolves.toBe(1);
@@ -279,5 +286,102 @@ describe('handleMachineOfflineSessions', () => {
     expect(SessionModel.markDisconnected).toHaveBeenCalledTimes(2);
     expect(createWebhookEvent).toHaveBeenCalledTimes(2);
     expect(logger.warn).not.toHaveBeenCalled();
+  });
+});
+
+describe('离线结算前的重连窗口', () => {
+  let SessionModel: ReturnType<typeof vi.fn>;
+  let memoryStore: Record<string, ReturnType<typeof vi.fn>>;
+  let createWebhookEvent: ReturnType<typeof vi.fn>;
+  let handleMachineOfflineSessions: typeof import('../../../services/machine-offline.service.js').handleMachineOfflineSessions;
+  let resetOfflineGraceForTests: typeof import('../../../services/machine-offline.service.js').resetOfflineGraceForTests;
+  let RECONNECT_GRACE_MS: number;
+
+  beforeAll(async () => {
+    const offline = await import('../../../services/machine-offline.service.js');
+    handleMachineOfflineSessions = offline.handleMachineOfflineSessions;
+    resetOfflineGraceForTests = offline.resetOfflineGraceForTests;
+    RECONNECT_GRACE_MS = offline.RECONNECT_GRACE_MS;
+    ({ SessionModel } = await import('../../../models/session/index.js'));
+    ({ memoryStore } = await import('../../../services/memory-store.service.js'));
+    ({ createWebhookEvent } = await import('../../../utils/webhook.js'));
+  });
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    mockIsConnected.mockReturnValue(false);
+    vi.mocked(SessionModel.markDisconnected).mockImplementation(async (id: string) => ({
+      id,
+      status: SessionStatus.ERROR,
+      duration: 120,
+    }));
+    vi.mocked(SessionModel.findActiveSessionsByMachineId).mockResolvedValue([activeSession('s1')] as never);
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-05T12:00:00Z'));
+    // 默认把「模块加载时刻」拨到很久以前：窗口只取决于机器自己的心跳
+    resetOfflineGraceForTests(Date.now() - RECONNECT_GRACE_MS * 10);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function machineWithLastHeartbeat(ageMs: number) {
+    vi.mocked(memoryStore.getMachine).mockReturnValue({ last_heartbeat: new Date(Date.now() - ageMs) } as never);
+  }
+
+  it('GR-01: 机器 10 秒前还有心跳 → 先不结算；窗口过后仍没连上才结算', async () => {
+    machineWithLastHeartbeat(10_000);
+
+    await expect(handleMachineOfflineSessions('m1', REASON)).resolves.toBe(0);
+    expect(SessionModel.markDisconnected).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(RECONNECT_GRACE_MS);
+
+    expect(SessionModel.markDisconnected).toHaveBeenCalledTimes(1);
+    expect(createWebhookEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it('GR-02: 窗口内重连成功 → 不结算', async () => {
+    machineWithLastHeartbeat(10_000);
+    await handleMachineOfflineSessions('m1', REASON);
+
+    mockIsConnected.mockReturnValue(true);
+    await vi.advanceTimersByTimeAsync(RECONNECT_GRACE_MS);
+
+    expect(SessionModel.markDisconnected).not.toHaveBeenCalled();
+    expect(createWebhookEvent).not.toHaveBeenCalled();
+  });
+
+  it('GR-03: 最后一次心跳已经超过窗口 → 立即结算', async () => {
+    machineWithLastHeartbeat(RECONNECT_GRACE_MS + 1000);
+
+    await expect(handleMachineOfflineSessions('m1', REASON)).resolves.toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('GR-04: 管理端刚启动、内存里还没有这台机器 → 窗口内不结算', async () => {
+    resetOfflineGraceForTests(); // 模块刚刚加载
+
+    await expect(handleMachineOfflineSessions('m1', REASON)).resolves.toBe(0);
+    expect(SessionModel.markDisconnected).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it('GR-05: 窗口内重复触发只排一个期，结算只发生一次', async () => {
+    machineWithLastHeartbeat(10_000);
+    await handleMachineOfflineSessions('m1', REASON);
+    await handleMachineOfflineSessions('m1', REASON);
+
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(RECONNECT_GRACE_MS);
+    expect(SessionModel.markDisconnected).toHaveBeenCalledTimes(1);
+  });
+
+  it('GR-06: force 跳过窗口立即结算', async () => {
+    machineWithLastHeartbeat(10_000);
+
+    await expect(handleMachineOfflineSessions('m1', REASON, { force: true })).resolves.toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

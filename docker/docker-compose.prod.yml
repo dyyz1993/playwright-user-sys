@@ -40,6 +40,8 @@ services:
       - ADMIN_USERNAME=${ADMIN_USERNAME}
       - ADMIN_PASSWORD=${ADMIN_PASSWORD}
       - GRPC_PORT=50051
+      # gRPC 共享密钥（可选）：不配或留空 = 不启用鉴权；配了就必须和 machine 用同一个值
+      - GRPC_AUTH_SECRET=${GRPC_AUTH_SECRET:-}
       - MACHINE_MONITOR_INTERVAL=${MACHINE_MONITOR_INTERVAL}
       - PUBLIC_MANAGER_URL=${PUBLIC_MANAGER_URL}
     healthcheck:
@@ -80,6 +82,7 @@ services:
       - MACHINE_NAME="Production Machine 1"
       - MANAGER_HOST=manager:50051
       - MACHINE_GRPC_PORT=50052
+      - GRPC_AUTH_SECRET=${GRPC_AUTH_SECRET:-}
       - PROXY_PORT=8082
       - MAX_SESSIONS=${MAX_SESSIONS}
       - SESSION_TIMEOUT=${SESSION_TIMEOUT}
@@ -135,6 +138,7 @@ services:
       - MACHINE_NAME="Production Machine 2"
       - MANAGER_HOST=manager:50051
       - MACHINE_GRPC_PORT=50053
+      - GRPC_AUTH_SECRET=${GRPC_AUTH_SECRET:-}
       - PROXY_PORT=8083
       - MAX_SESSIONS=${MAX_SESSIONS}
       - SESSION_TIMEOUT=${SESSION_TIMEOUT}

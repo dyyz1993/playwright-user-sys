@@ -1,4 +1,6 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+import { adminLogsPageQuerySchema } from '../../schemas/admin-pages.schema.js';
+import { redirectInvalidInput } from './invalid-input.js';
 import { getLogsPageData } from '../../controllers/admin/logs-page.controller.js';
 import { getSafeErrorMessage } from '../../utils/response.js';
 import { requireAdmin } from './require-admin.js';
@@ -11,7 +13,7 @@ export default async function adminLogPageRoutes(fastify: FastifyInstance): Prom
       try {
         if (!requireAdmin(request, reply)) return reply.redirect('/admin');
 
-        const query = request.query as Parameters<typeof getLogsPageData>[0];
+        const query = adminLogsPageQuerySchema.parse(request.query);
         const data = await getLogsPageData(query);
 
         return reply.view('pages/logs', {
@@ -22,6 +24,8 @@ export default async function adminLogPageRoutes(fastify: FastifyInstance): Prom
           flash: request.flash,
         });
       } catch (error: unknown) {
+        const redirected = redirectInvalidInput(request, reply, error, '/admin/logs');
+        if (redirected) return redirected;
         request.log.error({ err: error }, '获取操作日志失败');
         request.flash('error', '获取操作日志失败: ' + getSafeErrorMessage(error));
         return reply.redirect('/admin');

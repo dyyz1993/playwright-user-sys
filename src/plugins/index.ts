@@ -21,6 +21,7 @@ import ejs from 'ejs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { config } from '../config/index.js';
+import { getCorsOrigins, isHttpsEnabled } from '../config/env.js';
 import { logger } from '@shared/utils/logger.js';
 
 export default fp(async function (fastify: FastifyInstance) {
@@ -35,7 +36,7 @@ export default fp(async function (fastify: FastifyInstance) {
     });
   }
 
-  const isHttps = process.env.NODE_ENV === 'production' && process.env.HTTPS === 'true';
+  const isHttps = process.env.NODE_ENV === 'production' && isHttpsEnabled();
   await fastify.register(helmet, {
     ...(isHttps
       ? {
@@ -94,11 +95,7 @@ export default fp(async function (fastify: FastifyInstance) {
   });
 
   // 注册 CORS 插件
-  const defaultOrigins =
-    process.env.NODE_ENV === 'production' ? [] : ['http://localhost:3000', 'http://localhost:5173'];
-  const allowedOrigins = process.env.CORS_ORIGINS
-    ? process.env.CORS_ORIGINS.split(',').map((s) => s.trim())
-    : defaultOrigins;
+  const allowedOrigins = getCorsOrigins(process.env.NODE_ENV);
 
   await fastify.register(cors, {
     origin: (origin: string | undefined): Promise<string | boolean> => {

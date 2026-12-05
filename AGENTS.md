@@ -12,7 +12,10 @@ pnpm dev:machine      # Start machine service development server
 pnpm dev:minimal      # Start minimal server
 
 # Building and Production
-pnpm build            # Build TypeScript (skips libCheck, allows implicit any)
+pnpm typecheck        # Type-check only, no emit (src + tests + scripts/*.ts); CI runs this
+pnpm build            # Emit to dist (tsc + tsc-alias + copy protos/public); Docker/CI builds use this
+pnpm build:check      # Alias of pnpm typecheck
+pnpm build:emit       # Alias of pnpm build (kept for Dockerfiles)
 pnpm start            # Start production server
 pnpm start:server     # Start server with tsx
 pnpm start:machine    # Start machine service

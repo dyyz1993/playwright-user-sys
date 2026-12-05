@@ -1,5 +1,22 @@
+#!/bin/sh
 # Pre-commit hook — 第一道防线
 # 即使使用 --no-verify 跳过，pre-push 和 CI 会再次检查
+#
+# 依赖自检：找不到 pnpm / node，或 node_modules 不存在时，需要依赖的步骤跳过并提示，
+# 不把提交卡死（pre-push 和 CI 仍会检查）。4 个数量门禁脚本只用 grep，照常执行。
+
+HOOK_DIR=$(cd "$(dirname "$0")" && pwd)
+REPO_ROOT=$(cd "$HOOK_DIR/.." && pwd)
+
+# 公共函数（hook_ensure_node_path / hook_check_deps）在 hook-common.sh 里。
+# 加载不了就直接失败：否则下面每个 hook_check_deps 调用都会 command not found 并走跳过分支，等于悄悄放行。
+if [ ! -f "$HOOK_DIR/hook-common.sh" ]; then
+  echo "❌ 找不到 $HOOK_DIR/hook-common.sh，钩子中止"
+  exit 1
+fi
+. "$HOOK_DIR/hook-common.sh"
+
+hook_ensure_node_path
 
 echo ""
 echo "╔══════════════════════════════════════════════╗"
@@ -8,15 +25,24 @@ echo "╚═══════════════════════�
 echo ""
 
 FAILED=0
+SKIPPED=""
 
 # 1. ESLint + Prettier (lint-staged)
 echo "1️⃣  ESLint + Prettier 检查..."
-pnpm lint-staged || FAILED=1
+if hook_check_deps "lint-staged" "提交"; then
+  pnpm lint-staged || FAILED=1
+else
+  SKIPPED="$SKIPPED lint-staged"
+fi
 
-# 2. TypeScript 类型检查
+# 2. TypeScript 类型检查（生产代码 + 测试 + 脚本；产物构建交给 Docker / CI，不在每次提交时跑）
 echo ""
 echo "2️⃣  TypeScript 类型检查..."
-pnpm build || FAILED=1
+if hook_check_deps "typecheck" "提交"; then
+  pnpm typecheck || FAILED=1
+else
+  SKIPPED="$SKIPPED typecheck"
+fi
 
 # 3. any/unknown 数量检查
 echo ""
@@ -37,6 +63,12 @@ bash scripts/check-ts-ignore.sh || FAILED=1
 echo ""
 echo "6️⃣  空捕获检查..."
 bash scripts/check-empty-catch.sh || FAILED=1
+
+if [ -n "$SKIPPED" ]; then
+  echo ""
+  echo "⚠️  Pre-commit 已跳过（本地未执行）:$SKIPPED"
+  echo "   这些检查仍会在 pre-push 和 CI 中执行"
+fi
 
 if [ "$FAILED" -ne 0 ]; then
   echo ""

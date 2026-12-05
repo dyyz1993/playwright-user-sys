@@ -18,6 +18,7 @@ import {
   paginationQuerySchema,
   batchOperationRequestSchema,
   updateMachineInputSchema,
+  cleanupMachinesRequestSchema,
 } from '../schemas/index.js';
 import { toMachineMemoryDTO } from '@shared/mappers/index.js';
 import { IdParamRoute, CleanupOldMachinesBodyRoute } from '@shared/types/routes.js';
@@ -258,7 +259,8 @@ export async function refreshMachineStatus(request: FastifyRequest, reply: Fasti
 // 清理长时间未活动的机器
 export async function cleanupOldMachines(request: FastifyRequest<CleanupOldMachinesBodyRoute>, reply: FastifyReply) {
   try {
-    const { daysThreshold = 30 } = request.body;
+    // 不带请求体时 request.body 是 undefined，按"全部用默认值"处理
+    const { daysThreshold } = cleanupMachinesRequestSchema.parse(request.body ?? {});
 
     // 导入必要的服务
     const { cleanupOldMachines: cleanup } = await import('../services/machine-monitor.service.js');
@@ -276,6 +278,10 @@ export async function cleanupOldMachines(request: FastifyRequest<CleanupOldMachi
       deleted: 0, // 这里暂时无法知道实际删除数量
     });
   } catch (error: unknown) {
+    if (error instanceof z.ZodError) {
+      return sendError(reply, '无效的请求数据: ' + error.errors.map((e) => e.message).join(', '), 400);
+    }
+
     return logAndSendError(request, reply, error, '清理旧机器记录失败');
   }
 }
@@ -341,13 +347,14 @@ export async function deleteMachine(request: FastifyRequest<IdParamRoute>, reply
       return sendError(reply, '机器不存在', 404);
     }
 
-    // 如果机器在线，先发送关闭命令并断开连接
+    // 如果机器在线，断开连接后再删记录。注意：这里不会停止 machine 进程，它上面的浏览器会话也不受影响
     if (machine.status === 'online') {
       try {
         const { connectionManager } = await import('../services/machine-grpc/index.js');
         if (connectionManager.isConnected(machineId)) {
-          // 先发送永久关闭命令，告诉机器端不要重连
-          request.log.info(`发送永久关闭命令: ${machineId}`);
+          // 调用保留（不改变现有行为），但这条命令不在 proto 的 ManagerMessage oneof 里，machine 收不到；
+          // 它只写进流里占 500ms，不会被当成"不要重连"的指令
+          request.log.info(`写入关闭命令: ${machineId}（该分支不在 proto 里，machine 不会收到）`);
           connectionManager.sendShutdownCommand(machineId);
 
           // 等待一小段时间，确保命令被发送

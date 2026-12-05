@@ -3,6 +3,7 @@ import { MachineModel } from '../../models/machine.model.js';
 import { calculateCreditsUsed } from '@shared/utils/credits-calculator.js';
 import type { ConnectionCommands } from './connection-commands.js';
 import type { MachineMessage, Heartbeat, SessionScreenshot, SessionStatusUpdate } from '../../shared/types/grpc.js';
+import { heartbeatSchema, sessionScreenshotSchema, sessionStatusUpdateSchema, describeZodError } from './schemas.js';
 
 export class ConnectionMessageHandler {
   constructor(private commands: ConnectionCommands) {}
@@ -11,12 +12,29 @@ export class ConnectionMessageHandler {
     try {
       logger.debug(`收到机器消息 (${machineId}): ${JSON.stringify(message)}`);
 
+      // gRPC 端口没有鉴权，machine 上报的内容一律先过 schema；不合法的消息 warn + 忽略，不让流崩掉。
+      // 其中 session_status.duration 直接进计费，非法值必须在这里拦住。
       if (message.heartbeat) {
-        await this.handleHeartbeat(machineId, message.heartbeat);
+        const parsed = heartbeatSchema.safeParse(message.heartbeat);
+        if (!parsed.success) {
+          logger.warn(`忽略不合法的心跳消息 (${machineId}): ${describeZodError(parsed.error)}`);
+          return;
+        }
+        await this.handleHeartbeat(machineId, parsed.data);
       } else if (message.session_status) {
-        await this.handleSessionStatus(machineId, message.session_status);
+        const parsed = sessionStatusUpdateSchema.safeParse(message.session_status);
+        if (!parsed.success) {
+          logger.warn(`忽略不合法的会话状态消息 (${machineId}): ${describeZodError(parsed.error)}`);
+          return;
+        }
+        await this.handleSessionStatus(machineId, parsed.data);
       } else if (message.session_screenshot) {
-        await this.handleSessionScreenshot(machineId, message.session_screenshot);
+        const parsed = sessionScreenshotSchema.safeParse(message.session_screenshot);
+        if (!parsed.success) {
+          logger.warn(`忽略不合法的会话截图消息 (${machineId}): ${describeZodError(parsed.error)}`);
+          return;
+        }
+        await this.handleSessionScreenshot(machineId, parsed.data);
       } else {
         logger.warn(`收到未知类型的消息 (${machineId}): ${JSON.stringify(message)}`);
       }

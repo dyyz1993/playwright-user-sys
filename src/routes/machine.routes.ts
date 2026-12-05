@@ -12,7 +12,9 @@ import {
   getMachineSessionsResponseSchema,
   markMachineOfflineResponseSchema,
   errorResponseSchema,
-  idParamSchema,
+  machineIdParamSchema,
+  cleanupMachinesRequestSchema,
+  deleteMachineRequestSchema,
 } from '../schemas/index.js';
 
 export default async function machineRoutes(fastify: FastifyInstance): Promise<void> {
@@ -39,7 +41,7 @@ export default async function machineRoutes(fastify: FastifyInstance): Promise<v
     {
       onRequest: [fastify.verifyApiKey, fastify.verifyAdmin],
       schema: {
-        params: zodToRequestSchema(idParamSchema),
+        params: zodToRequestSchema(machineIdParamSchema),
         body: zodToRequestSchema(updateMachineStatusRequestSchema),
         response: {
           200: zodToJsonSchema(updateMachineStatusResponseSchema),
@@ -75,7 +77,7 @@ export default async function machineRoutes(fastify: FastifyInstance): Promise<v
     {
       onRequest: [fastify.verifyJWT, fastify.verifyAdmin],
       schema: {
-        params: zodToRequestSchema(idParamSchema),
+        params: zodToRequestSchema(machineIdParamSchema),
         response: {
           200: zodToJsonSchema(getMachineByIdResponseSchema),
           401: zodToJsonSchema(errorResponseSchema),
@@ -94,7 +96,7 @@ export default async function machineRoutes(fastify: FastifyInstance): Promise<v
     {
       onRequest: [fastify.verifyJWT, fastify.verifyAdmin],
       schema: {
-        params: zodToRequestSchema(idParamSchema),
+        params: zodToRequestSchema(machineIdParamSchema),
         response: {
           200: zodToJsonSchema(getMachineSessionsResponseSchema),
           401: zodToJsonSchema(errorResponseSchema),
@@ -113,7 +115,7 @@ export default async function machineRoutes(fastify: FastifyInstance): Promise<v
     {
       onRequest: [fastify.verifyJWT, fastify.verifyAdmin],
       schema: {
-        params: zodToRequestSchema(idParamSchema),
+        params: zodToRequestSchema(machineIdParamSchema),
         response: {
           200: zodToJsonSchema(markMachineOfflineResponseSchema),
           401: zodToJsonSchema(errorResponseSchema),
@@ -156,7 +158,7 @@ export default async function machineRoutes(fastify: FastifyInstance): Promise<v
     {
       onRequest: [fastify.verifyJWT, fastify.verifyAdmin],
       schema: {
-        params: zodToRequestSchema(idParamSchema),
+        params: zodToRequestSchema(machineIdParamSchema),
         response: {
           200: {
             type: 'object',
@@ -183,12 +185,7 @@ export default async function machineRoutes(fastify: FastifyInstance): Promise<v
     {
       onRequest: [fastify.verifyJWT, fastify.verifyAdmin],
       schema: {
-        body: {
-          type: 'object',
-          properties: {
-            daysThreshold: { type: 'number', default: 30 },
-          },
-        },
+        body: zodToRequestSchema(cleanupMachinesRequestSchema),
         response: {
           200: {
             type: 'object',
@@ -198,6 +195,7 @@ export default async function machineRoutes(fastify: FastifyInstance): Promise<v
               deleted: { type: 'number' },
             },
           },
+          400: zodToJsonSchema(errorResponseSchema),
           401: zodToJsonSchema(errorResponseSchema),
           403: zodToJsonSchema(errorResponseSchema),
         },
@@ -213,12 +211,8 @@ export default async function machineRoutes(fastify: FastifyInstance): Promise<v
     {
       onRequest: [fastify.verifyJWT, fastify.verifyAdmin],
       schema: {
-        params: zodToRequestSchema(idParamSchema),
-        body: {
-          type: 'object',
-          properties: {},
-          additionalProperties: true,
-        },
+        params: zodToRequestSchema(machineIdParamSchema),
+        body: zodToRequestSchema(deleteMachineRequestSchema),
         response: {
           200: {
             type: 'object',

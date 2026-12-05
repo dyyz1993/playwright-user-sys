@@ -1,4 +1,6 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+import { adminSessionsPageQuerySchema, adminSessionIdParamSchema } from '../../schemas/admin-pages.schema.js';
+import { redirectInvalidInput } from './invalid-input.js';
 import { getSessionsPageData } from '../../controllers/admin/sessions-page.controller.js';
 import { getSessionDetailPageData } from '../../controllers/admin/session-detail-page.controller.js';
 import { getSafeErrorMessage } from '../../utils/response.js';
@@ -12,7 +14,7 @@ export default async function adminSessionPageRoutes(fastify: FastifyInstance): 
       try {
         if (!requireAdmin(request, reply)) return reply.redirect('/admin');
 
-        const query = request.query as Parameters<typeof getSessionsPageData>[0];
+        const query = adminSessionsPageQuerySchema.parse(request.query);
         const data = await getSessionsPageData(query);
 
         return reply.view('pages/sessions', {
@@ -23,6 +25,8 @@ export default async function adminSessionPageRoutes(fastify: FastifyInstance): 
           flash: request.flash,
         });
       } catch (error: unknown) {
+        const redirected = redirectInvalidInput(request, reply, error, '/admin/sessions');
+        if (redirected) return redirected;
         request.log.error({ err: error }, '获取会话列表失败');
         request.flash('error', '获取会话列表失败: ' + getSafeErrorMessage(error));
         return reply.redirect('/admin');
@@ -37,8 +41,13 @@ export default async function adminSessionPageRoutes(fastify: FastifyInstance): 
       try {
         if (!requireAdmin(request, reply)) return reply.redirect('/admin');
 
-        const params = request.params as { id: string };
-        const data = await getSessionDetailPageData(params.id);
+        // 非法 id 必然查不到：按"会话不存在"处理
+        const params = adminSessionIdParamSchema.safeParse(request.params);
+        if (!params.success) {
+          request.flash('error', '会话不存在');
+          return reply.redirect('/admin/sessions');
+        }
+        const data = await getSessionDetailPageData(params.data.id);
 
         if (!data) {
           request.flash('error', '会话不存在');

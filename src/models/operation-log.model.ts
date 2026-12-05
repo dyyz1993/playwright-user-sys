@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { logger } from '@shared/utils/logger.js';
 import { db } from '../config/database.js';
 import { PaginationQuery, PaginatedResponse } from '@shared/types/index.js';
@@ -16,26 +17,45 @@ export interface CreateOperationLogInput {
   target_user_id?: number;
 }
 
-function parseLogDetails(raw: OperationLogRow): OperationLog {
-  try {
-    return {
-      ...raw,
-      details: raw.details
-        ? typeof raw.details === 'string'
-          ? (JSON.parse(raw.details) as Record<string, unknown>)
-          : (raw.details as Record<string, unknown>)
-        : null,
-      created_at: new Date(raw.created_at),
-      updated_at: new Date(raw.updated_at),
-    };
-  } catch {
-    return {
-      ...raw,
-      details: { error: '无法解析的数据', raw: raw.details },
-      created_at: new Date(raw.created_at),
-      updated_at: new Date(raw.updated_at),
-    };
+/** details 是 JSON 列：列里存的必须是一个对象（键值对），数组 / 数字 / 字符串都不算 */
+const logDetailsSchema = z.record(z.string(), z.unknown());
+
+/** JSON 解析失败或结构不对时的占位，保留原始内容方便排查 */
+const UNPARSEABLE_DETAILS = (raw: OperationLogRow['details']): Record<string, unknown> => ({
+  error: '无法解析的数据',
+  raw,
+});
+
+/**
+ * 把 details 列归一成对象：非法 JSON / 不是对象 → { error, raw }；列为空 → null。
+ * 返回 null 表示解析失败，由调用方决定要不要打日志。
+ */
+function parseDetailsColumn(raw: OperationLogRow['details']): Record<string, unknown> | null {
+  if (!raw) return null;
+
+  let parsed: unknown;
+  if (typeof raw === 'string') {
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  } else {
+    parsed = raw;
   }
+
+  const result = logDetailsSchema.safeParse(parsed);
+  return result.success ? result.data : null;
+}
+
+function parseLogDetails(raw: OperationLogRow): OperationLog {
+  const details = parseDetailsColumn(raw.details);
+  return {
+    ...raw,
+    details: raw.details && details === null ? UNPARSEABLE_DETAILS(raw.details) : details,
+    created_at: new Date(raw.created_at),
+    updated_at: new Date(raw.updated_at),
+  };
 }
 
 export class OperationLogModel {
@@ -63,20 +83,13 @@ export class OperationLogModel {
       const log = await db('operation_logs').where({ id }).first();
       if (!log) return null;
 
-      try {
-        // 如果 details 是字符串，尝试解析为 JSON 对象
-        // 如果已经是对象，直接使用
-        return {
-          ...log,
-          details: log.details ? (typeof log.details === 'string' ? JSON.parse(log.details) : log.details) : null,
-        };
-      } catch (parseError: unknown) {
-        logger.error(`解析日志详情失败 (ID: ${id}):`, parseError);
-        return {
-          ...log,
-          details: { error: '无法解析的数据', raw: log.details },
-        };
+      // details 列：合法 JSON 对象 → 原样返回；非法 JSON / 结构不对 → { error, raw } 占位
+      const details = parseDetailsColumn(log.details);
+      if (log.details && details === null) {
+        logger.error(`解析日志详情失败 (ID: ${id}):`, log.details);
+        return { ...log, details: UNPARSEABLE_DETAILS(log.details) };
       }
+      return { ...log, details };
     } catch (error: unknown) {
       logger.error(`查找日志失败 (ID: ${id}):`, error);
       return null;

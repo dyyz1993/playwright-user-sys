@@ -9,119 +9,269 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '../../');
 
-const envSchema = z
-  .object({
-    // ============================================================
-    // 数据库配置 (Database)
-    // ============================================================
-    /** 数据库类型, 可选 'sqlite' | 'mysql', 默认 sqlite */
-    DB_TYPE: z.enum(['sqlite', 'mysql']).default('sqlite'),
-    /** 数据库名称, 默认 'playwright_user_sys' */
-    DB_NAME: z.string().default('playwright_user_sys'),
-    /** SQLite 数据库文件路径, 仅 DB_TYPE=sqlite 时生效 */
-    DB_PATH: z.string().optional(),
-    /** SQLite 驱动选择, 可选 'better-sqlite3' | 'node-sqlite', 默认 better-sqlite3 */
-    DB_DRIVER: z.enum(['better-sqlite3', 'node-sqlite']).default('better-sqlite3').optional(),
-    /** MySQL 主机地址, 仅 DB_TYPE=mysql 时必填 */
-    DB_HOST: z.string().optional(),
-    /** MySQL 端口号, 默认 3306 */
-    DB_PORT: z.string().optional(),
-    /** MySQL 用户名 */
-    DB_USER: z.string().optional(),
-    /** MySQL 密码 */
-    DB_PASSWORD: z.string().optional(),
-    /** MySQL 连接池最小连接数 */
-    DB_POOL_MIN: z.string().optional(),
-    /** MySQL 连接池最大连接数 */
-    DB_POOL_MAX: z.string().optional(),
+type EnvSource = Record<string, string | undefined>;
 
-    // ============================================================
-    // JWT / 认证配置 (Auth)
-    // ============================================================
-    /** JWT 签名密钥, 生产环境必填 */
-    JWT_SECRET: z.string().optional(),
-    /** JWT 过期时间, 支持/ms/lib格式如 '1d'/'24h'/'3600s', 默认 '1d' */
-    JWT_EXPIRES_IN: z.string().default('1d'),
-    /** 管理员初始用户名, 默认 'admin' */
-    ADMIN_USERNAME: z.string().default('admin'),
-    /** 管理员初始密码, 最少 8 位字符 */
-    ADMIN_PASSWORD: z.string().min(8, 'ADMIN_PASSWORD must be set and at least 8 characters'),
+// ============================================================
+// schema 积木：类型 + 范围在 schema 层面定死，导出的 env 直接是 number
+// ============================================================
 
-    // ============================================================
-    // WebSocket 配置 (WebSocket)
-    // ============================================================
-    /** 浏览器实例超时时间(毫秒), 默认 60000 (60s) */
-    INSTANCE_TIMEOUT: z.string().default('60000'),
+/** 空字符串当作未设置：`.env` 里写 `X=` 以前靠 `|| default` 落到默认值，这个行为保持不变 */
+const unsetIfBlank = <T extends z.ZodTypeAny>(schema: T) =>
+  z.preprocess((value: unknown) => (typeof value === 'string' && value.trim() === '' ? undefined : value), schema);
 
-    // ============================================================
-    // API / 服务器配置 (Server)
-    // ============================================================
-    /** HTTP 服务监听端口, 默认 3000 */
-    PORT: z.string().default('3000'),
-    /** HTTP 服务监听主机, 默认 'localhost' */
-    HOST: z.string().default('localhost'),
-    /** 运行环境, 可选 'development' | 'production' | 'test' */
-    NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
-    /** 公共访问的 Manager URL, 用于统一流量入口, 例: 'manager.example.com:3000' */
-    PUBLIC_MANAGER_URL: z.string().optional(),
-    /** 前端 URL, 用于构建 viewer 页面链接 */
-    VITE_FRONTEND_URL: z.string().optional(),
-    /** 每用户最大同时活跃会话数, 默认 20 */
-    MAX_SESSIONS_PER_USER: z.coerce.number().default(20),
+/** 端口号：1..65535 的整数 */
+const portSchema = z.coerce.number().int().min(1).max(65535);
+/** 超时 / 间隔：正整数（单位由各变量自己注明） */
+const positiveIntSchema = z.coerce.number().int().positive();
+/** 连接池大小等：非负整数 */
+const nonNegativeIntSchema = z.coerce.number().int().nonnegative();
 
-    // ============================================================
-    // 浏览器 / 机器配置 (Browser/Machine)
-    // ============================================================
-    /** gRPC 服务端口, Manager 与 Machine 通信使用, 默认 50051 */
-    GRPC_PORT: z.string().default('50051'),
-    /** WebSocket 代理端口, 浏览器流量代理使用, 默认 8081 */
-    PROXY_PORT: z.string().default('8081'),
-    /** 机器健康监控轮询间隔(毫秒), 默认 30000 (30s) */
-    MACHINE_MONITOR_INTERVAL: z.string().default('30000'),
-    /** 公共访问的机器端点, 覆盖机器实际 IP, 例: 'example.com:8082' */
-    PUBLIC_MACHINE_ENDPOINT: z.string().optional(),
+/** pino 认的 level（大小写不敏感，这里统一转小写）；silent 是 pino 的关日志开关，线上可能用到 */
+const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'] as const;
 
-    // ============================================================
-    // 文件 / 存储配置 (Storage)
-    // ============================================================
-    // (暂无)
+/** HTTPS / DEMO_ENABLED 这类布尔开关，历史上只认字面量 'true' / 'false' */
+const booleanEnvSchema = z.enum(['true', 'false']);
 
-    // ============================================================
-    // 日志配置 (Logging)
-    // ============================================================
-    // (暂无)
-  })
-  .superRefine((data, ctx) => {
-    if (data.NODE_ENV === 'production' && !data.JWT_SECRET) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'JWT_SECRET is required in production environment',
-        path: ['JWT_SECRET'],
-      });
-    }
-  });
+export const JWT_SECRET_MIN_LENGTH = 32;
+const JWT_SECRET_TOO_SHORT_MESSAGE = 'JWT_SECRET must be at least 32 characters in production environment';
 
-const _env = envSchema.safeParse(process.env);
+export const envObjectSchema = z.object({
+  // ============================================================
+  // 数据库配置 (Database)
+  // ============================================================
+  /** 数据库类型, 可选 'sqlite' | 'mysql', 默认 sqlite */
+  DB_TYPE: z.enum(['sqlite', 'mysql']).default('sqlite'),
+  /** 数据库名称, 默认 'playwright_user_sys' */
+  DB_NAME: z.string().default('playwright_user_sys'),
+  /** SQLite 数据库文件路径, 仅 DB_TYPE=sqlite 时生效（config/database.ts 使用） */
+  DB_PATH: z.string().optional(),
+  /** SQLite 驱动选择, 可选 'better-sqlite3' | 'node-sqlite', 默认 better-sqlite3 */
+  DB_DRIVER: unsetIfBlank(z.enum(['better-sqlite3', 'node-sqlite']).default('better-sqlite3')),
+  /** SQLite 数据库文件路径, 仅 DB_TYPE=sqlite 时生效（config/index.ts 使用；与 DB_PATH 管同一件事，历史遗留） */
+  DB_FILENAME: unsetIfBlank(z.string().min(1).default('./data/playwright-user-sys.sqlite')),
+  /** MySQL 主机地址, 仅 DB_TYPE=mysql 时必填 */
+  DB_HOST: z.string().optional(),
+  /** MySQL 端口号, 默认 3306 */
+  DB_PORT: unsetIfBlank(portSchema.default(3306)),
+  /** MySQL 用户名 */
+  DB_USER: z.string().optional(),
+  /** MySQL 密码 */
+  DB_PASSWORD: z.string().optional(),
+  /** MySQL 连接池最小连接数, 默认 2 */
+  DB_POOL_MIN: unsetIfBlank(nonNegativeIntSchema.default(2)),
+  /** MySQL 连接池最大连接数, 默认 10 */
+  DB_POOL_MAX: unsetIfBlank(nonNegativeIntSchema.default(10)),
+  /** 进程时区, 只影响 MySQL 连接的 timezone 参数 */
+  TZ: unsetIfBlank(z.string().min(1).optional()),
 
-if (!_env.success) {
-  console.error('环境变量验证失败:', _env.error.format());
-  throw new Error('环境变量验证失败');
+  // ============================================================
+  // JWT / 认证配置 (Auth)
+  // ============================================================
+  /** JWT 签名密钥, 生产环境必填且至少 32 位 */
+  JWT_SECRET: z.string().optional(),
+  /** JWT 过期时间, 支持/ms/lib格式如 '1d'/'24h'/'3600s', 默认 '1d' */
+  JWT_EXPIRES_IN: z.string().default('1d'),
+  /** 管理员初始用户名, 默认 'admin' */
+  ADMIN_USERNAME: z.string().default('admin'),
+  /** 管理员初始密码, 最少 8 位字符 */
+  ADMIN_PASSWORD: z.string().min(8, 'ADMIN_PASSWORD must be set and at least 8 characters'),
+
+  // ============================================================
+  // 会话 / WebSocket 配置 (Session)
+  // ============================================================
+  /** 浏览器实例超时时间(毫秒), 默认 60000 (60s) */
+  INSTANCE_TIMEOUT: unsetIfBlank(positiveIntSchema.default(60000)),
+  /** 会话空闲超时(秒), 默认 60；注意 machine 侧同名变量单位是毫秒 */
+  SESSION_TIMEOUT: unsetIfBlank(positiveIntSchema.default(60)),
+
+  // ============================================================
+  // API / 服务器配置 (Server)
+  // ============================================================
+  /** HTTP 服务监听端口, 默认 3000 */
+  PORT: unsetIfBlank(portSchema.default(3000)),
+  /** HTTP 服务监听主机, 默认 'localhost' */
+  HOST: z.string().default('localhost'),
+  /** 运行环境, 可选 'development' | 'production' | 'test' */
+  NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+  /** 公共访问的 Manager URL, 用于统一流量入口, 例: 'manager.example.com:3000' */
+  PUBLIC_MANAGER_URL: z.string().optional(),
+  /** 前端 URL, 用于构建 viewer 页面链接 */
+  VITE_FRONTEND_URL: z.string().optional(),
+  /** 每用户最大同时活跃会话数, 默认 20 */
+  MAX_SESSIONS_PER_USER: unsetIfBlank(positiveIntSchema.default(20)),
+
+  // ============================================================
+  // 日志配置 (Logging)
+  // ============================================================
+  /** 日志级别, 默认 'info'；取值见 LOG_LEVELS（大小写不敏感） */
+  LOG_LEVEL: z.preprocess(
+    (value: unknown) => (typeof value === 'string' && value.trim() !== '' ? value.trim().toLowerCase() : undefined),
+    z.enum(LOG_LEVELS).default('info')
+  ),
+
+  // ============================================================
+  // Demo 体验功能配置
+  // ============================================================
+  /** 同时存在的 demo 会话上限, 默认 20 */
+  DEMO_MAX_SESSIONS: unsetIfBlank(positiveIntSchema.max(100000).default(20)),
+  /** demo 会话空闲超时(秒), 默认 300；注意 demo 会话另有 30 分钟的绝对超时 */
+  DEMO_IDLE_TIMEOUT: unsetIfBlank(positiveIntSchema.max(31536000).default(300)),
+
+  // ============================================================
+  // 浏览器 / 机器配置 (Browser/Machine)
+  // ============================================================
+  /** gRPC 服务端口, Manager 与 Machine 通信使用, 默认 50051 */
+  GRPC_PORT: unsetIfBlank(portSchema.default(50051)),
+  /** WebSocket 代理端口, 浏览器流量代理使用, 默认 8081（machine 侧同名变量默认 8082） */
+  PROXY_PORT: unsetIfBlank(portSchema.default(8081)),
+  /** 机器健康监控轮询间隔(毫秒), 默认 30000 (30s) */
+  MACHINE_MONITOR_INTERVAL: unsetIfBlank(positiveIntSchema.default(30000)),
+  /** 公共访问的机器端点, 覆盖机器实际 IP, 例: 'example.com:8082' */
+  PUBLIC_MACHINE_ENDPOINT: z.string().optional(),
+  /** gRPC 服务端共享密钥, 可选；设置后 manager / machine 的 gRPC 端口要求调用方在元数据 x-grpc-auth 里带同一个值 */
+  GRPC_AUTH_SECRET: unsetIfBlank(z.string().min(1).optional()),
+});
+
+export const envSchema = envObjectSchema.superRefine((data, ctx) => {
+  if (data.NODE_ENV === 'production' && !data.JWT_SECRET) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'JWT_SECRET is required in production environment',
+      path: ['JWT_SECRET'],
+    });
+  } else if (data.NODE_ENV === 'production' && (data.JWT_SECRET?.length ?? 0) < JWT_SECRET_MIN_LENGTH) {
+    // 开发 / 测试环境历史上允许短 secret（dev 兜底值本身就不足 32 位），只在生产卡长度
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: JWT_SECRET_TOO_SHORT_MESSAGE,
+      path: ['JWT_SECRET'],
+    });
+  }
+
+  if (data.DB_POOL_MIN > data.DB_POOL_MAX) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'DB_POOL_MIN must be less than or equal to DB_POOL_MAX',
+      path: ['DB_POOL_MAX'],
+    });
+  }
+});
+
+export type Env = z.infer<typeof envSchema>;
+
+/** 把校验失败整理成 `PATH: message` 列表，启动日志里一眼能看到是哪个变量写错 */
+export function formatEnvError(error: z.ZodError): string {
+  return error.issues.map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`).join('; ');
 }
 
+export function parseEnv(source: EnvSource): Env {
+  const parsed = envSchema.safeParse(source);
+  if (!parsed.success) {
+    throw new Error(`环境变量验证失败: ${formatEnvError(parsed.error)}`);
+  }
+  return parsed.data;
+}
+
+const _env = (() => {
+  try {
+    return parseEnv(process.env);
+  } catch (error: unknown) {
+    console.error(error instanceof Error ? error.message : error);
+    throw error;
+  }
+})();
+
 export const env = {
-  ..._env.data,
-  PORT: parseInt(_env.data.PORT, 10),
-  DB_PORT: _env.data.DB_PORT ? parseInt(_env.data.DB_PORT, 10) : 3306,
-  INSTANCE_TIMEOUT: parseInt(_env.data.INSTANCE_TIMEOUT, 10),
-  GRPC_PORT: parseInt(_env.data.GRPC_PORT, 10),
-  PROXY_PORT: parseInt(_env.data.PROXY_PORT, 10),
-  MACHINE_MONITOR_INTERVAL: parseInt(_env.data.MACHINE_MONITOR_INTERVAL, 10),
-  MAX_SESSIONS_PER_USER: _env.data.MAX_SESSIONS_PER_USER,
-  JWT_EXPIRES_IN: _env.data.JWT_EXPIRES_IN,
+  ..._env,
   ROOT_DIR: rootDir,
-  IS_DEV: _env.data.NODE_ENV === 'development',
-  IS_PROD: _env.data.NODE_ENV === 'production',
-  IS_TEST: _env.data.NODE_ENV === 'test',
+  IS_DEV: _env.NODE_ENV === 'development',
+  IS_PROD: _env.NODE_ENV === 'production',
+  IS_TEST: _env.NODE_ENV === 'test',
 };
 
 export default env;
+
+// ============================================================
+// 调用时才读取的变量
+// 插件注册 / 请求处理阶段才用到，且测试会在模块 import 之后再设置这些变量，
+// 所以不能在 import 时定死；每次调用读 process.env 并过 schema。
+// ============================================================
+
+/** CORS_ORIGINS：逗号分隔的来源列表，空项丢弃 */
+const corsOriginsSchema = z.preprocess(
+  (value: unknown) =>
+    // 空字符串按未设置处理（以前 `process.env.CORS_ORIGINS ? ... : default` 的行为）
+    typeof value !== 'string' || value.trim() === ''
+      ? undefined
+      : value
+          .split(',')
+          .map((item) => item.trim())
+          .filter((item) => item !== ''),
+  z.array(z.string().min(1)).optional()
+);
+
+const DEFAULT_DEV_CORS_ORIGINS = ['http://localhost:3000', 'http://localhost:5173'];
+
+/**
+ * 允许的 CORS 来源。未设置时：生产环境为空列表（不放行任何来源），其它环境为本地开发地址。
+ * nodeEnv 之所以做成参数，是因为测试会在运行时切换它，不能用 import 时的快照。
+ */
+export function getCorsOrigins(nodeEnv: string | undefined = process.env.NODE_ENV): string[] {
+  const parsed = corsOriginsSchema.safeParse(process.env.CORS_ORIGINS);
+  if (!parsed.success) {
+    // 历史行为：无法解析的值不阻止启动，按未设置处理
+    console.warn(`[env] CORS_ORIGINS 取值无效，按未设置处理: ${formatEnvError(parsed.error)}`);
+    return getDefaultCorsOrigins(nodeEnv);
+  }
+  return parsed.data ?? getDefaultCorsOrigins(nodeEnv);
+}
+
+function getDefaultCorsOrigins(nodeEnv: string | undefined): string[] {
+  return nodeEnv === 'production' ? [] : [...DEFAULT_DEV_CORS_ORIGINS];
+}
+
+/** HTTPS=true：只在生产环境生效（由调用方结合 NODE_ENV 判断） */
+export function isHttpsEnabled(): boolean {
+  return readBooleanEnv('HTTPS').value === 'true';
+}
+
+/** DEMO_ENABLED=false 关闭 demo 体验；未设置或其它取值均为开启（历史行为） */
+export function isDemoEnabled(): boolean {
+  return readBooleanEnv('DEMO_ENABLED').value !== 'false';
+}
+
+/** LOG_LEVEL：调用时读取，非法取值直接抛错（以前是 pino 创建 logger 时抛，现在提前到读配置时） */
+export function resolveLogLevel(): string {
+  const parsed = envObjectSchema.shape.LOG_LEVEL.safeParse(process.env.LOG_LEVEL);
+  if (!parsed.success) {
+    // 单字段 schema 的 issue 没有 path，手动带上变量名
+    throw new Error(`环境变量验证失败: LOG_LEVEL: ${formatEnvError(parsed.error).replace(/^\(root\): ?, ?/, '')}`);
+  }
+  return parsed.data;
+}
+
+/**
+ * GRPC_AUTH_SECRET：调用时读取（gRPC 客户端每次出站调用、gRPC 服务端启动时取值），
+ * 未配置或为空串返回 undefined。
+ */
+export function getGrpcAuthSecret(): string | undefined {
+  const parsed = envObjectSchema.shape.GRPC_AUTH_SECRET.safeParse(process.env.GRPC_AUTH_SECRET);
+  // 取值非法（只会是纯空白串）时不阻止运行，按未配置处理
+  if (!parsed.success) {
+    console.warn(`[env] GRPC_AUTH_SECRET 取值无效，按未设置处理: ${formatEnvError(parsed.error)}`);
+    return undefined;
+  }
+  return parsed.data;
+}
+
+function readBooleanEnv(name: 'HTTPS' | 'DEMO_ENABLED'): { value: 'true' | 'false' | undefined } {
+  const parsed = booleanEnvSchema.safeParse(process.env[name]);
+  if (!parsed.success) {
+    // 历史行为：只有字面量 'false' / 'true' 有意义，其它写法静默忽略；这里补一条告警便于排查
+    if (process.env[name] !== undefined && process.env[name] !== '') {
+      console.warn(`[env] ${name} 只接受 'true' / 'false'，当前值 "${process.env[name]}" 被忽略`);
+    }
+    return { value: undefined };
+  }
+  return { value: parsed.data };
+}

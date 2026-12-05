@@ -2,6 +2,25 @@ import { z } from 'zod';
 import { UserRole, UserStatus } from '@shared/types/index.js';
 import { successResponseSchema, MAX_RECHARGE_AMOUNT } from './common.schema.js';
 
+/** 管理后台批量操作的数量上限（用户 / 机器 ID 列表） */
+export const MAX_BATCH_SIZE = 100;
+
+/** 正整数 ID（请求体里的 JSON 数字），文案带上字段名方便管理员定位 */
+export function positiveIntSchema(field: string) {
+  const mustBeInt = `${field}必须是整数`;
+  return z
+    .number({ invalid_type_error: mustBeInt, required_error: `${field}不能为空` })
+    .int(mustBeInt)
+    .positive(`${field}必须是正整数`);
+}
+
+/** 带中文文案的枚举（Zod 默认的枚举报错是英文） */
+export function enumOf<T extends readonly [string, ...string[]]>(values: T, message: string) {
+  // z.enum 只接受可变元组类型；映射成可变元组只是为了过类型，运行时不会改动入参
+  type Writable = { [K in keyof T]: T[K] };
+  return z.enum(values as Writable, { errorMap: () => ({ message }) });
+}
+
 // 管理员登录请求模式
 export const adminLoginRequestSchema = z.object({
   username: z.string().min(1).max(50),
@@ -117,10 +136,75 @@ export const adminDeleteUserResponseSchema = z.object({
   message: z.string(),
 });
 
+/** 点数金额：正整数且不超过单次充值上限。文案沿用接口原来的 400 文案 */
+const INVALID_AMOUNT_MESSAGE = '无效的点数金额';
+const creditAmountSchema = z
+  .number({
+    invalid_type_error: INVALID_AMOUNT_MESSAGE,
+    required_error: INVALID_AMOUNT_MESSAGE,
+  })
+  .int(INVALID_AMOUNT_MESSAGE)
+  .positive(INVALID_AMOUNT_MESSAGE)
+  .max(MAX_RECHARGE_AMOUNT, '单次充值金额不能超过 1,000,000');
+
+// 管理员添加点数请求模式（路由用：只管形状和类型，越界由 handler 里的完整版报出具体文案）
+export const adminAddCreditsInputSchema = z.object({
+  amount: z.number(),
+  reason: z.string().optional(),
+});
+
 // 管理员添加点数请求模式
 export const adminAddCreditsRequestSchema = z.object({
-  amount: z.number().int().positive().max(MAX_RECHARGE_AMOUNT, '单次充值金额不能超过 1,000,000'),
+  amount: creditAmountSchema,
   reason: z.string().optional(),
+});
+
+// 批量操作的用户 ID 列表：元素为正整数，1..100 个
+const userIdListSchema = (emptyMessage: string) =>
+  z
+    .array(positiveIntSchema('用户 ID'))
+    .min(1, emptyMessage)
+    .max(MAX_BATCH_SIZE, `一次最多操作 ${MAX_BATCH_SIZE} 个用户`);
+
+// 用户导出查询参数模式（路由用）。role / status 为空串表示"不过滤"，和页面的下拉框一致
+export const adminUserExportQueryInputSchema = z.object({
+  search: z.string().optional(),
+  role: z.string().optional(),
+  status: z.string().optional(),
+});
+
+const EXPORT_ROLES = ['admin', 'user', ''] as const;
+const EXPORT_STATUSES = ['active', 'inactive', ''] as const;
+
+// 用户导出查询参数模式
+export const adminUserExportQuerySchema = adminUserExportQueryInputSchema.extend({
+  search: z.string().max(200, '搜索关键字不能超过 200 个字符').optional(),
+  role: enumOf(EXPORT_ROLES, '无效的角色筛选值').optional(),
+  status: enumOf(EXPORT_STATUSES, '无效的状态筛选值').optional(),
+});
+
+// 批量删除用户请求模式（路由用）
+export const adminBatchDeleteUsersInputSchema = z.object({
+  userIds: z.array(z.number()),
+});
+
+// 批量删除用户请求模式
+export const adminBatchDeleteUsersSchema = z.object({
+  userIds: userIdListSchema('请提供要删除的用户 ID 列表'),
+});
+
+// 批量充值请求模式（路由用）
+export const adminBatchRechargeInputSchema = z.object({
+  userIds: z.array(z.number()),
+  credits: z.number(),
+  reason: z.string().optional(),
+});
+
+// 批量充值请求模式
+export const adminBatchRechargeSchema = z.object({
+  userIds: userIdListSchema('请提供要充值的用户 ID 列表'),
+  credits: creditAmountSchema,
+  reason: z.string().max(500, '充值原因不能超过 500 个字符').optional(),
 });
 
 // 管理员添加点数响应模式
@@ -163,4 +247,7 @@ export type DashboardStats = z.infer<typeof dashboardStatsSchema>;
 export type AdminCreateUserRequest = z.infer<typeof adminCreateUserRequestSchema>;
 export type AdminUpdateUserRequest = z.infer<typeof adminUpdateUserRequestSchema>;
 export type AdminAddCreditsRequest = z.infer<typeof adminAddCreditsRequestSchema>;
+export type AdminUserExportQuery = z.infer<typeof adminUserExportQuerySchema>;
+export type AdminBatchDeleteUsersRequest = z.infer<typeof adminBatchDeleteUsersSchema>;
+export type AdminBatchRechargeRequest = z.infer<typeof adminBatchRechargeSchema>;
 export type UserListQuery = z.infer<typeof userListQuerySchema>;

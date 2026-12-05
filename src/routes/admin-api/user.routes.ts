@@ -12,12 +12,19 @@ import {
   adminUpdateUserResponseSchema,
   adminDeleteUserResponseSchema,
   adminAddCreditsRequestSchema,
+  adminAddCreditsInputSchema,
   adminAddCreditsResponseSchema,
+  adminUserExportQueryInputSchema,
+  adminUserExportQuerySchema,
+  adminBatchDeleteUsersInputSchema,
+  adminBatchDeleteUsersSchema,
+  adminBatchRechargeInputSchema,
+  adminBatchRechargeSchema,
   errorResponseSchema,
   idParamSchema,
   numericIdParamSchema,
 } from '../../schemas/index.js';
-import { BatchRechargeBodyRoute } from '@shared/types/routes.js';
+import { formatZodIssues } from '@shared/utils/validation.js';
 import { createAuthenticate } from './authenticate.js';
 import * as UserService from '../../services/user.service.js';
 import { sendSuccess, sendError, sendCreated, getSafeErrorMessage } from '../../utils/response.js';
@@ -45,7 +52,7 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
     async (request: FastifyRequest, reply: FastifyReply) => {
       try {
         const adminId = request.user?.id;
-        const body = request.body as z.infer<typeof adminCreateUserRequestSchema>;
+        const body = adminCreateUserRequestSchema.parse(request.body);
 
         const user = await UserService.createUser(
           {
@@ -72,6 +79,9 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
           '用户创建成功'
         );
       } catch (error: unknown) {
+        if (error instanceof z.ZodError) {
+          return sendError(reply, '无效的请求数据: ' + formatZodIssues(error), 400);
+        }
         request.log.error({ err: error }, '创建用户失败');
         const message = error instanceof Error ? error.message : '未知错误';
         const statusCode = message.includes('已存在') ? 409 : 500;
@@ -192,7 +202,7 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
     tryCatchWrapper(async (request: FastifyRequest, reply: FastifyReply) => {
       const adminId = request.user?.id;
       const { id: userId } = numericIdParamSchema.parse(request.params);
-      const body = request.body as z.infer<typeof adminUpdateUserRequestSchema>;
+      const body = adminUpdateUserRequestSchema.parse(request.body);
 
       const updatedUser = await UserService.updateUser(
         userId,
@@ -273,7 +283,7 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
       onRequest: [authenticate],
       schema: {
         params: zodToRequestSchema(idParamSchema),
-        body: zodToRequestSchema(adminAddCreditsRequestSchema),
+        body: zodToRequestSchema(adminAddCreditsInputSchema),
         response: {
           200: zodToJsonSchema(adminAddCreditsResponseSchema),
           400: zodToJsonSchema(errorResponseSchema),
@@ -287,14 +297,9 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
     tryCatchWrapper(async (request: FastifyRequest, reply: FastifyReply) => {
       const adminId = request.user?.id;
       const { id: userId } = numericIdParamSchema.parse(request.params);
-      const body = request.body as z.infer<typeof adminAddCreditsRequestSchema>;
+      const { amount, reason } = adminAddCreditsRequestSchema.parse(request.body);
 
-      const amount = body.amount;
-      if (!amount || amount <= 0) {
-        return sendError(reply, '无效的点数金额', 400);
-      }
-
-      const updatedUser = await UserService.addCredits(userId, amount, adminId, body.reason);
+      const updatedUser = await UserService.addCredits(userId, amount, adminId, reason);
       if (!updatedUser) {
         return sendError(reply, '用户不存在', 404);
       }
@@ -363,19 +368,12 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
     {
       onRequest: [authenticate],
       schema: {
-        querystring: {
-          type: 'object',
-          properties: {
-            search: { type: 'string' },
-            role: { type: 'string', enum: ['admin', 'user', ''] },
-            status: { type: 'string', enum: ['active', 'inactive', ''] },
-          },
-        },
+        querystring: zodToRequestSchema(adminUserExportQueryInputSchema),
         tags: ['admin'],
       },
     },
     tryCatchWrapper(async (request: FastifyRequest, reply: FastifyReply) => {
-      const query = request.query as { search?: string; role?: string; status?: string };
+      const query = adminUserExportQuerySchema.parse(request.query);
 
       const csvContent = await UserService.exportUsersCsv(query);
 
@@ -432,13 +430,7 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
     {
       onRequest: [authenticate],
       schema: {
-        body: {
-          type: 'object',
-          properties: {
-            userIds: { type: 'array', items: { type: 'number' }, maxItems: 100 },
-          },
-          required: ['userIds'],
-        },
+        body: zodToRequestSchema(adminBatchDeleteUsersInputSchema),
         response: {
           200: zodToJsonSchema(
             z.object({
@@ -464,13 +456,9 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
     },
     tryCatchWrapper(async (request: FastifyRequest, reply: FastifyReply) => {
       const adminId = request.user?.id;
-      const body = request.body as { userIds: number[] };
+      const { userIds } = adminBatchDeleteUsersSchema.parse(request.body);
 
-      if (!body.userIds || !Array.isArray(body.userIds) || body.userIds.length === 0) {
-        return sendError(reply, '请提供要删除的用户 ID 列表', 400);
-      }
-
-      const result = await UserService.batchDeleteUsers(body.userIds, adminId);
+      const result = await UserService.batchDeleteUsers(userIds, adminId);
 
       return sendSuccess(
         reply,
@@ -485,15 +473,7 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
     {
       onRequest: [authenticate],
       schema: {
-        body: {
-          type: 'object',
-          properties: {
-            userIds: { type: 'array', items: { type: 'number' }, maxItems: 100 },
-            credits: { type: 'number' },
-            reason: { type: 'string' },
-          },
-          required: ['userIds', 'credits'],
-        },
+        body: zodToRequestSchema(adminBatchRechargeInputSchema),
         response: {
           200: zodToJsonSchema(
             z.object({
@@ -517,20 +497,11 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
         tags: ['admin'],
       },
     },
-    tryCatchWrapper(async (request: FastifyRequest<BatchRechargeBodyRoute>, reply: FastifyReply) => {
+    tryCatchWrapper(async (request: FastifyRequest, reply: FastifyReply) => {
       const adminId = request.user?.id;
-      const body = request.body;
+      const { userIds, credits, reason } = adminBatchRechargeSchema.parse(request.body);
 
-      if (!body.userIds || !Array.isArray(body.userIds) || body.userIds.length === 0) {
-        return sendError(reply, '请提供要充值的用户 ID 列表', 400);
-      }
-
-      const amount = body.credits;
-      if (isNaN(amount) || amount <= 0) {
-        return sendError(reply, '无效的点数金额', 400);
-      }
-
-      const result = await UserService.batchRecharge(body.userIds, amount, adminId, body.reason);
+      const result = await UserService.batchRecharge(userIds, credits, adminId, reason);
 
       return sendSuccess(
         reply,

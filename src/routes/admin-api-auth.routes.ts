@@ -1,6 +1,8 @@
 import { logger } from '@shared/utils/logger.js';
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { UserRole } from '@shared/types/index.js';
+import { ZodError } from 'zod';
+import { formatZodIssues } from '@shared/utils/validation.js';
 import { zodToJsonSchema } from 'zod-to-json-schema';
 import { zodToRequestSchema } from '../schemas/route-schema.js';
 import {
@@ -36,8 +38,7 @@ export default async function adminApiAuthRoutes(fastify: FastifyInstance): Prom
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
       try {
-        const body = request.body as { username: string; password: string };
-        const { username, password } = body;
+        const { username, password } = adminLoginRequestSchema.parse(request.body);
 
         const result = await authenticateUser(username, password, request.ip);
 
@@ -52,6 +53,10 @@ export default async function adminApiAuthRoutes(fastify: FastifyInstance): Prom
           '登录成功'
         );
       } catch (error: unknown) {
+        // 这个 catch 原本把所有异常都当成"登录失败"回 401，请求体不合法要单独回 400
+        if (error instanceof ZodError) {
+          return sendError(reply, '无效的请求数据: ' + formatZodIssues(error), 400);
+        }
         request.log.error({ err: error }, '登录失败');
         const msg = getSafeErrorMessage(error);
         return sendError(reply, msg, 401);

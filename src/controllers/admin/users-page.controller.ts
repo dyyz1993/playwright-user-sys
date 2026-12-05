@@ -1,15 +1,8 @@
 import * as UserService from '../../services/user.service.js';
 import { UserRole, UserStatus } from '@shared/types/index.js';
+import type { AdminUsersPageQuery } from '../../schemas/admin-pages.schema.js';
 
-export async function getUsersPageData(query: {
-  page?: string;
-  limit?: string;
-  role?: string;
-  status?: string;
-  sort?: string;
-  order?: string;
-  search?: string;
-}) {
+export async function getUsersPageData(query: AdminUsersPageQuery) {
   const page = Math.max(1, parseInt(query.page || '1', 10));
   const limit = Math.min(100, Math.max(1, parseInt(query.limit || '10', 10)));
   const sort = query.sort || 'created_at';

@@ -31,7 +31,15 @@ export default [
     },
     rules: {
       'prettier/prettier': 'error',
-      '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_', destructuredArrayIgnorePattern: '^_' }],
+      '@typescript-eslint/no-unused-vars': [
+        'warn',
+        {
+          argsIgnorePattern: '^_',
+          varsIgnorePattern: '^_',
+          caughtErrorsIgnorePattern: '^_',
+          destructuredArrayIgnorePattern: '^_',
+        },
+      ],
       '@typescript-eslint/no-explicit-any': 'warn',
       '@typescript-eslint/explicit-function-return-type': 'off',
       '@typescript-eslint/explicit-module-boundary-types': 'off',
@@ -40,7 +48,9 @@ export default [
       '@typescript-eslint/no-this-alias': 'warn',
       'no-console': 'off',
       'no-undef': 'off',
-      'no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_' }],
+      // TS 文件由 @typescript-eslint/no-unused-vars 负责（它懂类型、重载、装饰器）；
+      // 基础规则同时开着会把每条未使用变量报两遍
+      'no-unused-vars': 'off',
       'no-useless-escape': 'warn',
       'no-useless-assignment': 'warn',
       'no-fallthrough': 'warn',

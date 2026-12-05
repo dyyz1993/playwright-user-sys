@@ -656,7 +656,13 @@ describe('SessionController', () => {
 
     await getUserSessions(request as unknown as Record<string, unknown>, reply as unknown as Record<string, unknown>);
 
-    expect(SessionModel.findByUserId).toHaveBeenCalledWith(1, { page: '1', limit: '10' });
+    // query 先过 sessionListQuerySchema：值合法则原样下传，另带上 schema 给出的默认排序
+    expect(SessionModel.findByUserId).toHaveBeenCalledWith(1, {
+      page: '1',
+      limit: '10',
+      sort: 'created_at',
+      order: 'desc',
+    });
     expect(sendSuccess).toHaveBeenLastCalledWith(reply, {
       ...mockSessions,
       items: mockSessions.items.map((item: Record<string, unknown>) => ({
@@ -719,7 +725,7 @@ describe('SessionController', () => {
 
     await getAllSessions(request as unknown as Record<string, unknown>, reply as unknown as Record<string, unknown>);
 
-    expect(SessionModel.findAll).toHaveBeenCalledWith({ page: '1', limit: '10' });
+    expect(SessionModel.findAll).toHaveBeenCalledWith({ page: '1', limit: '10', sort: 'created_at', order: 'desc' });
     expect(sendSuccess).toHaveBeenLastCalledWith(reply, {
       ...mockSessions,
       items: mockSessions.items.map((item: Record<string, unknown>) => ({

@@ -14,6 +14,26 @@ Authorization: Bearer <JWT_TOKEN>
 x-api-key: <API_KEY>
 ```
 
+## 参数校验约定
+
+所有接口的入参都由 Zod schema 校验，不合法时统一返回 **400**：
+
+```json
+{ "success": false, "error": "请求参数验证失败: ..." }
+```
+
+路由层先校验（文案以「请求参数验证失败」开头，未知字段会点名字），handler 里再按业务规则校验（文案以「无效的请求数据」开头）。
+
+路径里的资源 ID 有格式要求，格式不对直接 400，不会再去查库：
+
+| 资源 | 格式 | 示例 |
+|------|------|------|
+| 会话 `:id` | uuid | `3f2504e0-4f89-41d3-9a0c-0305e82c3301` |
+| 机器 `:id` | 字母、数字、`-`、`_`，1~64 位 | `machine-1` |
+| 用户 `:id` | 正整数 | `42` |
+
+格式正确但不存在时才返回 404。
+
 ## 接口列表
 
 ### Auth 认证
@@ -69,6 +89,13 @@ Content-Type: application/json
 | `GET` | `/api/users/:id` | 获取用户详情 |
 | `PUT` | `/api/users/:id` | 更新用户信息 |
 | `DELETE` | `/api/users/:id` | 删除用户 |
+| `PUT` | `/api/users/me` | 更新自己的资料（`email`、`webhook_url`） |
+| `PUT` | `/api/users/me/password` | 修改自己的密码 |
+
+**个人资料与密码**（普通用户）：
+
+- `PUT /api/users/me`：`email` 必须是合法邮箱；`webhook_url` 必须是 http(s) 地址、最长 255 个字符。两个框传空串或 `null` 表示清空
+- `PUT /api/users/me/password`：`current_password` 不能为空；`new_password` 要求 8~100 位且同时包含大小写字母和数字
 
 **获取用户列表：**
 
@@ -106,6 +133,12 @@ curl -H "Authorization: Bearer <TOKEN>" \
 | `GET` | `/api/sessions/:id` | 获取会话详情 |
 | `POST` | `/api/sessions/:id/release` | 释放会话 |
 | `GET` | `/api/sessions/:id/screenshot` | 获取会话截图 |
+| `POST` | `/api/sessions/:id/upload-url` | 让 machine 下载文件并注入到文件输入框 |
+| `POST` | `/api/sessions/:id/inject-file` | 把 machine 上已有的文件注入到文件输入框 |
+
+列表接口的 `page` / `limit` / `sort` / `order` 不合法时回落默认值（不报错）；`status` 参数目前不生效（model 不支持按状态过滤）。
+`upload-url` 的 `downloadTimeout` 限定 1000~600000 毫秒，缺省 60000。
+`screenshot` 会先让 machine 现截一张图（最多等 3 秒）再返回；触发实时截图失败时不影响返回已有的截图，会话从没有过截图则返回 404。
 
 #### 创建会话
 
@@ -210,6 +243,7 @@ Authorization: Bearer <TOKEN>
 | `GET` | `/api/machines` | 获取机器列表 |
 | `GET` | `/api/machines/:id` | 获取机器详情 |
 | `POST` | `/api/machines/:id/disable` | 禁用机器 |
+| `POST` | `/api/machines/cleanup` | 清理长时间未活动的离线机器（`daysThreshold` 1~365，缺省 30） |
 
 ```json
 {
@@ -232,7 +266,10 @@ Authorization: Bearer <TOKEN>
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| `POST` | `/api/files/upload` | 上传文件 |
+| `POST` | `/api/files/upload` | 上传文件（管理员；文件公开托管在 `/uploads/`，拒绝可执行脚本类扩展名） |
+| `POST` | `/api/files/upload-temp` | 上传临时文件，供 CDP `DOM.setFileInputFiles` 使用（任意已认证用户，不限扩展名） |
+| `POST` | `/api/files/upload-session` | 上传到某个会话的目录（表单字段 `sessionId` 必须是 uuid） |
+| `POST` | `/api/files/cleanup-temp` | 清理过期临时文件（query `hours` 1~720，缺省 24） |
 | `GET` | `/api/files/:id` | 下载文件 |
 | `DELETE` | `/api/files/:id` | 删除文件 |
 

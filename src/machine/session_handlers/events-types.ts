@@ -35,18 +35,10 @@ export interface EventConnectionInfo {
   _clipboardPollInterval?: NodeJS.Timeout;
 }
 
-export interface FileUploadStartData {
-  filename: string;
-  totalChunks: number;
-  size: number;
-}
-
-export interface FileUploadChunkData {
-  filepath: string;
-  chunkIndex: number;
-  data: string;
-  chunk: string;
-  isLast?: boolean;
+/** `tab` 消息：action / tabId 可能来自顶层，也可能来自 data */
+export interface TabActionData {
+  action?: 'list' | 'switch' | 'close';
+  tabId?: string;
 }
 
 export interface MouseEventData {

@@ -1,15 +1,17 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import * as path from 'path';
 import * as fs from 'fs';
-import { AdminLoginBodyRoute } from '@shared/types/routes.js';
+import { adminLoginBodySchema, viewerQuerySchema } from '../../schemas/admin-pages.schema.js';
+import { redirectInvalidInput } from './invalid-input.js';
 import { webLogin } from '../../services/auth.service.js';
 import { getSafeErrorMessage } from '../../utils/response.js';
 import { logger } from '@shared/utils/logger.js';
 
 export default async function adminAuthPageRoutes(fastify: FastifyInstance): Promise<void> {
   fastify.get('/viewer', async (request: FastifyRequest, reply: FastifyReply) => {
-    const query = request.query as { sessionId?: string };
-    if (!query.sessionId) {
+    // sessionId 会决定 viewer 页面连到哪个会话：格式不对一律回登录页
+    const query = viewerQuerySchema.safeParse(request.query);
+    if (!query.success || !query.data.sessionId) {
       return reply.redirect('/admin/login');
     }
 
@@ -45,11 +47,10 @@ export default async function adminAuthPageRoutes(fastify: FastifyInstance): Pro
         },
       },
     },
-    async (request: FastifyRequest<AdminLoginBodyRoute>, reply: FastifyReply) => {
+    async (request: FastifyRequest, reply: FastifyReply) => {
       try {
-        const body = request.body;
-        const username = body.username;
-        const password = body.password;
+        // 可能是 JSON 也可能是表单，进到 request.body 以后结构一样，同一套 schema 校验
+        const { username, password } = adminLoginBodySchema.parse(request.body);
 
         if (!username || !password) {
           request.flash('error', '用户名和密码不能为空');
@@ -68,6 +69,8 @@ export default async function adminAuthPageRoutes(fastify: FastifyInstance): Pro
 
         return reply.redirect('/admin');
       } catch (error: unknown) {
+        const redirected = redirectInvalidInput(request, reply, error, '/admin/login', '登录失败');
+        if (redirected) return redirected;
         logger.error('Login error:', error);
         const msg = getSafeErrorMessage(error);
         request.flash('error', msg.includes('禁用') ? msg : '登录失败: ' + msg);

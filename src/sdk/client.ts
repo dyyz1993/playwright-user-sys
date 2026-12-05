@@ -1,10 +1,31 @@
 import fetch from 'node-fetch';
+import { z } from 'zod';
 import { SessionCreateOptions, SessionStatus } from '@shared/types/index.js';
+import { createSessionRequestSchema } from '../schemas/session.schema.js';
 import type { SessionInfo } from './types.js';
 import { Session } from './session.js';
 
 export { Session } from './session.js';
 export type { UploadFileOptions, UploadUrlOptions, UploadResult, SessionInfo } from './types.js';
+
+// SDK 是给调用方用的库：公开入参在发请求前先在本地校验，不合法直接抛 ZodError
+const clientOptionsSchema = z.object({
+  apiKey: z.string().refine((value) => value.trim().length > 0, 'apiKey 不能为空'),
+  baseUrl: z
+    .string()
+    .url('baseUrl 必须是合法的 URL')
+    .refine((value) => /^https?:\/\//i.test(value), 'baseUrl 必须是 http(s) 地址')
+    .optional(),
+});
+
+/** create() 的入参 = REST 建会话请求体（顶层 strict：不支持的启动参数在本地就报错） */
+const sessionCreateInputSchema = createSessionRequestSchema.optional();
+
+// list 的分页参数：正整数，limit 上限与服务端列表接口一致
+const sessionListParamsSchema = z.object({
+  page: z.number().int('page 必须是整数').positive('page 必须是正整数'),
+  limit: z.number().int('limit 必须是整数').positive('limit 必须是正整数').max(100, 'limit 不能超过 100'),
+});
 
 /**
  * 会话数据接口（API 返回的原始数据）
@@ -47,8 +68,9 @@ export class Client {
    * 创建客户端实例
    */
   constructor(options: { apiKey: string; baseUrl?: string }) {
-    this.apiKey = options.apiKey;
-    this.baseUrl = options.baseUrl || 'http://localhost:3000';
+    const parsed = clientOptionsSchema.parse(options);
+    this.apiKey = parsed.apiKey;
+    this.baseUrl = parsed.baseUrl || 'http://localhost:3000';
 
     // 创建会话管理器
     this.sessions = new SessionManager(this);
@@ -122,7 +144,9 @@ export class SessionManager {
    * @returns 创建的会话信息
    */
   async create(options?: SessionCreateOptions): Promise<SessionData> {
-    const response = await this.client.request<SessionData>('POST', '/api/sessions', options);
+    // 不支持的启动参数（比如 --no-sandbox）、拼错的字段名在这里就抛 ZodError，不用等服务端回 400
+    const parsed = sessionCreateInputSchema.parse(options);
+    const response = await this.client.request<SessionData>('POST', '/api/sessions', parsed);
     return response.data;
   }
 
@@ -146,7 +170,11 @@ export class SessionManager {
    * 获取所有会话
    */
   async list(page: number = 1, limit: number = 10): Promise<SessionData[]> {
-    const response = await this.client.request<SessionData[]>('GET', `/api/sessions?page=${page}&limit=${limit}`);
+    const params = sessionListParamsSchema.parse({ page, limit });
+    const response = await this.client.request<SessionData[]>(
+      'GET',
+      `/api/sessions?page=${params.page}&limit=${params.limit}`
+    );
     return response.data;
   }
 

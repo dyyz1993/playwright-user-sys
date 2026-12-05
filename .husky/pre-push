@@ -1,5 +1,22 @@
+#!/bin/sh
 # Pre-push hook — 第二道防线（即使 --no-verify 跳过 pre-commit，这里仍会检查）
 # CI 是第三道防线 — 所有检查必须通过才能合并
+#
+# 依赖自检：找不到 pnpm / node，或 node_modules 不存在时，需要依赖的步骤跳过并提示，
+# 仍然执行能执行的步骤（数量门禁脚本只用 grep）。跳过不等于通过：推送前请装好依赖重跑。
+
+HOOK_DIR=$(cd "$(dirname "$0")" && pwd)
+REPO_ROOT=$(cd "$HOOK_DIR/.." && pwd)
+
+# 公共函数（hook_ensure_node_path / hook_check_deps）在 hook-common.sh 里。
+# 加载不了就直接失败：否则下面每个 hook_check_deps 调用都会 command not found 并走跳过分支，等于悄悄放行。
+if [ ! -f "$HOOK_DIR/hook-common.sh" ]; then
+  echo "❌ 找不到 $HOOK_DIR/hook-common.sh，钩子中止"
+  exit 1
+fi
+. "$HOOK_DIR/hook-common.sh"
+
+hook_ensure_node_path
 
 echo ""
 echo "╔══════════════════════════════════════════════╗"
@@ -11,25 +28,44 @@ echo "此 hook 仍会运行。CI 也会强制检查。"
 echo ""
 
 FAILED=0
+SKIPPED=""
 
 # 1. 完整 ESLint（不仅是 staged 文件）
 echo "1️⃣  ESLint 全量检查..."
-pnpm lint || FAILED=1
+if hook_check_deps "lint" "推送"; then
+  pnpm lint || FAILED=1
+else
+  SKIPPED="$SKIPPED lint"
+fi
 
-# 2. TypeScript 类型检查
+# 2. TypeScript 类型检查（生产代码 + 测试 + 脚本）
 echo ""
 echo "2️⃣  TypeScript 类型检查..."
-pnpm build || FAILED=1
+if hook_check_deps "typecheck" "推送"; then
+  pnpm typecheck || FAILED=1
+else
+  SKIPPED="$SKIPPED typecheck"
+fi
 
 # 3. 单元测试
 echo ""
 echo "3️⃣  单元测试..."
-pnpm test:unit || FAILED=1
+if hook_check_deps "test:unit" "推送"; then
+  pnpm test:unit || FAILED=1
+else
+  SKIPPED="$SKIPPED test:unit"
+fi
 
 # 4. any/unknown 数量检查
 echo ""
 echo "4️⃣  类型安全数量检查..."
 bash scripts/check-type-safety.sh || FAILED=1
+
+if [ -n "$SKIPPED" ]; then
+  echo ""
+  echo "⚠️  Pre-push 已跳过（本地未执行）:$SKIPPED"
+  echo "   跳过不等于通过：请先 pnpm install 后重新推送；CI 仍会拦截"
+fi
 
 if [ "$FAILED" -ne 0 ]; then
   echo ""

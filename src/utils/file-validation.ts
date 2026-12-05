@@ -1,16 +1,16 @@
-const MAX_FILE_SIZE = 100 * 1024 * 1024; // 100MB
+import { fileUploadMetaSchema, MAX_FILE_SIZE } from '../schemas/file.schema.js';
 
-const DANGEROUS_EXTENSIONS = ['.exe', '.bat', '.cmd', '.sh', '.php', '.jsp', '.py', '.rb', '.pl', '.dll', '.so'];
+export { MAX_FILE_SIZE };
 
+/**
+ * 校验一次上传的元数据（文件名 / mimetype / 真实字节数）。
+ * 规则定义在 schemas/file.schema.ts，这里只负责把 Zod 的 issue 拼成一句话抛出，保持原有签名和 400 文案。
+ *
+ * @param _mimetype 客户端自报、可伪造，只做长度兜底，不参与放行判断
+ */
 export function validateFileUpload(filename: string, _mimetype: string, size: number): void {
-  if (size > MAX_FILE_SIZE) {
-    throw new Error(`文件大小超过限制 (${MAX_FILE_SIZE / 1024 / 1024}MB)`);
-  }
-  // size === 0 is allowed (content-length may not be available before streaming)
-
-  const lastDot = filename.lastIndexOf('.');
-  const ext = lastDot >= 0 ? filename.toLowerCase().substring(lastDot) : '';
-  if (DANGEROUS_EXTENSIONS.includes(ext)) {
-    throw new Error(`不允许上传 ${ext} 类型的文件`);
+  const result = fileUploadMetaSchema.safeParse({ filename, mimetype: _mimetype, size });
+  if (!result.success) {
+    throw new Error(result.error.issues.map((issue) => issue.message).join(', '));
   }
 }

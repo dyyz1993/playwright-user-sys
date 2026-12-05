@@ -2,6 +2,8 @@ import { FastifyInstance } from 'fastify';
 import fileController from '../controllers/file.controller.js';
 import { zodToJsonSchema } from 'zod-to-json-schema';
 import { errorResponseSchema } from '../schemas/index.js';
+import { zodToRequestSchema } from '../schemas/route-schema.js';
+import { cleanupTempQueryInputSchema } from '../schemas/file.schema.js';
 
 export default async function fileRoutes(fastify: FastifyInstance): Promise<void> {
   // 上传文件（仅管理员）
@@ -121,12 +123,7 @@ export default async function fileRoutes(fastify: FastifyInstance): Promise<void
     {
       onRequest: [fastify.verifyJWT],
       schema: {
-        querystring: {
-          type: 'object',
-          properties: {
-            hours: { type: 'string' },
-          },
-        },
+        querystring: zodToRequestSchema(cleanupTempQueryInputSchema),
         response: {
           200: {
             type: 'object',

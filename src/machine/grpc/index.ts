@@ -7,7 +7,8 @@ import retry from 'async-retry';
 import os from 'os';
 import { browserService } from '../browser.service.js';
 import { logger } from '@shared/utils/logger.js';
-import { MachineConfig, CONFIG } from '../config.js';
+import { MachineConfig, CONFIG, getGrpcAuthSecret } from '../config.js';
+import { grpcAuthStartupWarnings, grpcServerInterceptors, withGrpcAuthMetadata } from '@shared/grpc/auth.js';
 
 import { ConnectionManager } from './connection-manager.js';
 import { getDiskSpace, getLocalIpAddress } from './system-info.js';
@@ -32,8 +33,12 @@ interface MachineServiceConstructor {
 }
 
 interface MachineServiceClient {
-  Register(request: RegisterRequest, callback: (err: unknown, response: RegisterResponse) => void): void;
-  Connect(): grpc.ClientDuplexStream<MachineMessage, ManagerMessage>;
+  Register(
+    request: RegisterRequest,
+    metadata: grpc.Metadata | null,
+    callback: (err: unknown, response: RegisterResponse) => void
+  ): void;
+  Connect(metadata?: grpc.Metadata): grpc.ClientDuplexStream<MachineMessage, ManagerMessage>;
 }
 
 const protoDef = grpc.loadPackageDefinition(packageDefinition).machine as unknown as {
@@ -124,15 +129,19 @@ export class GrpcClient extends EventEmitter {
 
         logger.info('注册机器:', request);
 
-        this.client.Register(request, (err: unknown, response: RegisterResponse) => {
-          if (err) {
-            logger.error('注册失败:', err);
-            reject(err);
-          } else {
-            logger.info('注册成功:', response);
-            resolve(response);
+        this.client.Register(
+          request,
+          withGrpcAuthMetadata(undefined, getGrpcAuthSecret()),
+          (err: unknown, response: RegisterResponse) => {
+            if (err) {
+              logger.error('注册失败:', err);
+              reject(err);
+            } else {
+              logger.info('注册成功:', response);
+              resolve(response);
+            }
           }
-        });
+        );
       });
     } catch (error: unknown) {
       logger.error('注册时获取系统信息失败:', error);
@@ -156,15 +165,19 @@ export class GrpcClient extends EventEmitter {
 
         logger.info('使用默认磁盘空间注册机器:', request);
 
-        this.client.Register(request, (err: unknown, response: RegisterResponse) => {
-          if (err) {
-            logger.error('注册失败:', err);
-            reject(err);
-          } else {
-            logger.info('注册成功:', response);
-            resolve(response);
+        this.client.Register(
+          request,
+          withGrpcAuthMetadata(undefined, getGrpcAuthSecret()),
+          (err: unknown, response: RegisterResponse) => {
+            if (err) {
+              logger.error('注册失败:', err);
+              reject(err);
+            } else {
+              logger.info('注册成功:', response);
+              resolve(response);
+            }
           }
-        });
+        );
       });
     }
   }
@@ -190,7 +203,7 @@ export class GrpcClient extends EventEmitter {
 
               logger.info('尝试连接到管理端...');
 
-              const call = this.client.Connect();
+              const call = this.client.Connect(withGrpcAuthMetadata(undefined, getGrpcAuthSecret()));
               this.connectionManager.setupStreamHandlers(call);
               this.connectionManager.setConnected(true);
               this.emit('connected');
@@ -334,7 +347,16 @@ export class GrpcClient extends EventEmitter {
 
 export function startGrpcServer(port: number = 50052): void {
   logger.info(`开始启动 gRPC 服务器，端口: ${port}`);
-  const server = new grpc.Server();
+  const authSecret = getGrpcAuthSecret();
+  for (const warning of grpcAuthStartupWarnings({
+    secret: authSecret,
+    isProduction: process.env.NODE_ENV === 'production',
+  })) {
+    logger.warn(`[gRPC] ${warning}`);
+  }
+  logger.info(`gRPC 鉴权: ${authSecret ? '已启用' : '未启用'}`);
+
+  const server = new grpc.Server({ interceptors: grpcServerInterceptors(authSecret) });
   server.addService(proto.service, serviceImplementation);
 
   server.bindAsync(`0.0.0.0:${port}`, grpc.ServerCredentials.createInsecure(), (bindErr) => {

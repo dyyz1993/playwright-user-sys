@@ -1,5 +1,15 @@
 import * as grpc from '@grpc/grpc-js';
+import type { ZodError } from 'zod';
 import { logger } from '@shared/utils/logger.js';
+import { formatZodIssues } from '@shared/utils/validation.js';
+import {
+  machineIdSchema as machineIdSchemaForMetadata,
+  registerRequestSchema,
+  connectFirstMessageSchema,
+  launchBrowserRequestSchema,
+  closeBrowserRequestSchema,
+  machineStatusRequestSchema,
+} from './schemas.js';
 import { MachineModel } from '../../models/machine.model.js';
 import type {
   RegisterRequest,
@@ -24,13 +34,28 @@ function getConnectionManager() {
     });
 }
 
+/** gRPC 端口没有鉴权：入参校验失败统一回 INVALID_ARGUMENT，错误文案里带字段名 */
+function invalidArgument(what: string, error: ZodError) {
+  return {
+    code: grpc.status.INVALID_ARGUMENT,
+    message: `无效的${what}: ${formatZodIssues(error)}`,
+  };
+}
+
 export const serviceImplementation = {
   Register: async (
     call: ServerUnaryCall<RegisterRequest, RegisterResponse>,
     callback: sendUnaryData<RegisterResponse>
   ) => {
     try {
-      const request = call.request;
+      // gRPC 端口没有鉴权：先校验再写库
+      const parsed = registerRequestSchema.safeParse(call.request);
+      if (!parsed.success) {
+        logger.warn(`机器注册请求参数无效: ${formatZodIssues(parsed.error)}`);
+        callback(invalidArgument('注册请求', parsed.error));
+        return;
+      }
+      const request = parsed.data;
       logger.info('收到机器注册请求:', request);
 
       const existingMachine = await MachineModel.findById(request.machine_id);
@@ -126,10 +151,12 @@ export const serviceImplementation = {
               logger.error('解析消息字段失败:', error);
             }
 
-            const machineId = message.machine_id;
+            // 首条消息只认 machine_id，格式不对的按"缺少"处理：回错误并结束流
+            const firstMessage = connectFirstMessageSchema.safeParse({ machine_id: message.machine_id });
+            const machineId = firstMessage.success ? firstMessage.data.machine_id : '';
             logger.info(`提取的机器 ID: ${machineId}`);
 
-            if (!machineId) {
+            if (!machineId || !firstMessage.success) {
               logger.warn('收到的消息中缺少机器 ID');
               try {
                 call.write({ error: { message: '缺少机器 ID' } });
@@ -196,6 +223,14 @@ export const serviceImplementation = {
       const request = call.request;
       logger.info(`收到启动浏览器请求:`, request);
 
+      // 整个 request 过 machine 侧同一个 schema；这里只判断合法性，转发语义不变
+      const parsedRequest = launchBrowserRequestSchema.safeParse(request);
+      if (!parsedRequest.success) {
+        logger.warn(`启动浏览器请求参数无效: ${formatZodIssues(parsedRequest.error)}`);
+        callback(invalidArgument('启动浏览器请求', parsedRequest.error));
+        return;
+      }
+
       const { session_id, options } = request;
 
       const machineId = (call.metadata.get('machine_id')?.[0] as string) || '';
@@ -206,6 +241,12 @@ export const serviceImplementation = {
           code: grpc.status.INVALID_ARGUMENT,
           message: '缺少机器 ID',
         });
+        return;
+      }
+
+      const machineIdResult = machineIdSchemaForMetadata.safeParse(machineId);
+      if (!machineIdResult.success) {
+        callback(invalidArgument('启动浏览器请求', machineIdResult.error));
         return;
       }
 
@@ -249,7 +290,13 @@ export const serviceImplementation = {
       const request = call.request;
       logger.info(`收到关闭浏览器请求:`, request);
 
-      const { session_id } = request;
+      const parsedRequest = closeBrowserRequestSchema.safeParse(request);
+      if (!parsedRequest.success) {
+        logger.warn(`关闭浏览器请求参数无效: ${formatZodIssues(parsedRequest.error)}`);
+        callback(invalidArgument('关闭浏览器请求', parsedRequest.error));
+        return;
+      }
+      const { session_id } = parsedRequest.data;
 
       const machineId = (call.metadata.get('machine_id')?.[0] as string) || '';
 
@@ -259,6 +306,12 @@ export const serviceImplementation = {
           code: grpc.status.INVALID_ARGUMENT,
           message: '缺少机器 ID',
         });
+        return;
+      }
+
+      const machineIdResult = machineIdSchemaForMetadata.safeParse(machineId);
+      if (!machineIdResult.success) {
+        callback(invalidArgument('关闭浏览器请求', machineIdResult.error));
         return;
       }
 
@@ -315,6 +368,13 @@ export const serviceImplementation = {
           code: grpc.status.INVALID_ARGUMENT,
           message: '缺少机器 ID',
         });
+        return;
+      }
+
+      const parsedRequest = machineStatusRequestSchema.safeParse(request);
+      if (!parsedRequest.success) {
+        logger.warn(`获取机器状态请求参数无效: ${formatZodIssues(parsedRequest.error)}`);
+        callback(invalidArgument('获取机器状态请求', parsedRequest.error));
         return;
       }
 

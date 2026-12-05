@@ -1,7 +1,8 @@
 import { OperationLogModel } from '../../models/operation-log.model.js';
 import * as UserService from '../../services/user.service.js';
+import type { AdminLogsPageQuery } from '../../schemas/admin-pages.schema.js';
 
-export async function getLogsPageData(query: { page?: string; limit?: string; action?: string; dateRange?: string }) {
+export async function getLogsPageData(query: AdminLogsPageQuery) {
   const page = Math.max(1, parseInt(query.page || '1', 10));
   const limit = Math.min(100, Math.max(1, parseInt(query.limit || '20', 10)));
 

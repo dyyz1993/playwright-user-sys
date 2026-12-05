@@ -35,6 +35,9 @@ import type { FastifyInstance } from 'fastify';
 import { execSync } from 'child_process';
 import { getFreePort } from '../helpers/ports.js';
 import puppeteer from 'puppeteer-core';
+// 只取类型：真实模块仍在 beforeAll 里动态 import（要等 .env.test 加载完）
+import type { MachineServer } from '../../src/machine/app.js';
+import type { IsolatedTestDatabase } from '../../src/tests/helpers/isolated-database.js';
 
 // ========================================
 // 测试配置
@@ -49,8 +52,8 @@ describe('反机器人检测验证测试', () => {
   // 全局变量声明
   // ========================================
 
-  let testDb: { dbName: string; db: unknown; dbPath?: string };
-  let dropDb: (db: { dbName: string; db: unknown; dbPath?: string }) => Promise<void>;
+  let testDb: IsolatedTestDatabase;
+  let dropDb: (db: IsolatedTestDatabase) => Promise<void>;
   let managerApp: FastifyInstance;
   let managerHttpPort: number;
   let managerGrpcPort: number;

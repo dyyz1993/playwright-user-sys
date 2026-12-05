@@ -7,10 +7,11 @@ import { UserModel } from '../models/user.model.js';
 import { db } from '../config/database.js';
 import { hashPassword } from '../utils/auth.js';
 import { v4 as uuidv4 } from 'uuid';
+import { env, isDemoEnabled } from '../config/env.js';
 
 const DEMO_USER_USERNAME = 'demo_user';
-const DEMO_MAX_SESSIONS = parseInt(process.env.DEMO_MAX_SESSIONS || '20', 10);
-const DEMO_IDLE_TIMEOUT = parseInt(process.env.DEMO_IDLE_TIMEOUT || '300', 10);
+const DEMO_MAX_SESSIONS = env.DEMO_MAX_SESSIONS;
+const DEMO_IDLE_TIMEOUT = env.DEMO_IDLE_TIMEOUT;
 const DEMO_ABSOLUTE_TIMEOUT = 30 * 60 * 1000;
 
 interface DemoSessionTracker {
@@ -83,7 +84,8 @@ export class DemoService {
     expiresAt: Date;
     maxDuration: number;
   }> {
-    if (process.env.DEMO_ENABLED === 'false') {
+    // 调用时读取：开关可能在模块加载之后才被设置
+    if (!isDemoEnabled()) {
       throw new Error('Demo 功能已禁用');
     }
 

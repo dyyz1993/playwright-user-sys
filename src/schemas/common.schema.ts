@@ -61,6 +61,24 @@ export const numericIdParamSchema = z.object({
   }),
 });
 
+// 会话 ID 参数模式 — session id 由 manager 用 uuidv4() 生成，只认 uuid 格式
+// 用正则而不是 .uuid()：JSON Schema 里出的是 pattern，不依赖 Ajv 注册 format
+export const sessionIdParamSchema = z.object({
+  id: z
+    .string()
+    .regex(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/, '无效的会话 ID'),
+});
+
+// 机器 ID 参数模式 — machine id 会进文件路径和日志，只放行安全字符
+export const machineIdParamSchema = z.object({
+  id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, '无效的机器 ID'),
+});
+
+// 截图接口从请求头读 API Key（浏览器 img 标签带不了 Authorization 头，只能走自定义头）
+export const apiKeyHeaderSchema = z.object({
+  'x-api-key': z.string().min(1, 'API Key 不能为空'),
+});
+
 // 分页解析模式 — 将 string page/limit 解析为带边界的正整数
 // 替换 Math.max(1, parseInt(...)) 和 Math.min(100, Math.max(1, parseInt(...))) 手动验证
 export const paginationParseSchema = z.object({
@@ -93,5 +111,7 @@ export const MAX_RECHARGE_AMOUNT = 1_000_000;
 export type ErrorResponse = z.infer<typeof errorResponseSchema>;
 export type PaginationQueryType = z.infer<typeof paginationQuerySchema>;
 export type IdParam = z.infer<typeof idParamSchema>;
+export type SessionIdParam = z.infer<typeof sessionIdParamSchema>;
+export type MachineIdParam = z.infer<typeof machineIdParamSchema>;
 export type NumericIdParam = z.infer<typeof numericIdParamSchema>;
 export type PaginationParse = z.infer<typeof paginationParseSchema>;

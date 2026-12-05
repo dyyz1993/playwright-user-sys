@@ -4,15 +4,16 @@ import { browserService } from '../browser.service.js';
 import { logger } from '@shared/utils/logger.js';
 import { safeSendWithCallback } from '../../utils/ws-backpressure.js';
 import { sendResponse } from './events-helpers.js';
+import type { TabActionData } from './events-types.js';
 
 export async function handleTabAction(
   ws: WebSocket,
   sessionId: string,
   _page: Page,
-  eventData: Record<string, unknown>,
+  eventData: TabActionData,
   _requestType: string
 ): Promise<void> {
-  const tabAction = eventData.action || (eventData.data as Record<string, unknown> | undefined)?.action;
+  const tabAction = eventData.action;
 
   if (tabAction === 'list') {
     try {
@@ -38,8 +39,7 @@ export async function handleTabAction(
       logger.error(`Failed to list tabs for session ${sessionId}:`, tabError);
     }
   } else if (tabAction === 'switch') {
-    const targetUrl =
-      (eventData.tabId as string) || ((eventData.data as Record<string, unknown> | undefined)?.tabId as string);
+    const targetUrl = eventData.tabId;
     try {
       const browser = browserService.getSessionBrowser(sessionId);
       if (browser) {
@@ -60,8 +60,7 @@ export async function handleTabAction(
       sendResponse(ws, 'tab', { success: false, error: (switchError as Error).message });
     }
   } else if (tabAction === 'close') {
-    const targetUrl =
-      (eventData.tabId as string) || ((eventData.data as Record<string, unknown> | undefined)?.tabId as string);
+    const targetUrl = eventData.tabId;
     try {
       const browser = browserService.getSessionBrowser(sessionId);
       if (browser) {
@@ -82,6 +81,8 @@ export async function handleTabAction(
     }
   }
 }
+
+type PastePayload = { text?: string };
 
 type FocusedEditableState = { editable: boolean; tag: string; content: string };
 
@@ -108,12 +109,12 @@ async function readFocusedEditable(page: Page): Promise<FocusedEditableState | n
 export async function handlePaste(
   ws: WebSocket,
   sessionId: string,
-  data: Record<string, unknown> | undefined,
+  data: PastePayload | undefined,
   requestType: string
 ): Promise<void> {
   // 兼容两种格式：{type:'paste',data:{text}}（标准）与 {type:'paste',text}（旧客户端顶层字段，
   // 分发器在 data 缺失时回退传整个 eventData）
-  const text = typeof data?.text === 'string' ? data.text : undefined;
+  const text = data?.text;
   if (!text) {
     sendResponse(ws, requestType, {
       success: false,

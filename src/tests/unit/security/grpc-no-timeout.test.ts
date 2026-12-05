@@ -27,7 +27,7 @@ describe('P1-10 FIX: gRPC calls now have deadline/timeout', () => {
     expect(content).toContain('setTimeout');
   });
 
-  it('should identify all 6 RPC call sites that NOW have deadlines', () => {
+  it('should identify all 7 RPC call sites that NOW have deadlines', () => {
     const content = readSrc(commandsPath);
 
     const rpcMethods = [
@@ -37,6 +37,7 @@ describe('P1-10 FIX: gRPC calls now have deadline/timeout', () => {
       'TransferFile',
       'DownloadAndInjectFile',
       'InjectFile',
+      'ReclaimIdleSessions',
     ];
 
     for (const method of rpcMethods) {
@@ -45,18 +46,25 @@ describe('P1-10 FIX: gRPC calls now have deadline/timeout', () => {
     }
   });
 
-  it('should count the number of withDeadline usages (should be 6 for 6 RPC methods)', () => {
+  it('should count the number of withDeadline usages (should be 7 for 7 RPC methods)', () => {
     const content = readSrc(commandsPath);
 
     const withDeadlineMatches = content.match(/withDeadline\s*\(/g);
     expect(withDeadlineMatches).not.toBeNull();
-    expect(withDeadlineMatches?.length).toBe(6);
+    expect(withDeadlineMatches?.length).toBe(7);
   });
 
   it('should prove standard RPC methods use 30s (30000ms) deadline', () => {
     const content = readSrc(commandsPath);
 
-    const standardRpcMethods = ['LaunchBrowser', 'CloseBrowser', 'GetMachineStatus', 'TransferFile', 'InjectFile'];
+    const standardRpcMethods = [
+      'LaunchBrowser',
+      'CloseBrowser',
+      'GetMachineStatus',
+      'TransferFile',
+      'InjectFile',
+      'ReclaimIdleSessions',
+    ];
 
     for (const method of standardRpcMethods) {
       const pattern = new RegExp(`client\\.${method}\\([\\s\\S]*?\\}\\)\\s*,\\s*30000\\s*,\\s*\`${method}`);
@@ -92,6 +100,7 @@ describe('P1-10 FIX: gRPC calls now have deadline/timeout', () => {
       'TransferFile',
       'DownloadAndInjectFile',
       'InjectFile',
+      'ReclaimIdleSessions',
     ];
 
     for (const method of rpcMethods) {

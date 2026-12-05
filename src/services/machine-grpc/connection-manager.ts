@@ -121,6 +121,10 @@ export class MachineConnectionManager extends EventEmitter {
     return this.commands.closeBrowser(machineId, sessionId);
   }
 
+  async reclaimIdleSessions(machineId: string, params: { minIdleMs: number; maxCount: number }) {
+    return this.commands.reclaimIdleSessions(machineId, params);
+  }
+
   async requestScreenshot(machineId: string, sessionId: string) {
     return this.commands.requestScreenshot(machineId, sessionId);
   }

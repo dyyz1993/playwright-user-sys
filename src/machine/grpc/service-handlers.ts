@@ -1,8 +1,12 @@
 import * as grpc from '@grpc/grpc-js';
 import os from 'os';
+import { ZodError } from 'zod';
 import { logger } from '@shared/utils/logger.js';
+import { formatZodIssues } from '@shared/utils/validation.js';
 import { browserService } from '../browser.service.js';
 import { getCpuUsage } from './system-info.js';
+import { parseLaunchBrowserRequest } from './launch-request.schema.js';
+import type { BrowserLaunchOptions } from '../types.js';
 import type {
   LaunchBrowserRequest,
   SessionResponse,
@@ -12,7 +16,6 @@ import type {
   MachineStatusResponse,
   MachineMessage,
   ManagerMessage,
-  BrowserOptions,
   RegisterRequest,
   RegisterResponse,
   TransferFileRequest,
@@ -45,90 +48,20 @@ export const serviceImplementation = {
     callback: sendUnaryData<SessionResponse>
   ) => {
     try {
-      const request = call.request;
-      logger.info(`收到启动浏览器请求:`, request);
+      // gRPC 端口本身没有鉴权：请求先过 schema（校验 + 归一），再进业务。
+      // 用户数据目录、启动参数白名单、cookie 字段类型都在这一步卡死 / 修正。
+      const { sessionId, userId, options } = parseLaunchBrowserRequest(call.request);
+      logger.info(`收到启动浏览器请求 (sessionId: ${sessionId}, userId: ${userId ?? '-'})`);
 
-      const { session_id, user_id } = request;
-      const protoOptions = request.options || ({} as BrowserOptions);
-
-      const convertedOptions: Record<string, unknown> = {};
-
-      if (protoOptions.user_agent) {
-        convertedOptions.userAgent = protoOptions.user_agent;
-      }
-
-      if (protoOptions.proxy) {
-        convertedOptions.proxy = protoOptions.proxy;
-      }
-
-      if (protoOptions.viewport) {
-        convertedOptions.viewport = {
-          width: protoOptions.viewport.width,
-          height: protoOptions.viewport.height,
-        };
-      }
-
-      if (protoOptions.args && Array.isArray(protoOptions.args)) {
-        convertedOptions.args = protoOptions.args;
-      }
-
-      if (protoOptions.storage_state_path) {
-        convertedOptions.storageStatePath = protoOptions.storage_state_path;
-      }
-
-      if (protoOptions.storage_state) {
-        const storageStateData = protoOptions.storage_state;
-
-        if (storageStateData.cookies && Array.isArray(storageStateData.cookies)) {
-          convertedOptions.storageState = {
-            cookies: storageStateData.cookies.map((cookie) => ({
-              name: cookie.name,
-              value: cookie.value,
-              domain: cookie.domain,
-              path: cookie.path,
-              expires: cookie.expires,
-              httpOnly: cookie.http_only,
-              secure: cookie.secure,
-              sameSite: cookie.same_site,
-            })),
-            origins:
-              storageStateData.origins?.map((origin) => ({
-                origin: origin.origin,
-                localStorage: origin.localStorage,
-              })) || [],
-          };
-        }
-      }
-
-      if (protoOptions.shared_user_data !== undefined) {
-        convertedOptions.sharedUserData = protoOptions.shared_user_data;
-      }
-
-      if (protoOptions.timezone) {
-        convertedOptions.timezone = protoOptions.timezone;
-      }
-
-      if (protoOptions.proxy_bypass) {
-        convertedOptions.proxyBypass = protoOptions.proxy_bypass;
-      }
-
-      if (protoOptions.user_data_dir) {
-        convertedOptions.userDataDir = protoOptions.user_data_dir;
-        logger.warn(`user_data_dir 参数已废弃，客户端传递了自定义路径: ${protoOptions.user_data_dir}`);
-      }
-
-      if (user_id) {
-        convertedOptions.userId = user_id;
-      }
-
-      logger.info(`转换后的浏览器选项:`, convertedOptions);
+      const launchOptions: BrowserLaunchOptions = { ...options, userId };
+      logger.info(`转换后的浏览器选项:`, launchOptions);
 
       try {
-        const result = await browserService.launchBrowser(session_id, convertedOptions);
-        logger.info(`浏览器启动成功 (sessionId: ${session_id}, port: ${result.port})`);
+        const result = await browserService.launchBrowser(sessionId, launchOptions);
+        logger.info(`浏览器启动成功 (sessionId: ${sessionId}, port: ${result.port})`);
 
         callback(null, {
-          session_id,
+          session_id: sessionId,
           success: true,
           browser_ws_endpoint: result.browserWSEndpoint,
           port: result.port,
@@ -136,7 +69,7 @@ export const serviceImplementation = {
         });
       } catch (error: unknown) {
         const errMsg = error instanceof Error ? error.message : '启动浏览器失败';
-        logger.error(`启动浏览器失败 (sessionId: ${session_id}):`, error);
+        logger.error(`启动浏览器失败 (sessionId: ${sessionId}):`, error);
 
         callback({
           code: grpc.status.FAILED_PRECONDITION,
@@ -144,6 +77,15 @@ export const serviceImplementation = {
         });
       }
     } catch (error: unknown) {
+      if (error instanceof ZodError) {
+        const message = formatZodIssues(error);
+        logger.warn(`启动浏览器请求参数无效: ${message}`);
+        callback({
+          code: grpc.status.INVALID_ARGUMENT,
+          message: `无效的启动浏览器请求: ${message}`,
+        });
+        return;
+      }
       const errMsg = error instanceof Error ? error.message : '处理启动浏览器请求失败';
       logger.error('处理启动浏览器请求失败:', error);
       callback({

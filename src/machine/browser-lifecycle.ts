@@ -1,12 +1,13 @@
 import { Browser, Target } from 'puppeteer-core';
 import fsSync from 'fs';
 import fs from 'fs/promises';
+import os from 'os';
 import ProxyChain from 'proxy-chain';
 import puppeteerStealth from 'puppeteer-extra';
 import { logger } from '@shared/utils/logger.js';
 import type { BrowserLaunchOptions, BrowserInstance } from './types.js';
 import { DEFAULT_SESSION_CONFIG } from './browser-constants.js';
-import { calculateUserDataDir, ensureUserDataDir, generateFingerprint } from './browser-utils.js';
+import { calculateUserDataDir, ensureUserDataDir, generateFingerprint, getUserDataRoot } from './browser-utils.js';
 import {
   attachPageInitHandlers,
   handleTargetChangeHandler,
@@ -18,6 +19,8 @@ import { CLIPBOARD_INTERCEPTOR_SCRIPT } from './session_handlers/clipboard-const
 import { injectFocusinScript, injectMouseTrackingScript } from './session_handlers/page-inject.js';
 import { applyFingerprintToPage } from './browser-utils.js';
 import { CONFIG } from './config.js';
+import { resolvePathInsideRoots, storageStateFileSchema } from './grpc/launch-request.schema.js';
+import { isBrowserArgAllowed, rejectDisallowedBrowserArgs } from '@shared/validation/browser-args.js';
 
 const puppeteer = puppeteerStealth.default;
 
@@ -42,7 +45,7 @@ export async function launchBrowser(
     }
     logger.info(`开始启动浏览器 (sessionId: ${sessionId})`);
     const timeout = 120000;
-    const userId = (options as Record<string, unknown>).userId as number | undefined;
+    const userId = options.userId;
     const sharedUserData = options.sharedUserData || false;
 
     if (sharedUserData && userId) {
@@ -65,11 +68,20 @@ export async function launchBrowser(
       }
     }
 
-    let userDataDir = options.userDataDir;
-    if (!userDataDir) {
-      userDataDir = calculateUserDataDir(userId, sessionId, sharedUserData);
-      ensureUserDataDir(userDataDir);
-      options.userDataDir = userDataDir;
+    // 用户数据目录只由 userId / sessionId 推导，绝不采用调用方传入的路径：
+    // 关闭会话时会对它做递归删除，让外部指定等于开放任意目录删除
+    const userDataDir = calculateUserDataDir(userId, sessionId, sharedUserData);
+    ensureUserDataDir(userDataDir);
+    options.userDataDir = userDataDir;
+
+    // 启动参数白名单的最后一道保险：gRPC 入口已经拒绝过非白名单参数（见 grpc/launch-request.schema.ts），
+    // 这里兜住以后可能新增的、绕过入口校验直接调用 launchBrowser 的内部路径
+    if (options.args?.length) {
+      const rejectedArgs = rejectDisallowedBrowserArgs(options.args);
+      if (rejectedArgs.length > 0) {
+        logger.warn(`忽略白名单外的浏览器启动参数 (sessionId: ${sessionId}): ${rejectedArgs.join(' ')}`);
+        options.args = options.args.filter(isBrowserArgAllowed);
+      }
     }
 
     if (!options.fingerprintOptions) {
@@ -153,19 +165,26 @@ export async function launchBrowser(
       try {
         let storageState = options.storageState;
         if (options.storageStatePath && !storageState) {
-          logger.info(`从文件加载 storageState: ${options.storageStatePath}`);
-          const storageContent = await fs.readFile(options.storageStatePath, 'utf-8');
-          storageState = JSON.parse(storageContent);
+          // storageStatePath 指的是 machine 上的文件：只允许数据目录 / 系统临时目录，内容也要过 schema
+          const storageStateFile = resolvePathInsideRoots(options.storageStatePath, [CONFIG.dataDir, os.tmpdir()]);
+          if (!storageStateFile) {
+            throw new Error(`storageStatePath 必须位于数据目录或系统临时目录内: ${options.storageStatePath}`);
+          }
+          logger.info(`从文件加载 storageState: ${storageStateFile}`);
+          const storageContent = await fs.readFile(storageStateFile, 'utf-8');
+          storageState = storageStateFileSchema.parse(JSON.parse(storageContent));
         }
-        if (storageState?.cookies && Array.isArray(storageState.cookies)) {
+        if (storageState?.cookies?.length && primaryPage) {
           try {
+            // cookies 已经在 gRPC 入口归一过（expires 是数字、会话 cookie 不带 expires），
+            // CDP 对参数类型很挑，类型不对整批 cookie 都会被拒
             await primaryPage.setCookie(...storageState.cookies);
-            logger.info('Cookies 设置成功');
+            logger.info(`Cookies 设置成功 (${storageState.cookies.length} 个)`);
           } catch (cookieError: unknown) {
             logger.warn('设置 Cookies 失败:', cookieError);
           }
         }
-        if (storageState?.origins && Array.isArray(storageState.origins)) {
+        if (storageState?.origins?.length && primaryPage) {
           for (const origin of storageState.origins) {
             try {
               await primaryPage.goto(origin.origin, { waitUntil: 'domcontentloaded', timeout: 10000 });
@@ -202,7 +221,10 @@ export async function launchBrowser(
         await attachPageInitHandlers(
           browser as unknown as Parameters<typeof attachPageInitHandlers>[0],
           sessionId,
-          fingerprint
+          fingerprint,
+          {
+            timezone: options.timezone,
+          }
         );
       } catch (preinjectError: unknown) {
         logger.warn(
@@ -464,9 +486,13 @@ export async function closeBrowser(state: LifecycleState, sessionId: string): Pr
 
     if (userDataDir && !isSharedUserData) {
       try {
-        if (fsSync.existsSync(userDataDir)) {
-          fsSync.rmSync(userDataDir, { recursive: true, force: true });
-          logger.info(`已清理独立会话的用户数据目录 (sessionId: ${sessionId}): ${userDataDir}`);
+        // 最后一道保险：只清理用户数据根目录自己的子目录，路径不对就拒绝删除并留下日志
+        const safeDir = resolvePathInsideRoots(userDataDir, [getUserDataRoot()]);
+        if (!safeDir) {
+          logger.error(`拒绝清理用户数据目录：不在用户数据根目录内 (sessionId: ${sessionId}): ${userDataDir}`);
+        } else if (fsSync.existsSync(safeDir)) {
+          fsSync.rmSync(safeDir, { recursive: true, force: true });
+          logger.info(`已清理独立会话的用户数据目录 (sessionId: ${sessionId}): ${safeDir}`);
         }
       } catch (error: unknown) {
         logger.error(`清理用户数据目录失败 (sessionId: ${sessionId}):`, error);

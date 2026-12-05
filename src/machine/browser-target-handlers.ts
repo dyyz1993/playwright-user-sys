@@ -1,4 +1,5 @@
 import { Target, CDPSession, Connection } from 'puppeteer-core';
+import type { Page } from 'puppeteer-core';
 import { FingerprintInjector } from 'fingerprint-injector';
 import type { BrowserFingerprintWithHeaders } from 'fingerprint-generator';
 import { logger } from '@shared/utils/logger.js';
@@ -20,6 +21,14 @@ export function handleTargetChangeHandler(_sessionId: string) {
       if (!page || page.isClosed() || page.url().startsWith('devtools://')) return;
     }
   };
+}
+
+/**
+ * 新页面要继承的会话级设置
+ * - timezone：时区模拟是页面级的 CDP 覆写，主页设了之后新开的页面也要设，否则同一浏览器里时区不一致
+ */
+export interface PageInitSettings {
+  timezone?: string;
 }
 
 /**
@@ -45,11 +54,13 @@ function helperScriptsPreInjected(injection: PageInitInjection | undefined, targ
 
 /**
  * @param injection 页面初始化脚本的预注入状态。缺省或未生效时，页面辅助脚本在这里逐条注册（降级路径）。
+ * @param settings 新页面要继承的会话级设置（时区）
  */
 export function createTargetHandler(
   sessionId: string,
   fingerprint: BrowserFingerprintWithHeaders | null | undefined,
-  injection?: PageInitInjection
+  injection?: PageInitInjection,
+  settings: PageInitSettings = {}
 ) {
   return async (target: Target) => {
     logger.info(`Target created:  ${target.type()}`, target.url());
@@ -64,6 +75,11 @@ export function createTargetHandler(
 
       if (page.isClosed() || page.url().startsWith('devtools://') || page.url().startsWith('file://')) return;
       logger.debug(`新页面目标创建，准备注入指纹 (sessionId: ${sessionId}, url: ${page.url()})`);
+
+      // 时区：预注入路径（setupBrowserLevelPreInjection）正常时已在目标附加时设好，这里是幂等兜底
+      if (settings.timezone) {
+        await applyTimezoneToPage(page, sessionId, settings.timezone);
+      }
 
       // 页面级指纹仿真（UA / 设备指标 / 请求头 / 媒体特性）与当前文档兜底，放在最前面做。
       // 指纹脚本本身已在"目标附加"时由浏览器级会话注册（setupBrowserLevelPreInjection），
@@ -118,6 +134,14 @@ export function createTargetHandler(
   };
 }
 
+async function applyTimezoneToPage(page: Page, sessionId: string, timezone: string): Promise<void> {
+  try {
+    await page.emulateTimezone(timezone);
+  } catch (timezoneError: unknown) {
+    logger.warn(`新页面时区设置失败 (sessionId: ${sessionId}, timezone: ${timezone}):`, timezoneError);
+  }
+}
+
 export function createDisconnectHandler(sessionId: string, proxy: string, onClose: () => void) {
   return () => {
     logger.warn(`浏览器实例已断开连接，将关闭会话 (sessionId: ${sessionId})`);
@@ -143,12 +167,13 @@ interface PageInitBrowser {
 export async function attachPageInitHandlers(
   browser: PageInitBrowser,
   sessionId: string,
-  fingerprint: BrowserFingerprintWithHeaders | null | undefined
+  fingerprint: BrowserFingerprintWithHeaders | null | undefined,
+  settings: PageInitSettings = {}
 ): Promise<PageInitInjection> {
   const injection: PageInitInjection = { preInjected: false, registered: new Set<string>() };
-  browser.on('targetcreated', createTargetHandler(sessionId, fingerprint, injection));
+  browser.on('targetcreated', createTargetHandler(sessionId, fingerprint, injection, settings));
   try {
-    await setupBrowserLevelPreInjection(browser, fingerprint, sessionId, injection);
+    await setupBrowserLevelPreInjection(browser, fingerprint, sessionId, injection, settings);
   } catch (preinjectError: unknown) {
     logger.warn(
       `Browser-level pre-injection setup failed (non-fatal, falls back to targetcreated path) (sessionId: ${sessionId}):`,
@@ -181,7 +206,8 @@ export async function setupBrowserLevelPreInjection(
   browser: { target(): { createCDPSession(): Promise<unknown> } },
   fingerprint: BrowserFingerprintWithHeaders | null | undefined,
   sessionId: string,
-  injection: PageInitInjection
+  injection: PageInitInjection,
+  settings: PageInitSettings = {}
 ): Promise<void> {
   const browserCDP = (await browser.target().createCDPSession()) as unknown as CDPSession;
   const { targetInfos } = await browserCDP.send('Target.getTargets');
@@ -232,6 +258,10 @@ export async function setupBrowserLevelPreInjection(
       } else if (isNewTarget) {
         // 目标在附加前已被其它会话放行，初始文档可能已经启动：交给 targetcreated 路径补注册
         logger.warn(`browser-level pre-inject: 目标未被暂停，页面辅助脚本改由 targetcreated 路径注册 (${sessionId})`);
+      }
+      // 时区是页面级覆写：赶在放行之前设，新页面的首个文档就是会话时区（与主页一致）
+      if (settings.timezone) {
+        void child.send('Emulation.setTimezoneOverride', { timezoneId: settings.timezone }).catch(skipped('timezone'));
       }
       void child.send('Runtime.runIfWaitingForDebugger').catch(skipped('resume'));
     } catch (e) {

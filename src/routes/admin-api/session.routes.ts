@@ -1,5 +1,6 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { zodToJsonSchema } from 'zod-to-json-schema';
+import { zodToRequestSchema } from '../../schemas/route-schema.js';
 import { z } from 'zod';
 import { errorResponseSchema, idParamSchema, numericIdParamSchema, timestampSchema } from '../../schemas/index.js';
 import { sessionOptionsSchema } from '../../schemas/session.schema.js';
@@ -90,7 +91,7 @@ export async function adminApiSessionRoutes(fastify: FastifyInstance): Promise<v
     {
       onRequest: [authenticate],
       schema: {
-        params: zodToJsonSchema(idParamSchema),
+        params: zodToRequestSchema(idParamSchema),
         response: {
           200: zodToJsonSchema(
             z.object({
@@ -272,7 +273,7 @@ export async function adminApiSessionRoutes(fastify: FastifyInstance): Promise<v
     {
       onRequest: [authenticate],
       schema: {
-        params: zodToJsonSchema(idParamSchema),
+        params: zodToRequestSchema(idParamSchema),
         response: {
           200: zodToJsonSchema(
             z.object({

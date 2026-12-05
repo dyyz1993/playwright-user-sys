@@ -1,5 +1,6 @@
 import { EventEmitter } from 'events';
 import { logger } from '@shared/utils/logger.js';
+import type { MachineLaunchOptions } from '@shared/types/index.js';
 import { MachineModel } from '../../models/machine.model.js';
 import type { MachineMessage, ManagerMessage, MachineProtoPackage } from '../../shared/types/grpc.js';
 import { ConnectionPool } from './connection-pool.js';
@@ -107,38 +108,7 @@ export class MachineConnectionManager extends EventEmitter {
     }
   }
 
-  async launchBrowser(
-    machineId: string,
-    sessionId: string,
-    options: {
-      userAgent?: string;
-      proxy?: string;
-      viewport?: { width: number; height: number };
-      args?: string[];
-      storageStatePath?: string;
-      storageState?: {
-        cookies?: Array<{
-          name: string;
-          value: string;
-          domain: string;
-          path: string;
-          expires?: number;
-          httpOnly?: boolean;
-          secure?: boolean;
-          sameSite?: string;
-        }>;
-        origins?: Array<{
-          origin: string;
-          localStorage: Record<string, string> | Array<{ name: string; value: string }>;
-        }>;
-      };
-      sharedUserData?: boolean | string;
-      timezone?: string;
-      proxyBypass?: string;
-      userDataDir?: string;
-      userId?: number;
-    }
-  ) {
+  async launchBrowser(machineId: string, sessionId: string, options: MachineLaunchOptions) {
     return this.commands.launchBrowser(machineId, sessionId, options);
   }
 

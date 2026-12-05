@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import {
+  envObjectSchema,
   envSchema,
   parseEnv,
   getCorsOrigins,
@@ -427,5 +428,36 @@ describe('调用时读取的变量：HTTPS / DEMO_ENABLED', () => {
     process.env.DEMO_ENABLED = '0';
     expect(isDemoEnabled()).toBe(true);
     expect(warn).toHaveBeenCalled();
+  });
+});
+
+describe('manager env schema: GRPC_AUTH_SECRET', () => {
+  it('缺省 / 空串 / 纯空白都按未设置处理', () => {
+    expect(envObjectSchema.shape.GRPC_AUTH_SECRET.safeParse(undefined).data).toBeUndefined();
+    expect(envObjectSchema.shape.GRPC_AUTH_SECRET.safeParse('').data).toBeUndefined();
+    expect(envObjectSchema.shape.GRPC_AUTH_SECRET.safeParse('   ').data).toBeUndefined();
+  });
+
+  it('非空时保留原值', () => {
+    expect(envObjectSchema.shape.GRPC_AUTH_SECRET.safeParse('a'.repeat(16)).data).toBe('a'.repeat(16));
+  });
+
+  it('getGrpcAuthSecret 在调用时读取 process.env', async () => {
+    const { getGrpcAuthSecret } = await import('../../../config/env.js');
+    const original = process.env.GRPC_AUTH_SECRET;
+    try {
+      delete process.env.GRPC_AUTH_SECRET;
+      expect(getGrpcAuthSecret()).toBeUndefined();
+      process.env.GRPC_AUTH_SECRET = '';
+      expect(getGrpcAuthSecret()).toBeUndefined();
+      process.env.GRPC_AUTH_SECRET = 'manager-side-secret-value';
+      expect(getGrpcAuthSecret()).toBe('manager-side-secret-value');
+    } finally {
+      if (original === undefined) {
+        delete process.env.GRPC_AUTH_SECRET;
+      } else {
+        process.env.GRPC_AUTH_SECRET = original;
+      }
+    }
   });
 });

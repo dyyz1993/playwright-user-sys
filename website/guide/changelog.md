@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### feat: gRPC 鉴权
+
+- **gRPC 端口可以加共享密钥了**：manager 和 machine 的 gRPC 端口以前完全没有鉴权，能连上端口的人带着 `machine_id` 就能起浏览器、绕过计费。现在设置环境变量 `GRPC_AUTH_SECRET` 后，两端都要求调用方在 gRPC 元数据 `x-grpc-auth` 里带同一个值，缺失或不符返回 `UNAUTHENTICATED`
+- **默认不开启**：不配或留空时行为和以前完全一样（生产环境下未配置会在启动日志里告警）。建议用 `openssl rand -base64 32` 生成
+- **两端必须配同一个值**：manager 和所有 machine 都要配，客户端会在每次调用里自动带上
+- **升级顺序**：先给所有 machine 配好密钥（未开启鉴权的 manager 接受带密钥的调用），再给 manager 配。反过来 manager 先开启后，没带密钥的旧 machine 注册、心跳都会被拒绝，直到它也配上密钥
+
 ### fix: 实时截图 / 删除机器
 
 - **实时截图接口恢复工作**：`GET /api/sessions/:id/screenshot` 会先让 machine 现截一张图再返回。之前这条"截图请求"没有写进 gRPC 的 proto，发到 machine 时被丢成一条空消息，接口里等待截图的 3 秒一直是白等的（返回的还是旧截图）。现在 machine 会真的截图并回报

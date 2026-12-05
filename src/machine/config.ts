@@ -69,6 +69,8 @@ export const machineEnvSchema = z.object({
   CHROME_PATH: unsetIfBlank(nonEmptyString.optional()),
   /** 机器对外 IP（或域名）, 缺省自动探测第一块非回环 IPv4 网卡 */
   MACHINE_IP: unsetIfBlank(nonEmptyString.optional()),
+  /** gRPC 服务端共享密钥, 可选；必须与 manager 配同一个值 */
+  GRPC_AUTH_SECRET: unsetIfBlank(z.string().min(1).optional()),
 });
 
 export type MachineEnv = z.infer<typeof machineEnvSchema>;
@@ -91,6 +93,19 @@ if (!_validated.success) {
   throw new Error('Machine config validation failed');
 }
 export const machineEnv: MachineEnv = _validated.data;
+
+/**
+ * GRPC_AUTH_SECRET：调用时读取，未配置或为空串返回 undefined。
+ * 不直接读 machineEnv 是为了和 manager 侧 getGrpcAuthSecret 一样，取值时机留给调用处。
+ */
+export function getGrpcAuthSecret(): string | undefined {
+  const parsed = machineEnvSchema.shape.GRPC_AUTH_SECRET.safeParse(process.env.GRPC_AUTH_SECRET);
+  if (!parsed.success) {
+    logger.warn(`GRPC_AUTH_SECRET 取值无效，按未设置处理: ${formatMachineEnvError(parsed.error)}`);
+    return undefined;
+  }
+  return parsed.data;
+}
 
 export interface MachineConfig {
   machineId: string;

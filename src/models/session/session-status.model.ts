@@ -5,6 +5,14 @@ import type { Session } from './types.js';
 import { crudMethods } from './session-crud.model.js';
 import { calculateCreditsUsed } from '../../shared/utils/credits-calculator.js';
 
+/** 会话终态：进入后不再重复结算 / 扣费 / 递减机器实例计数 */
+const TERMINAL_SESSION_STATUSES: SessionStatus[] = [
+  SessionStatus.DISCONNECTED,
+  SessionStatus.ERROR,
+  SessionStatus.EXPIRED,
+  SessionStatus.COMPLETED,
+];
+
 export const statusMethods = {
   async markMachineSessionsAsDisconnected(machineId: string): Promise<number> {
     logger.info(`数据库层面：标记机器 ${machineId} 的所有活跃会话为 DISCONNECTED`);
@@ -222,18 +230,95 @@ export const statusMethods = {
 
     // 使用事务确保状态更新和积分扣减的原子性
     await db.transaction(async (trx) => {
-      await trx('sessions').where({ id }).update({
-        status: SessionStatus.EXPIRED,
-        end_time: new Date(),
-        duration: finalDuration,
-        credits_used: creditsUsed,
-        updated_at: new Date(),
-      });
+      const current = await trx('sessions').where({ id }).first();
+      if (!current) {
+        logger.error(`标记会话已过期失败: 会话不存在 (${id})`);
+        return;
+      }
 
-      if (creditsUsed > previousCreditsUsed) {
-        const creditsToDeduct = creditsUsed - previousCreditsUsed;
-        const { UserModel } = await import('../user.model.js');
-        await UserModel.deductCredits(session.user_id, creditsToDeduct, trx);
+      // 终态守卫：已是终态的会话不重复结算、不重复扣费
+      if (TERMINAL_SESSION_STATUSES.includes(current.status)) {
+        logger.info(`会话已是终态 (${current.status})，跳过过期结算 (${id})`);
+        return;
+      }
+
+      try {
+        const updateResult = await trx('sessions')
+          .where({ id })
+          .whereNotIn('status', TERMINAL_SESSION_STATUSES)
+          .update({
+            status: SessionStatus.EXPIRED,
+            end_time: new Date(),
+            duration: finalDuration,
+            credits_used: creditsUsed,
+            updated_at: new Date(),
+          });
+
+        const rowsAffected = Array.isArray(updateResult) ? updateResult[0] : updateResult;
+
+        if (rowsAffected === 0) {
+          logger.info(`会话已是终态或已被其他请求更新 (${id}), 跳过后续扣费`);
+          return;
+        }
+
+        logger.info(`数据库更新成功 (${id}), 影响行数: ${rowsAffected}`);
+
+        if (current.machine_id) {
+          await trx('machines')
+            .where({ id: current.machine_id })
+            .update({
+              instance_count: trx.raw('CASE WHEN instance_count > 0 THEN instance_count - 1 ELSE 0 END'),
+              updated_at: new Date(),
+            });
+          logger.info(`已递减机器实例计数 (${current.machine_id}), 会话: ${id}`);
+        }
+
+        const creditsToDeduct = Math.max(0, creditsUsed - (current.credits_used || 0));
+
+        if (creditsToDeduct > 0) {
+          try {
+            const affectedRows = await trx('users')
+              .where({ id: current.user_id })
+              .where('credits', '>=', creditsToDeduct)
+              .decrement('credits', creditsToDeduct);
+
+            // 点数不足时扣到 0，不抛错，保证会话能进入终态
+            if (affectedRows === 0) {
+              await trx('users').where({ id: current.user_id }).update({ credits: 0, updated_at: new Date() });
+            }
+
+            const userAfter = await trx('users').where({ id: current.user_id }).first();
+            const balanceAfter = userAfter ? userAfter.credits : 0;
+
+            logger.info(
+              `🔴 扣除点数: ${creditsToDeduct} 点, 用户 ${current.user_id} (初始${previousCreditsUsed} -> ${creditsUsed}), 剩余 ${balanceAfter}`
+            );
+
+            const { CreditHistoryModel } = await import('../credit-history.model.js');
+            await CreditHistoryModel.create(
+              {
+                user_id: current.user_id,
+                amount: creditsToDeduct,
+                action: 'use',
+                balance_after: balanceAfter,
+                description: `Session usage: ${id.substring(0, 8)}... (${finalDuration}s)`,
+                metadata: { session_id: id, duration: finalDuration },
+              },
+              trx
+            );
+            logger.info(
+              `✅ 创建积分历史记录: 用户 ${current.user_id}, 扣除 ${creditsToDeduct} 点, 剩余 ${balanceAfter} 点`
+            );
+          } catch (error: unknown) {
+            logger.error(`扣除用户 ${current.user_id} 的点数失败:`, error);
+            throw error;
+          }
+        } else {
+          logger.info(`无需额外扣费 (${id}), credits_used 未增加`);
+        }
+      } catch (error: unknown) {
+        logger.error(`标记会话已过期失败 (${id}):`, error);
+        throw error;
       }
     });
 

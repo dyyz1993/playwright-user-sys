@@ -91,6 +91,8 @@ export const heartbeatSchema = z.object({
   disk_usage: metricSchema.optional(),
   // 会写进机器表的 instance_count，必须是整数
   active_sessions: metricSchema.int(),
+  // 机器上存活的会话 id 列表（对账用）；旧版本机器端不发送
+  active_session_ids: z.array(sessionIdSchema).optional(),
 });
 
 /** http(s) 绝对地址或以 / 开头的相对路径（machine 现在上报的是 /screenshots/xxx.jpeg） */

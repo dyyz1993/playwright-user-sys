@@ -12,6 +12,7 @@
 | `PROXY_PORT` | 浏览器 WebSocket 代理端口 | 否 | `8081` |
 | `MACHINE_MONITOR_INTERVAL` | 机器健康监控轮询间隔（毫秒） | 否 | `30000` |
 | `SESSION_TIMEOUT` | **目前不生效**：manager 侧只解析并写进配置（秒），没有任何代码读取它。想调整会话回收，用 machine 侧的 `SESSION_ACTIVITY_TIMEOUT` / `DISCONNECTION_TIMEOUT`（见下） | 否 | `60` |
+| `SESSION_CONNECT_TIMEOUT_MS` | 会话创建后等待客户端接入的超时（**毫秒**），超时仍未接入则结算为 `expired` 并释放并发槽；`0` 表示关闭。超时结算时按已占用时长计费，想减少用户损失就调小这个值 | 否 | `300000`（5 分钟） |
 | `CORS_ORIGINS` | 允许的 CORS 来源，逗号分隔，空项忽略。未设置时：生产环境不放行任何来源，其它环境为 `http://localhost:3000`、`http://localhost:5173` | 否 | - |
 | `HTTPS` | 是否启用 HSTS，只认 `true` / `false`，且只在 `NODE_ENV=production` 时生效 | 否 | `false` |
 | `WEBHOOK_ALLOW_PRIVATE_NETWORKS` | 是否允许 webhook 发往内网 / 回环 / 链路本地 / 云元数据地址，只认 `true` / `false`。默认拦截（防 SSRF）；只有 webhook 消费者部署在内网时才设为 `true` | 否 | `false` |
@@ -57,6 +58,14 @@
 | `MAX_INSTANCES` | 最大并发实例数 | 否 | `10` |
 | `PUBLIC_MACHINE_ENDPOINT` | 公网机器端点 | 否 | - |
 
+### 会话超时与心跳对账（双向）
+
+- **接入超时**：会话创建后超过 `SESSION_CONNECT_TIMEOUT_MS` 仍没有客户端接入，管理端会把它结算为 `expired`（按已占用时长计费）并释放并发槽；机器端的 `SESSION_TIMEOUT` 到点也会自行关闭这类浏览器。
+- **心跳对账是双向的**（机器心跳携带 `active_session_ids`，旧版本机器端不带列表则整体跳过）：
+  - 库里活跃、但机器上报列表里没有的会话：按断开结算。创建不足 3 分钟的会话有宽限，不会被误结算（浏览器可能还在启动）。
+  - 机器上报列表里有、但管理端已不是活跃会话的浏览器（`error` / `expired` / `completed`，或库里已无此行）：视为幽灵浏览器，管理端通知机器关闭，每台机器每条心跳最多关 20 个。`disconnected`（保活期内可重连）的会话不会被管理端关闭。
+
+
 ## Machine 机器服务配置
 
 | 变量 | 说明 | 必填 | 默认值 |
@@ -72,13 +81,13 @@
 | `DATA_DIR` | 机器数据目录 | 否 | `<工作目录>/data` |
 | `CHROME_PATH` | Chrome 可执行文件路径 | 否 | 按平台取默认路径 |
 | `MAX_SESSIONS` | 本机最大会话数 | 否 | `10` |
-| `SESSION_TIMEOUT` | **目前不生效**：只解析并写进配置（毫秒），没有任何代码读取它；manager 侧的同名变量同样不生效 | 否 | `300000` |
+| `SESSION_TIMEOUT` | 浏览器启动后等待客户端接入的超时（**毫秒**；必须是正数，0 仅管理端 `SESSION_CONNECT_TIMEOUT_MS` 支持）；到点仍无客户端接入就关闭浏览器并结算为 `expired`。和管理端的 `SESSION_CONNECT_TIMEOUT_MS` 配同一个值。旧版本不读取这个变量，升级后它开始生效，部署前核对现有的值 | 否 | `300000`（5 分钟） |
 | `HEARTBEAT_INTERVAL` | 心跳间隔（毫秒） | 否 | `30000` |
 | `DISCONNECTION_TIMEOUT` | 断连回收等待（毫秒） | 否 | `10000` |
 | `ACTIVITY_REPORT_INTERVAL` | 活跃度上报间隔（毫秒） | 否 | `3000` |
 | `SESSION_ACTIVITY_TIMEOUT` | 会话无活跃回收时间（毫秒） | 否 | `10000` |
 
-> 会话什么时候被回收，实际由上面两个变量决定（`SESSION_TIMEOUT` 和 manager 侧的 `INSTANCE_TIMEOUT` 目前都没有代码读取）：已连接但超过 `SESSION_ACTIVITY_TIMEOUT` 没有任何活动 → 按断开处理；断开后超过 `DISCONNECTION_TIMEOUT` 没有重新接入 → 关闭浏览器。
+> 会话什么时候被回收，实际由上面两个变量决定（manager 侧的 `SESSION_TIMEOUT` 和 `INSTANCE_TIMEOUT` 目前都没有代码读取）：已连接但超过 `SESSION_ACTIVITY_TIMEOUT` 没有任何活动 → 按断开处理；断开后超过 `DISCONNECTION_TIMEOUT` 没有重新接入 → 关闭浏览器。
 
 > 旧文档在这里还列过 `MANAGEMENT_SERVER_URL`、`STATUS_REPORT_INTERVAL`、`MACHINE_PORT`、`MAX_INSTANCES`，代码里并不读取，已移除；上面的"必填"列以代码为准，这些机器变量都有默认值。
 
@@ -151,6 +160,7 @@ DEFAULT_CREDITS=100
 INSTANCE_TIMEOUT=60000
 SESSION_TIMEOUT=60
 PROXY_PORT=8081
+SESSION_CONNECT_TIMEOUT_MS=300000
 
 # ============ Logging / CORS ============
 LOG_LEVEL=info

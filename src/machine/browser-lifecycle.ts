@@ -13,6 +13,7 @@ import {
   handleTargetChangeHandler,
   createDisconnectHandler,
 } from './browser-target-handlers.js';
+import { scheduleConnectTimeout, clearConnectTimer } from './browser-connection.js';
 import type { ConnectionState } from './browser-connection.js';
 import { convertPuppeteerOptions as convertPuppeteerOptionsFn } from './session_handlers/puppeteer-config.js';
 import { CLIPBOARD_INTERCEPTOR_SCRIPT } from './session_handlers/clipboard-constants.js';
@@ -397,6 +398,9 @@ export async function launchBrowser(
       sharedUserData,
       userDataDir,
     });
+
+    // 会话已注册：开始计时，超时仍无客户端接入则关闭浏览器释放并发槽
+    scheduleConnectTimeout(state, sessionId, state.closeBrowser);
     logger.info(
       `浏览器已启动 (sessionId: ${sessionId}, port: ${port}, path: ${wsPath}, userDataDir: ${userDataDir}, sharedUserData: ${sharedUserData})`
     );
@@ -422,6 +426,7 @@ function cleanupSessionMaps(state: LifecycleState, sessionId: string): void {
     clearTimeout(state.disconnectionTimers.get(sessionId)!);
     state.disconnectionTimers.delete(sessionId);
   }
+  clearConnectTimer(state, sessionId);
 }
 
 export async function cleanupFailedLaunch(state: LifecycleState, sessionId: string): Promise<void> {

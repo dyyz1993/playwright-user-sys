@@ -202,7 +202,8 @@ describe('CreditsMonitorService', () => {
 
     expect(mockCloseBrowser).toHaveBeenCalledWith('machine-001', 'sess-003');
     expect(mockMarkDisconnected).toHaveBeenCalled();
-    expect(mockDecrementInstanceCount).toHaveBeenCalledWith('machine-001');
+    // 实例计数由 markDisconnected 事务内递减，这里不应再显式递减
+    expect(mockDecrementInstanceCount).not.toHaveBeenCalled();
     expect(mockCreateWebhookEvent).toHaveBeenCalledWith(
       1,
       WebhookEventType.CREDITS_DEPLETED,

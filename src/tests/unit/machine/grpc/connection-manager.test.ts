@@ -13,6 +13,7 @@ vi.mock('../../../../machine/health.service.js', () => ({
 vi.mock('../../../../machine/browser.service.js', () => ({
   browserService: {
     getActiveSessions: vi.fn().mockReturnValue(3),
+    sessionKeys: vi.fn().mockReturnValue(['s-1', 's-2', 's-3']),
     closeBrowser: vi.fn().mockResolvedValue(true),
     closeAllBrowsers: vi.fn().mockResolvedValue(undefined),
     takeScreenshot: vi.fn().mockResolvedValue('http://example.com/screenshot.png'),
@@ -216,6 +217,8 @@ describe('machine/grpc ConnectionManager', () => {
     const writtenData = mockWrite.mock.calls[0][0];
     expect(writtenData.machine_id).toBe('machine-001');
     expect(writtenData.heartbeat).toBeDefined();
+    // 心跳响应携带机器上的活跃会话 ID 列表，供管理端对账
+    expect(writtenData.heartbeat.active_session_ids).toEqual(['s-1', 's-2', 's-3']);
   });
 
   it('should handle close_browser messages', async () => {

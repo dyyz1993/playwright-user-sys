@@ -83,6 +83,8 @@ export const envObjectSchema = z.object({
   INSTANCE_TIMEOUT: unsetIfBlank(positiveIntSchema.default(60000)),
   /** 会话空闲超时(秒), 默认 60；注意 machine 侧同名变量单位是毫秒 */
   SESSION_TIMEOUT: unsetIfBlank(positiveIntSchema.default(60)),
+  /** 会话创建后等待客户端接入的超时时间(毫秒), 默认 300000 (5min), 0 表示关闭过期 */
+  SESSION_CONNECT_TIMEOUT_MS: unsetIfBlank(nonNegativeIntSchema.default(300000)),
 
   // ============================================================
   // API / 服务器配置 (Server)

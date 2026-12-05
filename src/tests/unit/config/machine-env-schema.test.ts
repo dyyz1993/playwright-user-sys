@@ -25,6 +25,7 @@ describe('machine env schema: 缺省值', () => {
       MACHINE_HEALTH_PORT: 9100,
       MACHINE_HEALTH_HOST: '0.0.0.0',
       MAX_SESSIONS: 10,
+      // 机器端接入超时默认 5 分钟，与管理端 SESSION_CONNECT_TIMEOUT_MS 对齐（#70）
       SESSION_TIMEOUT: 300000,
       HEARTBEAT_INTERVAL: 30000,
       DISCONNECTION_TIMEOUT: 10000,

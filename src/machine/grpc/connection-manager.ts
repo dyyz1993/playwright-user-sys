@@ -93,6 +93,7 @@ export class ConnectionManager {
         memory_usage: getMemoryUsage(),
         disk_usage: diskUsage,
         active_sessions: browserService.getActiveSessions(),
+        active_session_ids: browserService.sessionKeys(),
       },
     };
 
@@ -176,6 +177,7 @@ export class ConnectionManager {
           memory_usage: getMemoryUsage(),
           disk_usage: diskUsage,
           active_sessions: browserService.getActiveSessions(),
+          active_session_ids: browserService.sessionKeys(),
         },
       };
 
@@ -341,6 +343,7 @@ export class ConnectionManager {
           cpu_usage: getCpuUsage(),
           memory_usage: getMemoryUsage(),
           active_sessions: browserService.getActiveSessions(),
+          active_session_ids: browserService.sessionKeys(),
         },
       };
 

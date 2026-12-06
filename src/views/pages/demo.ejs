@@ -678,9 +678,12 @@ dz.addEventListener('drop',function(e){e.preventDefault();dz.classList.remove('d
       }
     });
 
-    window.addEventListener('beforeunload', () => {
+    // 关页事件用 pagehide：手机上切后台、杀进程时 beforeunload 经常不触发，pagehide 在桌面和手机上都可靠。
+    // 进入往返缓存时它也会触发（event.persisted 为 true），按「后退」回来页面会原样恢复，这时不释放会话、直接返回
+    window.addEventListener('pagehide', (event) => {
+      if (event.persisted) return;
       if (sessionId) {
-        // 关页面要释放会话（DELETE）。sendBeacon 只能发 POST，而 POST /api/demo/session 是创建会话，所以用 fetch keepalive
+        // 释放会话用 DELETE。sendBeacon 只能发 POST，而 POST /api/demo/session 是创建会话，所以用 fetch keepalive
         fetch('/api/demo/session', {
           method: 'DELETE',
           keepalive: true,

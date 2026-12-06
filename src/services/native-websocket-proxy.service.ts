@@ -367,85 +367,97 @@ export class NativeWebSocketProxyService {
         timezone: validatedParams.timezone,
       };
 
+      // 连接数已满要在创建会话之前判断：创建会话会选机器、启动浏览器、预扣点数，
+      // 建完再拒绝的话客户端不会再来连它，这个会话就一直挂在 created 占着并发槽和预扣的点数（issue #105）
+      if (this.connectionManager.isAtCapacity()) {
+        logger.error(
+          `WebSocket连接数已达上限 (${this.connectionManager.getActiveConnectionCount()}/${this.connectionManager.maxConnections})`,
+          cid()
+        );
+        rejectUpgrade(socket, 503, 'Max connections reached', {
+          'Retry-After': toRetryAfterSeconds(),
+        });
+        return;
+      }
+
       logger.info(`为用户 ${userId} 创建浏览器会话`, cid());
       const sessionResult = await createBrowserSession(userId, sessionOptions, true);
       sessionId = sessionResult.sessionId;
       const machineId = sessionResult.machineId;
       logger.info(`会话创建成功`, cid());
 
-      (request as { sessionId?: string }).sessionId = sessionId;
+      // 会话已经建好、点数已经预扣：从这里开始任何一步失败，都必须先把这个会话释放掉
+      // （和 socket 关闭走同一条结算路径，见 discardCreatedSession），再拒绝客户端
+      try {
+        (request as { sessionId?: string }).sessionId = sessionId;
 
-      if (this.connectionManager.isAtCapacity()) {
-        logger.error(
-          `WebSocket连接数已达上限 (${this.connectionManager.getActiveConnectionCount()}/${this.connectionManager.maxConnections})`,
-          cid()
-        );
-        rejectUpgrade(socket, 503, 'Max connections reached');
+        this.connectionManager.add(sessionId);
+
+        const originalWsEndpoint = sessionResult.browserWSEndpoint;
+
+        const machineInfo = memoryStore.getMachine(machineId);
+        if (!machineInfo) {
+          throw new Error(`无法获取机器信息: ${machineId}`);
+        }
+
+        logger.info(`获取到机器真实IP: ${machineInfo.ip} (machineId: ${machineId})`, cid());
+
+        const targetUrl =
+          (sessionResult as { internalTargetUrl?: string }).internalTargetUrl || sessionResult.directUrl;
+
+        logger.info(`原始WebSocket端点: ${originalWsEndpoint}`, cid());
+        logger.info(`修正后的WebSocket端点: ${targetUrl}`, cid());
+        logger.info(`使用代理转发到目标WebSocket: ${targetUrl}`, cid());
+
+        const hbHandle = startHeartbeat(socket, sessionId, () => {
+          if (!sessionId) return;
+          this.releaseSlotOnly(
+            sessionId,
+            connId,
+            `客户端 ${WS_HEARTBEAT_TIMEOUT_MS / 1000} 秒没有发来数据（socket 未关闭）`
+          );
+        });
+        this.connectionManager.setHeartbeat(sessionId, hbHandle);
+
+        // socket 真正关闭才结算会话（和心跳超时区分开，见 releaseSlotOnly）
+        const cleanupHandler = () => {
+          if (!sessionId) return;
+          hbHandle.stop();
+          this.connectionManager.removeHeartbeat(sessionId);
+          this.cleanupConnection(sessionId, connId);
+        };
+
+        socket.on('close', () => {
+          logger.info(`客户端WebSocket连接关闭`, cid());
+          cleanupHandler();
+        });
+
+        socket.on('error', (err: Error) => {
+          logger.error(`客户端WebSocket连接错误:`, { ...cid(), error: err.message });
+        });
+
+        this.proxy.ws(request, socket, head, { target: targetUrl }, (err: Error) => {
+          if (err) {
+            logger.error(`代理WebSocket连接失败:`, { ...cid(), error: err.message });
+            cleanupHandler();
+          } else {
+            logger.info(`WebSocket代理连接成功`, cid());
+          }
+        });
+
+        logger.info(`WebSocket代理转发已设置`, cid());
+      } catch (error: unknown) {
+        logger.error(`会话已创建但接入代理失败，释放会话:`, { ...cid(), error: (error as Error).message });
+        await this.discardCreatedSession(sessionId, connId);
+        // 取不到机器信息 / 连不上机器代理是上游暂时不可用：回 503 + Retry-After，不混成 500
+        rejectUpgrade(socket, 503, (error as Error).message, { 'Retry-After': toRetryAfterSeconds() });
         return;
       }
-
-      this.connectionManager.add(sessionId);
-
-      const originalWsEndpoint = sessionResult.browserWSEndpoint;
-
-      const machineInfo = memoryStore.getMachine(machineId);
-      if (!machineInfo) {
-        throw new Error(`无法获取机器信息: ${machineId}`);
-      }
-
-      logger.info(`获取到机器真实IP: ${machineInfo.ip} (machineId: ${machineId})`, cid());
-
-      const targetUrl = (sessionResult as { internalTargetUrl?: string }).internalTargetUrl || sessionResult.directUrl;
-
-      logger.info(`原始WebSocket端点: ${originalWsEndpoint}`, cid());
-      logger.info(`修正后的WebSocket端点: ${targetUrl}`, cid());
-      logger.info(`使用代理转发到目标WebSocket: ${targetUrl}`, cid());
-
-      const hbHandle = startHeartbeat(socket, sessionId, () => {
-        if (!sessionId) return;
-        this.releaseSlotOnly(
-          sessionId,
-          connId,
-          `客户端 ${WS_HEARTBEAT_TIMEOUT_MS / 1000} 秒没有发来数据（socket 未关闭）`
-        );
-      });
-      this.connectionManager.setHeartbeat(sessionId, hbHandle);
-
-      // socket 真正关闭才结算会话（和心跳超时区分开，见 releaseSlotOnly）
-      const cleanupHandler = () => {
-        if (!sessionId) return;
-        hbHandle.stop();
-        this.connectionManager.removeHeartbeat(sessionId);
-        this.cleanupConnection(sessionId, connId);
-      };
-
-      socket.on('close', () => {
-        logger.info(`客户端WebSocket连接关闭`, cid());
-        cleanupHandler();
-      });
-
-      socket.on('error', (err: Error) => {
-        logger.error(`客户端WebSocket连接错误:`, { ...cid, error: err.message });
-      });
-
-      this.proxy.ws(request, socket, head, { target: targetUrl }, (err: Error) => {
-        if (err) {
-          logger.error(`代理WebSocket连接失败:`, { ...cid, error: err.message });
-          cleanupHandler();
-        } else {
-          logger.info(`WebSocket代理连接成功`, cid());
-        }
-      });
-
-      logger.info(`WebSocket代理转发已设置`, cid());
     } catch (error: unknown) {
       // 参数不合法是客户端的问题：回 400 并带上原因，不要混成 500
       if (error instanceof ZodError) {
         const reason = formatZodIssues(error);
         logger.warn(`WebSocket连接参数无效: ${reason}`, cid());
-        if (sessionId) {
-          this.cleanupConnection(sessionId, connId);
-        }
         rejectUpgrade(socket, 400, reason);
         return;
       }
@@ -453,17 +465,25 @@ export class NativeWebSocketProxyService {
 
       // 所有机器满员 / 都过载是暂时不可用：回 503 + Retry-After（issue #100），不混成 500
       const retryAfterMs = getCapacityRetryAfterMs(error);
-      if (retryAfterMs !== null && !sessionId) {
+      if (retryAfterMs !== null) {
         rejectUpgrade(socket, 503, (error as Error).message, { 'Retry-After': toRetryAfterSeconds(retryAfterMs) });
         return;
       }
 
-      if (sessionId) {
-        this.cleanupConnection(sessionId, connId);
-      }
-
       rejectUpgrade(socket, 500);
     }
+  }
+
+  /**
+   * 释放一个「已经建好、但没能接入代理」的会话（issue #105）。
+   * 和 cleanupConnection 的区别：这里不看连接计数——失败的连接可能还没登记（取不到机器信息），
+   * 登记了也要先摘掉。结算走和 socket 关闭同一条路径（handleCleanupDisconnect → releaseSession：
+   * 按实际时长结算、退回多扣的点数、机器并发槽减一、通知机器关浏览器），和 REST 删除会话一致。
+   */
+  private async discardCreatedSession(sessionId: string, connId: string): Promise<void> {
+    this.connectionManager.remove(sessionId);
+    logger.info(`释放未能接入代理的会话`, { connectionId: connId, sessionId });
+    await this.handleCleanupDisconnect(sessionId, connId);
   }
 
   private cleanupConnection(sessionId: string, connId?: string): void {

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import os from 'os';
+import path from 'path';
 import { machineEnvSchema, parseMachineEnv } from '../../../machine/config.js';
 
 /**
@@ -36,6 +37,7 @@ describe('machine env schema: 缺省值', () => {
       SESSION_ACTIVITY_TIMEOUT: 1800000,
       SESSION_IDLE_RECLAIM_MIN_MS: 300000,
       DATA_DIR: expect.stringMatching(/data$/),
+      USER_DATA_DIR: undefined,
       MACHINE_ID: undefined,
       MACHINE_NAME: undefined,
       MANAGER_HOST: 'localhost:50051',
@@ -148,6 +150,36 @@ describe('machine env schema: 身份与连接', () => {
     expect(parseMachineEnv({ DATA_DIR: '/var/lib/machine' }).DATA_DIR).toBe('/var/lib/machine');
     expect(machineEnvSchema.safeParse({ DATA_DIR: '   ' }).success).toBe(true);
     expect(parseMachineEnv({ DATA_DIR: '   ' }).DATA_DIR).toBe(parseMachineEnv({}).DATA_DIR);
+  });
+
+  describe('USER_DATA_DIR（浏览器 profile 根目录）', () => {
+    it('未设置 / 空字符串 / 纯空白都按未设置处理（走 <cwd>/data/user-data）', () => {
+      expect(parseMachineEnv({}).USER_DATA_DIR).toBeUndefined();
+      expect(parseMachineEnv({ USER_DATA_DIR: '' }).USER_DATA_DIR).toBeUndefined();
+      expect(parseMachineEnv({ USER_DATA_DIR: '   ' }).USER_DATA_DIR).toBeUndefined();
+    });
+
+    it('接受绝对路径', () => {
+      expect(parseMachineEnv({ USER_DATA_DIR: '/var/lib/machine/user-data' }).USER_DATA_DIR).toBe(
+        '/var/lib/machine/user-data'
+      );
+    });
+
+    it('相对路径：启动即报错，错误信息里带变量名', () => {
+      for (const value of ['data/user-data', './user-data', 'user-data']) {
+        expect(() => parseMachineEnv({ USER_DATA_DIR: value })).toThrow(/USER_DATA_DIR.*绝对路径/);
+      }
+    });
+
+    // 已知坏样本：关闭会话 / 启动清理会对根目录下面的派生目录做递归删除，根目录不能大到误删不起
+    it.each([
+      ['/', '根目录 /'],
+      ['//', '根目录 / 的另一种写法'],
+      [path.join(path.sep, 'srv', '..'), '归一化后是 /'],
+      [os.homedir(), '用户主目录'],
+    ])('%s（%s）：启动即报错', (value) => {
+      expect(() => parseMachineEnv({ USER_DATA_DIR: value })).toThrow(/USER_DATA_DIR/);
+    });
   });
 
   it('MACHINE_ID / MACHINE_NAME / CHROME_PATH / MACHINE_IP 可选，原样保留', () => {

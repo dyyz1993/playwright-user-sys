@@ -5,7 +5,9 @@ import { ProxyService } from './proxy.service.js';
 import { startGrpcServer, GrpcClient, setGrpcServerConfig } from './grpc/index.js';
 import { startHealthServer, stopHealthServer } from './health.service.js';
 import retry from 'async-retry';
+import path from 'path';
 import { fileService } from './services/file.service.js';
+import { getUserDataRoot } from './browser-utils.js';
 
 // 机器端状态枚举
 export enum MachineState {
@@ -94,6 +96,20 @@ export class MachineServer {
   }
 
   /**
+   * 数据落在哪：启动日志里打一行，部署完不用去翻每次启动浏览器的日志反推（issue #106）。
+   * pid 登记目录和 getBrowserPidDir() 是同一个位置（这里不 import 它：app 的单测会 mock 那个模块）。
+   */
+  describeDataDirs(): string {
+    const fileDirs = fileService.getDirs();
+    return [
+      `用户数据根目录=${getUserDataRoot()}`,
+      `上传临时目录=${fileDirs.tempDir}`,
+      `截图目录=${fileDirs.screenshotDir}`,
+      `pid 登记目录=${path.join(this.config.dataDir, 'run', 'browser-pids')}`,
+    ].join(' | ');
+  }
+
+  /**
    * 启动机器端
    */
   async start() {
@@ -108,6 +124,7 @@ export class MachineServer {
         proxyPort: this.config.proxyPort,
         grpcPort: this.config.grpcPort,
       });
+      logger.info(`机器端数据目录: ${this.describeDataDirs()}`);
 
       // 设置 gRPC 服务器配置
       setGrpcServerConfig(this.config);

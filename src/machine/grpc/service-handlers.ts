@@ -369,9 +369,9 @@ export const serviceImplementation = {
     callback: sendUnaryData<FileInjectResponse>
   ) => {
     // machine_file_path 只允许落在 machine 的临时目录内，否则等于开放任意文件读取。
-    // 两个根目录都要放行：TransferFile / DownloadAndInjectFile 落盘用的是 fileService 的默认目录
-    // （相对 cwd 的 data/temp，不读 DATA_DIR），而配置里的 tempDir 是 `${DATA_DIR}/temp`；
-    // 只认其中一个的话，DATA_DIR 不等于 cwd/data 的部署里"上传后注入"会全部被拒。
+    // 两个根目录都要放行：TransferFile / DownloadAndInjectFile 落盘用的是 fileService 的目录
+    // （跟着 DATA_DIR 走；默认实例在 DATA_DIR 位于工作目录内时是相对的 data/temp，否则是 `${DATA_DIR}/temp` 的绝对路径），
+    // 这里再带上配置里的 tempDir 和相对 cwd 的 data/temp（升级前上传、还没过期的旧文件）。
     const { CONFIG } = await import('../config.js');
     const parsed = createInjectFileRequestSchema([CONFIG.tempDir, path.resolve('data', 'temp')]).safeParse(
       call.request

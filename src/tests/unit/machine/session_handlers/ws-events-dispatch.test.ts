@@ -118,6 +118,26 @@ describe('/events 分发 - 热路径', () => {
     expect(ws.close).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['mousedown', 0, 'down'],
+    ['click', 0, 'click'],
+    ['mouseup', 2, 'up'],
+  ])('旧版 viewer 的数字 button 不会被丢：%s（button: %s）照旧走到 page.mouse.%s', async (type, button, method) => {
+    await expect(send(ws, { type, data: { x: 10, y: 20, button } })).resolves.toBeUndefined();
+    expect(page.mouse[method]).toHaveBeenCalledTimes(1);
+    expect(ws.close).not.toHaveBeenCalled();
+    // 处理函数对这几类消息本来就会回一条成功响应（不是校验失败的那条）
+    expect(mockedSendResponse).toHaveBeenCalledWith(ws, type, { success: true });
+  });
+
+  it('非法的数字 button（7）仍然被忽略：不触碰页面、不断连接', async () => {
+    await expect(send(ws, { type: 'mousedown', data: { x: 10, y: 20, button: 7 } })).resolves.toBeUndefined();
+
+    expect(page.mouse.down).not.toHaveBeenCalled();
+    expect(page.mouse.click).not.toHaveBeenCalled();
+    expect(ws.close).not.toHaveBeenCalled();
+  });
+
   it('非法消息之后连接仍然可用', async () => {
     await send(ws, { type: 'mousemove', data: { x: 'bad' } });
     await send(ws, { type: 'mousemove', data: { x: 7, y: 8 } });

@@ -13,6 +13,14 @@ import { handleStreamConnection } from './session_handlers/stream.handler.js';
 // !! 导入 WebSocketServer 和 WebSocket !!
 import { WebSocketServer, WebSocket } from 'ws';
 import { DataFrameCounter } from './ws-frame-classifier.js';
+import { sessionEndedThrottle } from './session-ended-throttle.js';
+import {
+  SESSION_ENDED_KIND,
+  buildSessionEndedResponse,
+  formatHttpResponse,
+  redactUrl,
+} from '@shared/utils/session-ended.js';
+import type { SessionEndedResponse } from '@shared/utils/session-ended.js';
 
 /**
  * 代理服务
@@ -110,7 +118,7 @@ export class ProxyService {
    */
   private handleHttpRequest(req: IncomingMessage, res: ServerResponse): void {
     try {
-      logger.info(`收到 HTTP 请求: ${req.url}`);
+      logger.info(`收到 HTTP 请求: ${redactUrl(req.url)}`);
 
       // 解析 URL 中的 sessionId
       const url = new URL(req.url || '', `http://${req.headers.host}`);
@@ -152,6 +160,16 @@ export class ProxyService {
     }
   }
 
+  /** 握手阶段把一条完整的 HTTP 响应写回客户端并关闭连接 */
+  private writeUpgradeResponse(socket: Socket, response: SessionEndedResponse): void {
+    try {
+      socket.end(formatHttpResponse(response));
+    } catch (error: unknown) {
+      logger.warn(`拒绝 WebSocket 升级请求时写响应失败:`, error);
+      socket.destroy();
+    }
+  }
+
   /**
    * 处理 WebSocket 连接升级请求
    */
@@ -159,7 +177,7 @@ export class ProxyService {
     let sessionId: string | null = null;
 
     try {
-      logger.info(`收到 WebSocket 升级请求: ${req.url}`);
+      // 查询串里可能带凭证类参数，写日志前打码（issue #108）
       const url = new URL(req.url || '', `http://${req.headers.host}`);
       const pathname = url.pathname;
 
@@ -176,10 +194,8 @@ export class ProxyService {
         }
       }
 
-      logger.info(`最终 sessionId: ${sessionId}, pathname: ${pathname}`);
-
       if (!sessionId) {
-        logger.error('无法确定 sessionId (查询参数或路径中均未找到)');
+        logger.error(`无法确定 sessionId (查询参数或路径中均未找到)，pathname: ${redactUrl(pathname)}`);
         socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
         socket.destroy();
         return;
@@ -209,20 +225,27 @@ export class ProxyService {
       }
 
       // !! Fallback: 路径不匹配，执行原始代理逻辑 !!
-      logger.info(`路径 ${pathname} 不匹配特定处理器，执行默认 WebSocket 代理 (sessionId: ${sessionId})`);
-
       // !! 恢复原始逻辑：获取 port 和 path !!
       const port = sessionManager.getPort(sessionId);
       const path = sessionManager.getPath(sessionId);
-      logger.info(`获取到端口: ${port}, 路径: ${path} 用于 CDP 代理`);
 
+      // 会话在本机不存在（已释放 / 被回收 / 机器端重启过）或缺路径信息：接入不可能成功。
+      // 在握手阶段就拒绝，回 410 Gone + 结构化原因（X-Session-Ended 头 + JSON 正文）：
+      // 410 的语义是「资源已永久消失、不要重试」，通用客户端不认识我们的私有格式也不会重试；
+      // 以前是回 404 并记 ERROR，客户端分不清「还没准备好」和「已经没了」，于是每分钟重连一次（issue #108）。
       if (!port || path === null) {
-        // 检查 port 和 path
-        logger.error(`CDP 代理失败: 会话 ${sessionId} 不存在或缺少路径信息。`);
-        socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
-        socket.destroy();
+        if (sessionEndedThrottle.record(sessionId)) {
+          logger.warn(
+            `CDP 代理拒绝：会话 ${sessionId} 不存在或已结束，已回 410（之后 60 秒内的重连只计数，客户端应停止重连、重新创建会话）`
+          );
+        }
+        // 用 end 而不是 write + destroy：destroy 可能还没把正文发出去就把连接断了
+        this.writeUpgradeResponse(socket, buildSessionEndedResponse({ kind: SESSION_ENDED_KIND.NOT_FOUND, sessionId }));
         return;
       }
+
+      logger.info(`收到 WebSocket 升级请求: ${redactUrl(req.url)}，执行默认 CDP 代理 (sessionId: ${sessionId})`);
+      logger.info(`获取到端口: ${port}, 路径: ${path} 用于 CDP 代理`);
 
       // !! 为 CDP 代理连接设置活动监控：客户端往浏览器发了数据帧才算「在用」 !!
       // 以前这里有一个每秒无条件刷新活动时间的定时器，连着但一直不发消息的会话永远不会被空闲回收（#99）

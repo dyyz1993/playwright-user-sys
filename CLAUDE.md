@@ -30,8 +30,9 @@ pnpm test:credits     # Run credits tests
 pnpm test:all         # Run all tests
 
 # Database
-pnpm migrate          # Run database migrations
-pnpm migrate:proxy-port # Run proxy port migration
+# No migration command: the manager creates tables and indexes on startup
+# (runMigrations() in src/models/migrations.ts). Schema changes go there and in src/shared/types/tables.ts.
+# Test databases are created by the test setup through applySchema() in the same file (#104).
 
 # Utilities
 pnpm create-test-user # Create test user

@@ -58,6 +58,43 @@ function machineOnlyEnv(ports: Record<string, number>, dataDir: string): NodeJS.
   };
 }
 
+/** 机器端数据目录那一行（MachineServer.start() 里、注册机器之前打的） */
+const DATA_DIRS_MARKER = '机器端数据目录:';
+/** machine/config.ts 校验失败时的文案 */
+const MACHINE_ENV_FAILURE_MARKER = 'Machine config validation failed';
+
+async function freePorts() {
+  return {
+    grpc: await freePort(),
+    proxy: await freePort(),
+    health: await freePort(),
+    manager: await freePort(),
+  };
+}
+
+/** 启动机器端子进程，等到它退出并且 stdout / stderr 都读完为止 */
+function runUntilExit(env: NodeJS.ProcessEnv, timeoutMs: number): Promise<{ code: number | null; output: string }> {
+  return new Promise((resolve, reject) => {
+    let output = '';
+    const child = spawn(process.execPath, ['--import', TSX_LOADER, ENTRY], {
+      cwd: ROOT,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const collect = (chunk: Buffer) => {
+      output += chunk.toString();
+    };
+    child.stdout.on('data', collect);
+    child.stderr.on('data', collect);
+    child.on('error', (error) => reject(error));
+    child.on('close', (code) => resolve({ code, output: stripAnsi(output) }));
+    setTimeout(() => {
+      child.kill('SIGKILL');
+      resolve({ code: null, output: stripAnsi(output) });
+    }, timeoutMs).unref();
+  });
+}
+
 type Outcome =
   | { kind: 'started'; output: string }
   | { kind: 'exited'; code: number | null; signal: NodeJS.Signals | null; output: string }
@@ -87,6 +124,47 @@ function waitForStart(child: ChildProcessWithoutNullStreams, timeoutMs: number):
   });
 }
 
+/** 收掉子进程（SIGTERM 触发它的优雅退出；迟迟不退就强杀） */
+function stopChild(child: ChildProcessWithoutNullStreams): Promise<void> {
+  return new Promise((resolve) => {
+    const forceKill = setTimeout(() => child.kill('SIGKILL'), 10_000);
+    child.once('exit', () => {
+      clearTimeout(forceKill);
+      resolve();
+    });
+    if (child.exitCode !== null || child.signalCode !== null) {
+      clearTimeout(forceKill);
+      resolve();
+    } else {
+      child.kill('SIGTERM');
+    }
+  });
+}
+
+/**
+ * waitForStart 在「机器端配置:」那一行出现时就返回，而它后面紧跟着的日志（数据目录那一行）可能还没到。
+ * 这里继续读同一个子进程的输出，直到出现目标行；超时返回目前读到的内容，由调用方断言。
+ */
+function waitForOutputLine(child: ChildProcessWithoutNullStreams, marker: string, timeoutMs: number): Promise<string> {
+  return new Promise((resolve) => {
+    let output = '';
+    const collect = (chunk: Buffer) => {
+      output += chunk.toString();
+      if (output.includes(marker)) settle();
+    };
+    let settled = false;
+    const settle = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(stripAnsi(output));
+    };
+    child.stdout.on('data', collect);
+    child.stderr.on('data', collect);
+    const timer = setTimeout(settle, timeoutMs);
+    if (child.exitCode !== null || child.signalCode !== null) settle();
+  });
+}
 /** 去掉日志里的 ANSI 颜色转义；ESC 用码点拼出来（正则里不允许直接写控制字符） */
 const ANSI_ESCAPE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
 const stripAnsi = (text: string) => text.replace(ANSI_ESCAPE, '');
@@ -122,7 +200,7 @@ describe('机器端裸机启动', () => {
     });
 
     const outcome = await waitForStart(child, 45_000);
-    const output = stripAnsi(outcome.output);
+    let output = stripAnsi(outcome.output);
     if (outcome.kind !== 'started') {
       const how =
         outcome.kind === 'exited'
@@ -137,19 +215,55 @@ describe('机器端裸机启动', () => {
     expect(output).not.toContain(MANAGER_ENV_FAILURE_MARKER);
     expect(output).toContain(STARTED_MARKER);
 
+    // 启动日志里有一行说明数据落在哪（issue #106）；没配 USER_DATA_DIR 时 profile 根目录还是 <cwd>/data/user-data
+    output += await waitForOutputLine(child, DATA_DIRS_MARKER, 10_000);
+    expect(output).toContain(DATA_DIRS_MARKER);
+    expect(output).toContain(`用户数据根目录=${path.join(ROOT, 'data', 'user-data')}`);
+    expect(output).toContain(`上传临时目录=${path.join(dataDir, 'temp')}`);
+    expect(output).toContain(`截图目录=${path.join(dataDir, 'screenshots')}`);
+    expect(output).toContain(`pid 登记目录=${path.join(dataDir, 'run', 'browser-pids')}`);
+
     // 收掉子进程（SIGTERM 触发它的优雅退出；迟迟不退就强杀）
-    await new Promise<void>((resolve) => {
-      const forceKill = setTimeout(() => child!.kill('SIGKILL'), 10_000);
-      child!.once('exit', () => {
-        clearTimeout(forceKill);
-        resolve();
-      });
-      if (child!.exitCode !== null || child!.signalCode !== null) {
-        clearTimeout(forceKill);
-        resolve();
-        return;
-      }
-      child!.kill('SIGTERM');
+    await stopChild(child);
+  });
+
+  it('配了 USER_DATA_DIR（绝对路径）：启动日志里的 profile 根目录就是它', { timeout: 90_000 }, async () => {
+    const ports = await freePorts();
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pus-bare-startup-'));
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pus-bare-udd-'));
+    tempDirs.push(dataDir, userDataDir);
+
+    child = spawn(process.execPath, ['--import', TSX_LOADER, ENTRY], {
+      cwd: ROOT,
+      env: { ...machineOnlyEnv(ports, dataDir), USER_DATA_DIR: userDataDir },
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
+
+    const outcome = await waitForStart(child, 45_000);
+    if (outcome.kind !== 'started') {
+      throw new Error(`子进程没有走到启动日志（${outcome.kind}）。子进程输出：\n${stripAnsi(outcome.output)}`);
+    }
+    const output = await waitForOutputLine(child, DATA_DIRS_MARKER, 10_000);
+    expect(output).toContain(DATA_DIRS_MARKER);
+    expect(output).toContain(`用户数据根目录=${userDataDir}`);
+
+    await stopChild(child);
+  });
+
+  // 已知坏样本：根目录 / 和相对路径都是启动即退出，不会带着这种配置跑起来
+  it.each([
+    ['/', '/'],
+    ['相对路径', 'data/user-data'],
+  ])('USER_DATA_DIR 是%s：模块加载时就报错退出', { timeout: 60_000 }, async (_label, value) => {
+    const ports = await freePorts();
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pus-bare-startup-'));
+    tempDirs.push(dataDir);
+
+    const { code, output } = await runUntilExit({ ...machineOnlyEnv(ports, dataDir), USER_DATA_DIR: value }, 45_000);
+
+    expect(code).not.toBe(0);
+    expect(output).toContain(MACHINE_ENV_FAILURE_MARKER);
+    expect(output).toContain('USER_DATA_DIR');
+    expect(output).not.toContain(STARTED_MARKER);
   });
 });

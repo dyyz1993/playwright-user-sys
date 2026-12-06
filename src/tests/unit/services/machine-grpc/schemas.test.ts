@@ -197,6 +197,7 @@ describe('manager 侧 gRPC schema —— heartbeat', () => {
         active_sessions: 3,
         // 机器没上报会话列表时，proto 解出来是空数组
         active_session_ids: [],
+        session_last_activity_ms: [],
       });
     }
   });

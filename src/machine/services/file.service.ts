@@ -6,19 +6,42 @@ import { execFile } from 'child_process';
 import { logger } from '@shared/utils/logger.js';
 import { STORAGE_CONFIG } from '../../config/storage.config.js';
 import { isPathInsideRoots, safeFileIdSchema, safeSessionIdSchema } from '../schemas/file.schema.js';
+import { CONFIG } from '../config.js';
+import { getUserDataRoot } from '../browser-utils.js';
 
 const DEFAULT_TEMP_DIR = 'data/temp';
-const SCREENSHOT_DIR = path.join('data', 'screenshots');
-const USER_DATA_DIR = path.join('data', 'user-data');
+const DEFAULT_SCREENSHOT_DIR = path.join('data', 'screenshots');
 const DEFAULT_MAX_FILE_SIZE = 100 * 1024 * 1024; // 100MB
 const DEFAULT_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours
 
+/**
+ * 由 dataDir 推导上传临时目录和截图目录（都跟着 DATA_DIR 走）。
+ *
+ * 默认实例必须和以前写死的相对路径逐字节一致：storeFile 返回的 machine_file_path 会原样回给客户端，
+ * 客户端再拿它调注入接口，管理端那边按 `data/temp` 前缀放行。所以 dataDir 在工作目录里面时
+ * （DATA_DIR 未配置，或者配的就是 <cwd>/data）仍返回相对的 `data/temp`，只有 dataDir 在工作目录之外才用绝对路径。
+ */
+export function fileDirsFromDataDir(dataDir: string): { tempDir: string; screenshotDir: string } {
+  const absoluteTempDir = path.join(dataDir, 'temp');
+  const relative = path.relative(process.cwd(), absoluteTempDir);
+  const insideCwd = relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
+  return {
+    tempDir: insideCwd ? relative : absoluteTempDir,
+    screenshotDir: path.join(dataDir, 'screenshots'),
+  };
+}
+
 export class FileService {
   private tempDir: string;
+  private screenshotDir: string;
+  /** 孤儿 profile 清理扫描的根目录；不传就用 getUserDataRoot()（profile 实际所在的位置） */
+  private userDataRoot: string | undefined;
   private maxFileSize: number;
 
-  constructor(options?: { tempDir?: string; maxFileSize?: number }) {
+  constructor(options?: { tempDir?: string; maxFileSize?: number; screenshotDir?: string; userDataRoot?: string }) {
     this.tempDir = options?.tempDir ?? DEFAULT_TEMP_DIR;
+    this.screenshotDir = options?.screenshotDir ?? DEFAULT_SCREENSHOT_DIR;
+    this.userDataRoot = options?.userDataRoot;
     this.maxFileSize = options?.maxFileSize ?? DEFAULT_MAX_FILE_SIZE;
   }
 
@@ -214,7 +237,8 @@ export class FileService {
 
   /**
    * 清理过期的截图文件
-   * 扫描 data/screenshots/ 目录，删除 mtime 超过 maxAgeDays 天的文件
+   * 扫描截图目录（默认实例是 <DATA_DIR>/screenshots，即截图实际写入、HTTP 对外提供的目录），
+   * 删除 mtime 超过 maxAgeDays 天的文件
    */
   async cleanupOldScreenshots(maxAgeDays?: number): Promise<number> {
     const days = maxAgeDays ?? STORAGE_CONFIG.SCREENSHOT_MAX_AGE_DAYS;
@@ -222,9 +246,10 @@ export class FileService {
     let cleanedCount = 0;
 
     try {
-      const entries = await fs.readdir(SCREENSHOT_DIR);
+      const screenshotDir = this.screenshotDir;
+      const entries = await fs.readdir(screenshotDir);
       for (const entry of entries) {
-        const filePath = path.join(SCREENSHOT_DIR, entry);
+        const filePath = path.join(screenshotDir, entry);
         const stat = await fs.stat(filePath);
         if (stat.isFile() && stat.mtimeMs < cutoff) {
           await fs.unlink(filePath);
@@ -246,6 +271,9 @@ export class FileService {
    * 扫描每个用户目录下的会话子目录，
    * 删除不在活跃会话列表且 mtime 超过 maxAgeHours 小时的目录
    *
+   * profile 实际落在 getUserDataRoot() 下面（USER_DATA_DIR 管它，不是 DATA_DIR），所以按它扫描；
+   * 构造时传了 userDataRoot 的以传入的为准。
+   *
    * @param activeSessionDirs 当前内存中活跃会话的 userDataDir 集合（绝对路径）
    */
   async cleanupOrphanUserData(activeSessionDirs: Set<string>, maxAgeHours?: number): Promise<number> {
@@ -257,15 +285,16 @@ export class FileService {
     const activeAbsDirs = new Set([...activeSessionDirs].map((d) => path.resolve(d)));
 
     try {
-      // 遍历 data/user-data/ 下每个用户目录
-      const userDirs = await fs.readdir(USER_DATA_DIR, { withFileTypes: true });
+      const userDataRoot = this.userDataRoot ?? getUserDataRoot();
+      // 遍历用户数据根目录下每个用户目录
+      const userDirs = await fs.readdir(userDataRoot, { withFileTypes: true });
       for (const userDir of userDirs) {
         if (!userDir.isDirectory()) continue;
 
-        // 兼容模式：data/user-data/sessions/<sessionId>（无 userId），session 直接在此目录下
+        // 兼容模式：<root>/sessions/<sessionId>（无 userId），session 直接在此目录下
         if (userDir.name === 'sessions') {
           await this.cleanOrphanSessionsInDir(
-            path.join(USER_DATA_DIR, 'sessions'),
+            path.join(userDataRoot, 'sessions'),
             activeAbsDirs,
             cutoff,
             () => cleanedCount++
@@ -273,8 +302,8 @@ export class FileService {
           continue;
         }
 
-        // 标准模式：data/user-data/<userId>/sessions/<sessionId>
-        const sessionsBase = path.join(USER_DATA_DIR, userDir.name, 'sessions');
+        // 标准模式：<root>/<userId>/sessions/<sessionId>
+        const sessionsBase = path.join(userDataRoot, userDir.name, 'sessions');
         await this.cleanOrphanSessionsInDir(sessionsBase, activeAbsDirs, cutoff, () => cleanedCount++);
       }
     } catch (error: unknown) {
@@ -323,6 +352,11 @@ export class FileService {
     }
   }
 
+  /** 当前用的目录（启动日志用） */
+  getDirs(): { tempDir: string; screenshotDir: string } {
+    return { tempDir: this.tempDir, screenshotDir: this.screenshotDir };
+  }
+
   validateFilePath(filePath: string): boolean {
     // 用根目录包含性判断代替字符串前缀：`/data/temp-evil/x` 以前会被 `/data/temp` 前缀放行
     return isPathInsideRoots(filePath, [this.tempDir]);
@@ -362,4 +396,9 @@ function assertSafeIds(sessionId: string, fileId?: string): void {
   }
 }
 
-export const fileService = new FileService();
+// 默认实例：目录跟随 DATA_DIR（未配置时和以前的 data/temp、data/screenshots 是同一个地方，路径字符串也不变）
+const defaultFileDirs = fileDirsFromDataDir(CONFIG.dataDir);
+export const fileService = new FileService({
+  tempDir: defaultFileDirs.tempDir,
+  screenshotDir: defaultFileDirs.screenshotDir,
+});

@@ -46,8 +46,7 @@ sudo bash scripts/install.sh --repo-url=https://your-repo.git
 # 1. 编辑环境变量（数据库、JWT 密钥、管理员密码等）
 vi /opt/playwright-user-sys/.env
 
-# 2. 运行数据库迁移
-cd /opt/playwright-user-sys && pnpm migrate
+# 2. 数据库：不需要手动跑迁移，管理端首次启动时自动建表、建索引并创建管理员账号
 
 # 3. 使用 systemd 托管（生产推荐）
 cp scripts/playwright-manager.service /etc/systemd/system/

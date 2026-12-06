@@ -29,6 +29,11 @@ services:
       - ADMIN_PASSWORD=admin123
       - GRPC_PORT=50051
       - CORS_ORIGINS=*
+      # E2E 环境所在宿主机的负载不可控（CI runner 常年在 85% 以上），#102 的过载行为在这里关掉，
+      # 否则建会话会被 503（issue #111，和 test-integration.yml 的处理一致）
+      - MACHINE_CPU_OVERLOAD_THRESHOLD=100
+      - MACHINE_REJECT_WHEN_OVERLOADED=false
+      - MACHINE_RECLAIM_IDLE_UNDER_PRESSURE=false
     healthcheck:
       test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"]
       interval: 5s

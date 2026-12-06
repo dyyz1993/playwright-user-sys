@@ -66,14 +66,6 @@ describe('会话生命周期集成测试', () => {
     await initDatabase();
     await runMigrations();
 
-    // 全局初始化（src/tests/globalSetup.ts）先用 migrations/ 下的 knex 迁移建表，那版 webhook_events
-    // 没有 user_id / delivered / attempts / last_attempt / error；这里对齐成运行时的结构
-    // （src/models/migrations.ts，管理端启动时走的就是它）。INT-LIFECYCLE-018 会真的写一条事件
-    if (!(await db.schema.hasColumn('webhook_events', 'attempts'))) {
-      await db.schema.dropTable('webhook_events');
-      await runMigrations();
-    }
-
     // 清理数据库
     await clearTables('sessions', 'users', 'machines');
 

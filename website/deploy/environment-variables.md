@@ -99,7 +99,8 @@
 | `GRPC_AUTH_SECRET` | gRPC 共享密钥，与 manager 配同一个值（见 Server 配置） | 否 | - |
 | `PROXY_PORT` | 机器 WebSocket 代理端口（manager 侧同名变量默认 `8081`） | 否 | `8082` |
 | `MACHINE_HEALTH_PORT` / `MACHINE_HEALTH_HOST` | 健康检查 HTTP 端口 / 监听地址 | 否 | `9100` / `0.0.0.0` |
-| `DATA_DIR` | 机器数据目录 | 否 | `<工作目录>/data` |
+| `DATA_DIR` | 机器数据目录。管这些：storageState 等临时目录（`<DATA_DIR>/temp`，也是上传文件的落盘目录）、浏览器 pid 登记表（`<DATA_DIR>/run/browser-pids`）、截图目录（`<DATA_DIR>/screenshots`）。**不管浏览器 profile**（归 `USER_DATA_DIR`），也不管日志目录（固定是 `<工作目录>/logs`）。Docker 部署里工作目录和卷是同一个地方，不用配 | 否 | `<工作目录>/data` |
+| `USER_DATA_DIR` | 浏览器 profile 根目录（共享 / 独立会话的 cookie、登录态都在这）。必须是**绝对路径**，不能是 `/` 或用户主目录，否则启动即报错退出。不配时是 `<工作目录>/data/user-data`，和旧版本完全一致。**裸机按版本分目录部署**（`WorkingDirectory` 指向版本目录）时必须配它，或者在每个版本目录里放软链 `data -> <数据目录>`，否则每换一次版本目录，共享 profile 就变成一份全新的。启动日志里的「机器端数据目录」一行会列出实际路径 | 否 | `<工作目录>/data/user-data` |
 | `CHROME_PATH` | Chrome 可执行文件路径 | 否 | 按平台取默认路径 |
 | `MAX_SESSIONS` | 本机最大会话数 | 否 | `10` |
 | `SESSION_TIMEOUT` | 浏览器启动后等待客户端接入的超时（**毫秒**；必须是正数，0 仅管理端 `SESSION_CONNECT_TIMEOUT_MS` 支持）；到点仍无客户端接入就关闭浏览器并结算为 `expired`。和管理端的 `SESSION_CONNECT_TIMEOUT_MS` 配同一个值。旧版本不读取这个变量，升级后它开始生效，部署前核对现有的值 | 否 | `300000`（5 分钟） |
@@ -231,13 +232,15 @@ MACHINE_IP=your-machine-public-ip
 MACHINE_GRPC_PORT=50052
 PROXY_PORT=8082
 MACHINE_HEALTH_PORT=9100
-DATA_DIR=/app/data
+# DATA_DIR=/app/data
 CHROME_PATH=/usr/bin/google-chrome-stable
 MAX_SESSIONS=10
 SESSION_TIMEOUT=300000
 HEARTBEAT_INTERVAL=30000
 DISCONNECTION_TIMEOUT=10000
 ACTIVITY_REPORT_INTERVAL=3000
+# 工作目录和版本目录不在一起时必填：浏览器 profile 根目录（绝对路径）
+# USER_DATA_DIR=/var/lib/playwright-user-sys/user-data
 # 已连接会话的空闲回收时间（毫秒），0 = 关闭
 SESSION_ACTIVITY_TIMEOUT=1800000
 # 提前回收的最小空闲时长（毫秒），是管理端那个值的下限

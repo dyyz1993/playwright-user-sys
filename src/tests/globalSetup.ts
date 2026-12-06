@@ -1,8 +1,8 @@
 import knex from 'knex';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { existsSync } from 'fs';
 import { config } from 'dotenv';
+import { loadAppModules } from './helpers/load-app-modules.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -44,48 +44,35 @@ async function ensureTestDatabase(): Promise<void> {
   }
 }
 
-async function runMigrations(): Promise<void> {
-  const projectRoot = path.resolve(__dirname, '../..');
-  const migrationsDir = path.join(projectRoot, 'migrations');
+/**
+ * 给测试库建表：走管理端启动时的同一条路径（src/models/migrations.ts 的 applySchema），
+ * 这样集成测试验证的就是线上的表结构（#104）。
+ *
+ * env / 数据库单例在模块加载时读一次环境变量，所以 DB_* 必须先写进 process.env 再动态 import；
+ * logger 模块加载时会起一个挡住退出的计时器，所以要包在 loadAppModules 里。
+ * 只建结构和索引，不建管理员账号（各用例自己造用户）。
+ */
+async function runSchemaMigrations(): Promise<void> {
+  process.env.DB_TYPE = 'mysql';
+  process.env.DB_NAME = TEST_DB_NAME;
+  // env schema 要求管理员密码至少 8 位；这里不建管理员，但模块加载时要能通过校验
+  process.env.ADMIN_PASSWORD ||= 'test-admin-password-for-schema-init';
 
-  if (!existsSync(migrationsDir)) {
-    console.error(`[全局初始化] 迁移目录不存在: ${migrationsDir}`);
-    throw new Error(`Migrations directory not found: ${migrationsDir}`);
-  }
+  await loadAppModules(async () => {
+    const { initDatabase } = await import('../config/database.js');
+    const { applySchema } = await import('../models/migrations.js');
 
-  console.log(`[全局初始化] 迁移目录: ${migrationsDir}`);
-
-  const testDb = knex({
-    client: 'mysql2',
-    connection: {
-      host: dbConfig.host,
-      port: dbConfig.port,
-      user: dbConfig.user,
-      password: dbConfig.password,
-      database: TEST_DB_NAME,
-    },
-    migrations: {
-      directory: migrationsDir,
-    },
-  });
-
-  try {
-    const [rows] = await testDb.raw('SHOW TABLES');
-    const tableCount = (rows as Record<string, unknown>[]).length;
-
-    if (tableCount === 0) {
-      console.log('[全局初始化] 运行数据库迁移...');
-      await testDb.migrate.latest();
-      console.log('[全局初始化] 数据库迁移完成');
-    } else {
-      console.log('[全局初始化] 数据库表已存在，跳过迁移');
+    const testDb = await initDatabase();
+    try {
+      await applySchema(testDb);
+      const [tables] = await testDb.raw('SHOW TABLES');
+      console.log(
+        `[全局初始化] applySchema（src/models/migrations.ts）建表完成，共 ${(tables as unknown[]).length} 张表`
+      );
+    } finally {
+      await testDb.destroy();
     }
-  } catch (error: unknown) {
-    console.error('[全局初始化] 迁移失败:', error);
-    throw error;
-  } finally {
-    await testDb.destroy();
-  }
+  });
 }
 
 export default async function setup() {
@@ -96,7 +83,6 @@ export default async function setup() {
   process.env.NODE_ENV = 'test';
 
   const dbType = process.env.DB_TYPE || 'mysql';
-  process.env.DB_NAME = TEST_DB_NAME;
 
   if (dbType !== 'mysql') {
     console.log(`[全局初始化] DB_TYPE=${dbType}, 跳过 MySQL 初始化`);
@@ -128,7 +114,7 @@ export default async function setup() {
 
   try {
     await ensureTestDatabase();
-    await runMigrations();
+    await runSchemaMigrations();
     console.log('========================================');
     console.log('[全局初始化] 测试环境初始化完成');
     console.log('========================================\n');

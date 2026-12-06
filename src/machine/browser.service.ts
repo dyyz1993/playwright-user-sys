@@ -17,6 +17,7 @@ import type {
 import { takeScreenshot as takeScreenshotFn } from './session_handlers/screenshot.js';
 import {
   updateSessionActivity as updateSessionActivityFn,
+  listSessionLastActivity as listSessionLastActivityFn,
   handleConnection as handleConnectionFn,
   updateActivity as updateActivityFn,
   handleDisconnection as handleDisconnectionFn,
@@ -584,6 +585,11 @@ export class BrowserService extends EventEmitter {
 
   sessionKeys(): string[] {
     return Array.from(this.sessions.keys());
+  }
+
+  /** 与 sessionKeys() 同序同长的会话最后活动时间（Unix 毫秒），心跳带个管理端落库用；没有客户端接入过的会话为 0 */
+  sessionLastActivity(): number[] {
+    return listSessionLastActivityFn(this.getState());
   }
 
   sessionValues(): SessionInfo[] {

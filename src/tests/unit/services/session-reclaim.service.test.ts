@@ -344,7 +344,10 @@ describe('session-reclaim.service', () => {
     it('SH-07: RPC 出错不抛，之后的过载心跳继续尝试', async () => {
       mockReclaimIdleSessions.mockRejectedValue(new Error('gRPC call timeout'));
       await mod.handleHeartbeatOverload('machine-1', overloaded);
-      await expect(mod.handleHeartbeatOverload('machine-1', overloaded)).resolves.toBeUndefined();
+      await expect(mod.handleHeartbeatOverload('machine-1', overloaded)).resolves.toEqual({
+        overloaded: true,
+        reason: 'cpu 96%',
+      });
 
       mockReclaim([]);
       await mod.handleHeartbeatOverload('machine-1', overloaded);

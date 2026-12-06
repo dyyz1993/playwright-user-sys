@@ -70,16 +70,11 @@ EOF
 echo -e "${GREEN}✓ Database '${DB_NAME}' created${NC}"
 echo ""
 
-# Step 4: Run migrations
-echo "[Step 4] Running database migrations..."
-if [ -f package.json ]; then
-    if grep -q "\"migrate\"" package.json; then
-        pnpm migrate
-        echo -e "${GREEN}✓ Migrations completed${NC}"
-    else
-        echo -e "${YELLOW}Warning: No migrate script found in package.json${NC}"
-    fi
-else
+# Step 4: Tables are created by the test run itself (src/tests/globalSetup.ts -> applySchema in
+# src/models/migrations.ts, the same path the manager uses on startup), so there is nothing to run here.
+# Keeping the step so the numbering below stays the same.
+echo "[Step 4] Table schema: created automatically by the test global setup (no migration command)."
+if [ ! -f package.json ]; then
     echo -e "${RED}✗ package.json not found${NC}"
     exit 1
 fi

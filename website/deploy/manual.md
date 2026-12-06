@@ -160,10 +160,17 @@ Environment=NODE_ENV=production
 Environment=MACHINE_ID=machine-1
 Environment=MANAGEMENT_SERVER_URL=http://localhost:3000
 Environment=MANAGER_HOST=localhost:50051
+# 按版本分目录部署时必填：浏览器 profile 根目录（绝对路径），否则换一次版本目录共享 profile 就找不到了
+# Environment=USER_DATA_DIR=/var/lib/playwright-user-sys/user-data
+# Environment=DATA_DIR=/var/lib/playwright-user-sys/data
 
 [Install]
 WantedBy=multi-user.target
 ```
+
+> **数据落在哪**：机器端的浏览器 profile 默认在 `<WorkingDirectory>/data/user-data`，上传临时文件、截图、pid 登记表默认在 `<DATA_DIR>`（没配就是 `<WorkingDirectory>/data`）下。
+> 如果 `WorkingDirectory` 指向按版本切换的目录（例如 `/opt/playwright-user-sys-1.2.3`），一定要把 `USER_DATA_DIR` 和 `DATA_DIR` 指到固定的数据目录（或者在每个版本目录里放软链 `data -> <数据目录>`），
+> 否则换一次版本，用户的共享 profile（cookie、登录态）就变成一份全新的。启动日志里的「机器端数据目录」一行列出了实际路径，部署完核对一下。
 
 ```bash
 # 安装服务

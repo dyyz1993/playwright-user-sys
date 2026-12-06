@@ -4,11 +4,18 @@ import { FingerprintInjector } from 'fingerprint-injector';
 import { BrowserFingerprintWithHeaders, FingerprintGenerator } from 'fingerprint-generator';
 import { logger } from '@shared/utils/logger.js';
 import type { BrowserOptions } from './types.js';
+import { machineEnv } from './config.js';
 import { CHROMIUM_LOCK_FILES, CHROMIUM_LOCK_SUBDIRS } from './browser-constants.js';
 
-/** 用户数据根目录：<cwd>/data/user-data。所有会话 profile 都在它下面，关闭会话时只清理这棵树里的目录 */
+/**
+ * 用户数据根目录：所有会话 profile 都在它下面，关闭会话时只清理这棵树里的目录。
+ *
+ * 配了 USER_DATA_DIR（绝对路径）就用它；没配时是 <cwd>/data/user-data，和引入这个变量之前逐字节一致——
+ * 现有部署升级后路径不能动，否则共享 profile 会被当成一份全新的。
+ * 每次调用都读 machineEnv.USER_DATA_DIR，没配时不缓存路径（和以前一样按当时的 cwd 算）。
+ */
 export function getUserDataRoot(): string {
-  return path.join(process.cwd(), 'data', 'user-data');
+  return machineEnv.USER_DATA_DIR ?? path.join(process.cwd(), 'data', 'user-data');
 }
 
 export function calculateUserDataDir(

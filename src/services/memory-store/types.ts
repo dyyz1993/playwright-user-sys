@@ -9,6 +9,8 @@ export interface MachineRealTimeStatus {
   online: boolean;
   cpu_usage: number;
   memory_usage: number;
+  /** 宿主机全局 CPU（%），只用来在实例数相同的机器之间降权；旧机器端不报，此时为 undefined */
+  host_cpu_usage?: number;
   disk_space: number;
   active_sessions: number;
   max_sessions: number;

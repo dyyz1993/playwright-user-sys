@@ -54,6 +54,28 @@ import type { ClipRect } from '../schemas/ws-events.schema.js';
 
 export { activeEventConnections } from './events-types.js';
 
+/**
+ * 串行链上每一步的时间上限。处理函数卡住不返回时（比如关标签页），到点就放行下一条，
+ * 否则这条连接上后面的所有输入都会一直排队。必须大于链内已有的内部超时
+ * （PAGE_LOAD_TIMEOUT 30 秒、NAVIGATION_TIMEOUT 15 秒），不然正常的慢导航会被当成卡住。
+ */
+export const eventProcessing = { stepTimeoutMs: 45_000 };
+
+/** 跑一步并限时：超时就拒绝（由链上的 catch 记日志），卡住的那个 promise 不取消、也不再等 */
+function runStepWithTimeout<T>(sessionId: string, step: () => Promise<T>): Promise<T> {
+  const timeoutMs = eventProcessing.stepTimeoutMs;
+  if (!(timeoutMs > 0)) return step();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`Event step timed out after ${timeoutMs}ms for session ${sessionId}`)),
+      timeoutMs
+    );
+    timer.unref(); // 不要拖住进程退出
+  });
+  return Promise.race([step(), timedOut]).finally(() => clearTimeout(timer));
+}
+
 export async function handleEventsConnection(ws: WebSocket, sessionId: string): Promise<void> {
   logger.info(`Handling new '/events' connection for session ${sessionId}`);
 
@@ -235,7 +257,7 @@ export async function handleEventsConnection(ws: WebSocket, sessionId: string): 
         return;
       }
       processingChain = processingChain
-        .then(() => handleIncomingEventMessage(ws, message))
+        .then(() => runStepWithTimeout(sessionId, () => handleIncomingEventMessage(ws, message)))
         .catch((error: unknown) => {
           logger.error(`Event processing chain failed for session ${sessionId}:`, error);
         });
@@ -337,7 +359,7 @@ export async function handleIncomingEventMessage(ws: WebSocket, message: RawData
         );
         return;
       }
-      // 串行处理，并带上 requestId：chrome-viewer 的按键是等回包的（mousemove 不带 requestId，照旧不回包）
+      // 串行处理，必须等处理函数返回（下面的下一条消息比如 mouseup 排在它后面）；带 requestId：chrome-viewer 的按键是等回包的（mousemove 不带 requestId，照旧不回包）
       await handleMouseEvents(
         mapRawEventType(eventType),
         isRecord(hotData) ? hotData : {},

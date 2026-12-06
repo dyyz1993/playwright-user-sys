@@ -6,6 +6,7 @@ import type { ManagerMessage } from '@shared/types/grpc.js';
 
 vi.mock('../../../../machine/grpc/system-info.js', () => ({
   getCpuUsage: vi.fn().mockReturnValue(45.5),
+  getCpuUsages: vi.fn().mockReturnValue({ cpu: 45.5, hostCpu: 45.5 }),
   getMemoryUsage: vi.fn().mockReturnValue(62.3),
   getDiskUsage: vi.fn().mockResolvedValue(55.1),
 }));

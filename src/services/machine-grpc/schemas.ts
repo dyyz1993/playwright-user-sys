@@ -97,6 +97,8 @@ export const heartbeatSchema = z.object({
   session_last_activity_ms: z
     .array(wireNumber.pipe(z.number().int().min(0, 'session_last_activity_ms 不能为负数')))
     .optional(),
+  // 宿主机全局 CPU（只用来降权）；旧机器端不发送，proto 默认值 0
+  host_cpu_usage: metricSchema.optional(),
 });
 
 /** http(s) 绝对地址或以 / 开头的相对路径（machine 现在上报的是 /screenshots/xxx.jpeg） */

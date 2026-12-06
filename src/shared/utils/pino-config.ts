@@ -1,5 +1,6 @@
 import pino from 'pino';
 import { resolveLogLevel } from '../../config/env.js';
+import { redactUrl } from './session-ended.js';
 
 const SENSITIVE_FIELDS = ['apikey', 'password', 'token', 'secret', 'authorization'];
 
@@ -38,7 +39,8 @@ export function createLoggerConfig(): LoggerConfig {
       err: pino.stdSerializers.err,
       req: (req: Record<string, unknown>) => ({
         method: req.method,
-        url: req.url,
+        // 查询串里的 apiKey / token / password 打码（issue #108）
+        url: redactUrl((req.url as string | undefined) ?? ''),
       }),
       res: (res: Record<string, unknown>) => ({
         statusCode: res.statusCode,

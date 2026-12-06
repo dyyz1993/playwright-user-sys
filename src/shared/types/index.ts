@@ -1,4 +1,7 @@
-import { FastifyRequest, FastifyReply, RouteGenericInterface } from 'fastify';
+// 只用作类型扩展（declare module / extends），必须标 import type：
+// playwright 的 TS 转换不剥离值形式的类型导入，真机 e2e 动态加载机器端模块时会在 ESM
+// 链接阶段报 "fastify does not provide an export named 'FastifyRequest'"（tsc / vitest 不受影响）
+import type { FastifyRequest, FastifyReply, RouteGenericInterface } from 'fastify';
 
 export type {
   CreateSessionRequest as ZodCreateSessionRequest,
@@ -192,6 +195,8 @@ export interface MachineStatus {
   proxy_port: number;
   cpu_usage: number;
   memory_usage: number;
+  /** 宿主机全局 CPU（%），只用来降权；没上报时不带 */
+  host_cpu_usage?: number;
   disk_space: number;
   active_sessions: number;
   max_sessions: number;

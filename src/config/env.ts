@@ -85,6 +85,11 @@ export const envObjectSchema = z.object({
   SESSION_TIMEOUT: unsetIfBlank(positiveIntSchema.default(60)),
   /** 会话创建后等待客户端接入的超时时间(毫秒), 默认 300000 (5min), 0 表示关闭过期 */
   SESSION_CONNECT_TIMEOUT_MS: unsetIfBlank(nonNegativeIntSchema.default(300000)),
+  /**
+   * 客户端断开后的保活期（毫秒），和机器端同名变量、配同一个值。管理端只在判断「disconnected 的会话
+   * 是否已经过了保活期」时读它（issue #108）；不配的话管理端一律把重连转发给机器端去判。
+   */
+  DISCONNECTION_TIMEOUT: unsetIfBlank(positiveIntSchema.optional()),
 
   // ============================================================
   // API / 服务器配置 (Server)
@@ -295,6 +300,23 @@ export function getGrpcAuthSecret(): string | undefined {
     return undefined;
   }
   return parsed.data;
+}
+
+/**
+ * DISCONNECTION_TIMEOUT（保活期，毫秒）：调用时读取。未设置、为空或非法都返回 null——
+ * 调用方据此「拿不准就转发」，不能因为管理端没配这个变量就把重连拒掉。
+ */
+export function getDisconnectionTimeoutMs(): number | null {
+  const parsed = envObjectSchema.shape.DISCONNECTION_TIMEOUT.safeParse(process.env.DISCONNECTION_TIMEOUT);
+  if (!parsed.success) {
+    if (process.env.DISCONNECTION_TIMEOUT !== undefined && process.env.DISCONNECTION_TIMEOUT !== '') {
+      console.warn(
+        `[env] DISCONNECTION_TIMEOUT 取值无效（需要正整数毫秒），按未设置处理: ${formatEnvError(parsed.error)}`
+      );
+    }
+    return null;
+  }
+  return parsed.data ?? null;
 }
 
 function readBooleanEnv(name: 'HTTPS' | 'DEMO_ENABLED' | 'WEBHOOK_ALLOW_PRIVATE_NETWORKS'): {

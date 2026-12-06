@@ -12,16 +12,19 @@ import { createBrowserSession, handleSessionDisconnect } from './session.service
 import { memoryStore } from './memory-store.service.js';
 import { SessionStatus } from '@shared/types/index.js';
 import { startHeartbeat, WS_HEARTBEAT_TIMEOUT_MS } from './ws-heartbeat.js';
-import {
-  wsConnectQuerySchema,
-  existingSessionQuerySchema,
-  isSessionReconnectable,
-} from './websocket-proxy/validation.js';
+import { wsConnectQuerySchema, existingSessionQuerySchema } from './websocket-proxy/validation.js';
 import { shortId, getJwtSecret, extractTokenFromHeaderOrCookie } from './websocket-proxy/utils.js';
 import { ConnectionManager } from './websocket-proxy/connection-manager.js';
 import { validateOrigin } from './websocket-proxy/origin-validator.js';
 import { handleViewerWebSocketProxy } from './websocket-proxy/viewer-bridge.js';
-import { rejectUpgrade } from './websocket-proxy/error-handler.js';
+import { rejectUpgrade, rejectSessionEnded } from './websocket-proxy/error-handler.js';
+import {
+  classifySessionEnd,
+  redactUrl,
+  SESSION_ENDED_KIND,
+  type SessionEndVerdict,
+} from '@shared/utils/session-ended.js';
+import { getDisconnectionTimeoutMs } from '../config/env.js';
 import { getCapacityRetryAfterMs, toRetryAfterSeconds } from '../utils/response.js';
 
 export class NativeWebSocketProxyService {
@@ -73,7 +76,8 @@ export class NativeWebSocketProxyService {
 
     this.upgradeHandler = (request, socket, head) => {
       if (process.env.NODE_ENV !== 'production') {
-        logger.info(`收到HTTP升级请求: ${request.url}`);
+        // 查询串里有 apiKey / token，写日志前打码（issue #108）
+        logger.info(`收到HTTP升级请求: ${redactUrl(request.url)}`);
       }
 
       if (!validateOrigin(request.headers.origin, socket)) {
@@ -84,7 +88,7 @@ export class NativeWebSocketProxyService {
         const pathname = url.parse(request.url || '').pathname;
 
         if (pathname === '/ws/connect') {
-          logger.info(`处理WebSocket升级请求: ${request.url}`);
+          logger.info(`处理WebSocket升级请求: ${redactUrl(request.url)}`);
           this.handleWebSocketUpgrade(request, socket, head).catch((error) => {
             logger.error('处理WebSocket升级请求失败:', error);
             try {
@@ -220,8 +224,9 @@ export class NativeWebSocketProxyService {
 
       const session = await SessionModel.findById(sessionId);
       if (!session) {
-        logger.error(`已有会话代理：会话不存在`, cid);
-        rejectUpgrade(socket, 404, 'Session not found');
+        // 库里没有 = 这个会话已经不存在了。可预期的常态，不是错误；回 410 让客户端别再重连
+        logger.warn(`已有会话代理：会话不存在，拒绝重连`, cid);
+        rejectSessionEnded(socket, { kind: SESSION_ENDED_KIND.NOT_FOUND, sessionId });
         return;
       }
 
@@ -231,13 +236,19 @@ export class NativeWebSocketProxyService {
         return;
       }
 
-      if (!isSessionReconnectable(session.status)) {
-        logger.error(`已有会话代理：会话状态无效 (status: ${session.status})`, cid);
-        rejectUpgrade(socket, 410, 'Session is not active');
+      // 会话明确已结束（expired / error / completed，或 disconnected 且已过保活期）：不转发，直接 410，
+      // 带上终态和原因。拿不准一律转发——`disconnected` 在保活期内重连回同一个会话是正常用法，
+      // 浏览器在不在只有机器端知道，让它去判（它回的 410 由 http-proxy 原样传给客户端）。
+      const ended = this.classifyEnded(session);
+      if (ended) {
+        logger.warn(`已有会话代理：会话已结束，拒绝重连`, { ...cid, status: ended.status });
+        rejectSessionEnded(socket, {
+          kind: SESSION_ENDED_KIND.ENDED,
+          sessionId,
+          status: ended.status,
+          reason: session.error_message || undefined,
+        });
         return;
-      }
-      if (session.status === SessionStatus.DISCONNECTED) {
-        logger.info(`会话处于保活期内，允许重连 (status: ${session.status})`, cid);
       }
 
       const machineId = session.machine_id;
@@ -309,6 +320,31 @@ export class NativeWebSocketProxyService {
       }
       logger.error(`已有会话代理失败:`, { ...cid, error: (error as Error).message });
       rejectUpgrade(socket, 500);
+    }
+  }
+
+  /**
+   * 按库里的状态判断会话是否「明确已结束」。判断过程出错（或保活期配置读不到）返回 null = 没结束，
+   * 调用方照旧转发：误拒一个还能用的会话，比多转发一次坏得多。
+   */
+  private classifyEnded(session: {
+    id: string;
+    status: SessionStatus;
+    disconnected_at?: Date | string | null;
+    end_time?: Date | string | null;
+  }): SessionEndVerdict | null {
+    try {
+      // 结算（markDisconnected）写的是 end_time，disconnected_at 一直是空的：拿结算时间当断开时刻。
+      // 两个都没有就算「没结束」，照旧转发
+      const disconnectedAt = session.disconnected_at ?? session.end_time;
+      const verdict = classifySessionEnd(session.status, disconnectedAt, getDisconnectionTimeoutMs());
+      return verdict.ended ? verdict : null;
+    } catch (error: unknown) {
+      logger.warn(`已有会话代理：判断会话是否已结束出错，照旧转发`, {
+        sessionId: session.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return null;
     }
   }
 

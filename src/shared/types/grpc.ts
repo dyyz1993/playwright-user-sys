@@ -33,6 +33,11 @@ export interface Heartbeat {
    * 旧机器端不发送，此时为 undefined / 空数组
    */
   session_last_activity_ms?: number[];
+  /**
+   * 宿主机全局 CPU 使用率（0-100）。管理端只用来在实例数相同的机器之间降权，不参与过载判定（过载只看 cpu_usage）。
+   * 旧机器端不发送；proto 里是 double，没发时线上是 0，管理端把 0 当「未知」
+   */
+  host_cpu_usage?: number;
 }
 
 export interface HeartbeatRequest {

@@ -56,11 +56,12 @@
 
 | 变量 | 说明 | 必填 | 默认值 |
 |------|------|------|--------|
+| `DISCONNECTION_TIMEOUT` | 客户端断开后的保活期（**毫秒**），和 machine 侧同名变量、**配同一个值（不要比 machine 侧短）**。管理端只在判断「`disconnected` 的会话重连时是否已经过了保活期」时读它（issue #108）：过了就不再转发，直接回 `410`。不配的话管理端一律把重连转发给 machine 去判 | 否 | 未设置（一律转发） |
 | `INSTANCE_TIMEOUT` | **目前不生效**：只做了环境变量校验，没有任何代码读取它。会话回收看 machine 侧的 `SESSION_TIMEOUT`（从未接入）和 `DISCONNECTION_TIMEOUT`（断开后），见下 | 否 | `60000` |
 | `MAX_SESSIONS_PER_USER` | 每用户最大同时活跃会话数 | 否 | `20` |
 | `MAX_INSTANCES` | 最大并发实例数 | 否 | `10` |
 | `PUBLIC_MACHINE_ENDPOINT` | 公网机器端点 | 否 | - |
-| `MACHINE_CPU_OVERLOAD_THRESHOLD` | 分配会话时的机器 CPU 过载阈值（%），超过的机器会被优先避开；**所有**有容量的机器都超过时拒绝本次创建（见下「按负载拒绝」） | 否 | `85` |
+| `MACHINE_CPU_OVERLOAD_THRESHOLD` | 分配会话时的机器 CPU 过载阈值（%），超过的机器会被优先避开；**所有**有容量的机器都超过时拒绝本次创建（见下「按负载拒绝」）。CPU 读数是**机器自己的**（口径见 machine 侧的 `MACHINE_CPU_USAGE_BASIS`），宿主机全局 CPU 不参与过载判定，只在实例数相同的机器之间优先选宿主机更空闲的那台 | 否 | `85` |
 | `MACHINE_MEMORY_OVERLOAD_THRESHOLD` | 分配会话时的机器内存压力过载阈值（%），超过的机器会被优先避开；全部超过时同样拒绝。压力口径见下（= max(内存使用率, swap 使用率)） | 否 | `90` |
 | `MACHINE_REJECT_WHEN_OVERLOADED` | 所有有容量的机器都超过 CPU / 内存阈值时：`true` 拒绝新会话（接口回 503 并带 `Retry-After`）；`false` 回退为按实例数分配（2026-12 之前的旧行为）。只认 `true` / `false` | 否 | `true` |
 | `MACHINE_RECLAIM_IDLE_UNDER_PRESSURE` | 资源紧张时提前回收空闲会话：并发槽全满时先回收 1 个空闲会话再放行；机器连续 2 条心跳过载后，每条心跳回收 1 个。只回收客户端连续 `SESSION_IDLE_RECLAIM_MIN_MS` 没有发来任何数据消息的会话，空闲最久的先来；正在使用的会话不会被回收。`false` 完全不做。只认 `true` / `false` | 否 | `true` |
@@ -101,6 +102,7 @@
 | `MACHINE_HEALTH_PORT` / `MACHINE_HEALTH_HOST` | 健康检查 HTTP 端口 / 监听地址 | 否 | `9100` / `0.0.0.0` |
 | `DATA_DIR` | 机器数据目录。管这些：storageState 等临时目录（`<DATA_DIR>/temp`，也是上传文件的落盘目录）、浏览器 pid 登记表（`<DATA_DIR>/run/browser-pids`）、截图目录（`<DATA_DIR>/screenshots`）。**不管浏览器 profile**（归 `USER_DATA_DIR`），也不管日志目录（固定是 `<工作目录>/logs`）。Docker 部署里工作目录和卷是同一个地方，不用配 | 否 | `<工作目录>/data` |
 | `USER_DATA_DIR` | 浏览器 profile 根目录（共享 / 独立会话的 cookie、登录态都在这）。必须是**绝对路径**，不能是 `/` 或用户主目录，否则启动即报错退出。不配时是 `<工作目录>/data/user-data`，和旧版本完全一致。**裸机按版本分目录部署**（`WorkingDirectory` 指向版本目录）时必须配它，或者在每个版本目录里放软链 `data -> <数据目录>`，否则每换一次版本目录，共享 profile 就变成一份全新的。启动日志里的「机器端数据目录」一行会列出实际路径 | 否 | `<工作目录>/data/user-data` |
+| `MACHINE_CPU_USAGE_BASIS` | 心跳里 CPU 使用率的口径，管理端据此判断这台机器过不过载（跳过 / 拒绝新会话 / 持续过载时回收空闲会话）。`own`（默认）：只看机器自己的 CPU，容器里是 cgroup 自己的 CPU%，裸机就是整机 CPU；`host`：只用宿主机全局 CPU；`max`：`max(机器自己的, 宿主机全局)`，2026-12 之前的旧行为。**机器容器和别的负载共用宿主机时用默认的 `own`**，否则宿主机上别人的负载会让这台机器明明空闲（2~3 个会话 / 上限 10）也被判过载。`own` 下宿主机全局 CPU 仍会单独上报，管理端只用来在实例数相同的机器之间优先选宿主机更空闲的那台。只认这三个值。Docker 部署由 compose 的 machine 段从 `.env` 传入（模板已带这一行，`.env` 里配了就生效） | 否 | `own` |
 | `CHROME_PATH` | Chrome 可执行文件路径 | 否 | 按平台取默认路径 |
 | `MAX_SESSIONS` | 本机最大会话数 | 否 | `10` |
 | `SESSION_TIMEOUT` | 浏览器启动后等待客户端接入的超时（**毫秒**；必须是正数，0 仅管理端 `SESSION_CONNECT_TIMEOUT_MS` 支持）；到点仍无客户端接入就关闭浏览器并结算为 `expired`。和管理端的 `SESSION_CONNECT_TIMEOUT_MS` 配同一个值。旧版本不读取这个变量，升级后它开始生效，部署前核对现有的值 | 否 | `300000`（5 分钟） |
@@ -241,6 +243,8 @@ DISCONNECTION_TIMEOUT=10000
 ACTIVITY_REPORT_INTERVAL=3000
 # 工作目录和版本目录不在一起时必填：浏览器 profile 根目录（绝对路径）
 # USER_DATA_DIR=/var/lib/playwright-user-sys/user-data
+# 心跳里 CPU 使用率的口径：own（默认，只看机器自己的 CPU）/ host（只用宿主机全局）/ max（两者取大，旧行为）
+# MACHINE_CPU_USAGE_BASIS=own
 # 已连接会话的空闲回收时间（毫秒），0 = 关闭
 SESSION_ACTIVITY_TIMEOUT=1800000
 # 提前回收的最小空闲时长（毫秒），是管理端那个值的下限

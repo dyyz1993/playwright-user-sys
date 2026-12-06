@@ -96,6 +96,9 @@ message Heartbeat {
   // 与 active_session_ids 严格同序、同长：第 i 项是第 i 个会话最后一次收到客户端数据消息的时间（Unix 毫秒）。
   // 还没有客户端接入过的会话填 0（管理端按"未知"处理，不落库）。旧机器端不发送该字段（管理端按空数组处理）
   repeated int64 session_last_activity_ms = 7;
+  // 宿主机全局 CPU 使用率（0-100）。只用于分配时在实例数相同的机器之间降权，不参与过载判定；
+  // 过载判定只看 cpu_usage（机器自己的 CPU）。旧机器端不发送该字段（管理端按 0 = 未知处理，不降权）
+  double host_cpu_usage = 8;
 }
 
 // 心跳请求

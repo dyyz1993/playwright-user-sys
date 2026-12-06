@@ -84,6 +84,7 @@ export class MachineStore {
       online: true,
       cpu_usage: status.cpu_usage,
       memory_usage: status.memory_usage,
+      ...(status.host_cpu_usage === undefined ? {} : { host_cpu_usage: status.host_cpu_usage }),
       disk_space: status.disk_space || 0,
       active_sessions: status.active_sessions,
       max_sessions: status.max_sessions,

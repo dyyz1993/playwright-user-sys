@@ -87,17 +87,51 @@ WebSocket 消息以二进制帧传输 CDP 协议数据，格式为 **WebSocket �
 
 ## 握手失败
 
-握手阶段的错误直接用 HTTP 状态码拒绝连接，响应体是原因（纯文本）：
+握手阶段的错误直接用 HTTP 状态码拒绝连接，响应体是原因（纯文本；`410` 例外，见下）：
 
 | HTTP 状态码 | 响应体 | 什么时候 |
 |------------|--------|----------|
 | `400` | 具体的字段错误 / `Missing sessionId or apiKey` | 连接参数不合法，或者两个参数都没带 |
 | `401` | `Invalid API Key` / `Missing authentication` / `Invalid token` / `User not found` | apiKey 或 token 无效 |
 | `403` | `Forbidden` /（空） | 会话不属于当前用户，或者 `Origin` 不在允许列表里 |
-| `404` | `Session not found` | 会话不存在（可能已被释放） |
-| `410` | `Session is not active` | 会话已经结束（`expired` 等），需要重新创建 |
+| `410` | JSON，见下 | 会话已经结束，**不要再重连**，重新创建会话 |
 | `500` | `No machine assigned` /（空） | 服务端出错 |
 | `503` | 见下 | 暂时不可用，稍后重试 |
+
+### 会话已结束：`410 Gone`（不要重连）
+
+对一个已经结束的会话再连（`/ws/connect?sessionId=…`，或者直连机器端代理 `ws://<machine>:<proxy_port>?sessionId=…`），两条路都在握手阶段回同一种响应：
+
+```http
+HTTP/1.1 410 Gone
+Content-Type: application/json; charset=utf-8
+X-Session-Ended: session_ended
+X-Session-Status: expired
+X-Session-Reason: idle_timeout
+X-Session-Id: <sessionId>
+
+{"error":"session_ended","message":"会话已结束，不能重连，请重新创建会话","sessionId":"…","status":"expired","reason":"idle_timeout"}
+```
+
+| 字段 | 取值 | 说明 |
+|------|------|------|
+| 状态码 | `410` | 「资源已永久消失、不要重试」。通用的 WebSocket / HTTP 客户端不懂下面的头也会放弃 |
+| `X-Session-Ended` / 正文 `error` | `session_not_found` | 服务端（机器端）已经不认识这个会话：已释放、被回收，或机器端重启过 |
+| | `session_ended` | 管理端按数据库状态判定已是终态 |
+| `X-Session-Status` / 正文 `status` | `expired` / `error` / `completed` / `disconnected` | 终态；只有管理端直拒（`session_ended`）时才有 |
+| `X-Session-Reason` / 正文 `reason` | 如 `idle_timeout` | 结束原因，有才给 |
+
+**客户端收到 `410` 就应该停止重连**：浏览器已经不在了，重连多少次都是 `410`（机器端对同一个会话的重连每分钟只记一条日志）。正确做法是重新创建会话。长连接 worker / 机器人最容易踩这个坑：把「连不上」一律当成网络问题去重试，会对着旧会话无限重连。
+
+什么时候会拿到 `410`：
+
+- `expired` / `error` / `completed` 的会话；
+- `disconnected` 且已经超过保活期（`DISCONNECTION_TIMEOUT`）；
+- 会话已经不存在。
+
+**保活期内的 `disconnected` 不是终态**：客户端断开后，机器端还会把浏览器保留 `DISCONNECTION_TIMEOUT`，这段时间里用同一个 `sessionId` 重连会照常成功（`101`）。管理端读不到保活期配置时，一律把重连转发给机器端去判断。
+
+SDK 里对应的是 `SessionEndedError`（见[客户端 SDK](../sdk/client-sdk.md)）。
 
 `503` 有三种：`Machine not found`（会话所在的机器已经不在线）、`Max connections reached`（管理端的 WebSocket 连接数达到上限），以及带着 apiKey 直连时所有机器并发已满 / 都过载 / 都在熔断冷却——这一种会带 `Retry-After` 响应头（秒）。
 

@@ -40,6 +40,20 @@ async function releaseKeyboardModifier(page: Page, key: KeyInput): Promise<void>
   keys.delete(key);
 }
 
+/**
+ * 把消息里的修饰键标志拼成 Puppeteer 组合键（Control/Shift/Alt + 按键）。
+ * 无修饰键时返回 null，由调用方决定按 down/up 还是直接 press。
+ */
+function joinWithModifiers(data: MouseEventData, key: string): string | null {
+  const parts: string[] = [];
+  if (data.ctrlKey || data.metaKey) parts.push('Control');
+  if (data.shiftKey) parts.push('Shift');
+  if (data.altKey) parts.push('Alt');
+  if (parts.length === 0) return null;
+  parts.push(key);
+  return parts.join('+');
+}
+
 export async function handleMouseEvents(
   eventType: string,
   data: MouseEventData,
@@ -235,7 +249,10 @@ export async function handleMouseEvents(
               }
               break;
             case 'keyPress':
-              if (data.key) await page.keyboard.press(data.key as KeyInput);
+              if (data.key) {
+                const combo = joinWithModifiers(data, data.key);
+                await page.keyboard.press((combo ?? data.key) as KeyInput);
+              }
               break;
             default:
               logger.warn(`Unhandled event type in touchpad mode: ${eventType}`);

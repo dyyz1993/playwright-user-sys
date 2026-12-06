@@ -14,6 +14,7 @@ vi.mock('../../../../machine/browser.service.js', () => ({
   browserService: {
     getActiveSessions: vi.fn().mockReturnValue(3),
     sessionKeys: vi.fn().mockReturnValue(['s-1', 's-2', 's-3']),
+    sessionLastActivity: vi.fn().mockReturnValue([1000, 2000, 0]),
     closeBrowser: vi.fn().mockResolvedValue(true),
     closeAllBrowsers: vi.fn().mockResolvedValue(undefined),
     takeScreenshot: vi.fn().mockResolvedValue('http://example.com/screenshot.png'),

@@ -162,9 +162,10 @@ describe('BrowserService.listIdleSessions（M4）', () => {
     await addIdleSession('sess-a', 120_000);
     await addIdleSession('sess-b', 5_000);
 
+    // lastActivity 是接入那一刻（之后没再发消息），心跳原样带给管理端（issue #107）
     expect(service.listIdleSessions()).toEqual([
-      { sessionId: 'sess-a', idleMs: 120_000, connectedAt: T0 - 120_000 },
-      { sessionId: 'sess-b', idleMs: 5_000, connectedAt: T0 - 5_000 },
+      { sessionId: 'sess-a', idleMs: 120_000, connectedAt: T0 - 120_000, lastActivity: T0 - 120_000 },
+      { sessionId: 'sess-b', idleMs: 5_000, connectedAt: T0 - 5_000, lastActivity: T0 - 5_000 },
     ]);
   });
 });

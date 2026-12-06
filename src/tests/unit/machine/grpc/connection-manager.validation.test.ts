@@ -11,6 +11,7 @@ vi.mock('../../../../machine/health.service.js', () => ({ setGrpcConnected: vi.f
 const mockBrowserService = vi.hoisted(() => ({
   getActiveSessions: vi.fn().mockReturnValue(3),
   sessionKeys: vi.fn().mockReturnValue([]),
+  sessionLastActivity: vi.fn().mockReturnValue([]),
   closeBrowser: vi.fn().mockResolvedValue(true),
   closeAllBrowsers: vi.fn().mockResolvedValue(undefined),
   takeScreenshot: vi.fn().mockResolvedValue('/screenshots/a.jpeg'),

@@ -280,9 +280,10 @@ describe('listIdleSessions（M4）', () => {
     addConnectedSession(state, 'sess-ghost', 99);
     state.sessions.delete('sess-ghost');
 
+    // lastActivity 是原始时间戳（不经过 now - idleMs 的换算），心跳原样带给管理端（issue #107）
     expect(listIdleSessions(state, T0)).toEqual([
-      { sessionId: 'sess-a', idleMs: 1000, connectedAt: T0 - 3600_000 },
-      { sessionId: 'sess-b', idleMs: 250, connectedAt: T0 - 3600_000 },
+      { sessionId: 'sess-a', idleMs: 1000, connectedAt: T0 - 3600_000, lastActivity: T0 - 1000 },
+      { sessionId: 'sess-b', idleMs: 250, connectedAt: T0 - 3600_000, lastActivity: T0 - 250 },
     ]);
   });
 

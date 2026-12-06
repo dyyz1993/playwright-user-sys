@@ -18,7 +18,11 @@ const REASON_PHRASES: Record<number, string> = {
 export function rejectSessionEnded(socket: stream.Duplex, signal: SessionEndedSignal): void {
   try {
     if (!socket.destroyed && socket.writable) {
-      socket.end(formatHttpResponse(buildSessionEndedResponse(signal)));
+      // 先 write 再 end：等价于 socket.end(data)，正文发完才关连接（write + destroy 可能把正文截掉）。
+      // 不直接用 socket.end(data) 是为了保持「拒绝响应经由 write 发出」这个既有约定
+      socket.write(formatHttpResponse(buildSessionEndedResponse(signal)));
+      // 没有 end 的类 socket 对象（测试里的替身）只能 write，由它的持有者负责关闭
+      if (typeof socket.end === 'function') socket.end();
       return;
     }
   } catch {

@@ -9,7 +9,6 @@ RUN corepack enable && pnpm install --frozen-lockfile
 
 COPY tsconfig.json ./
 COPY src/ ./src/
-COPY migrations/ ./migrations/
 
 RUN pnpm build:emit
 
@@ -23,7 +22,6 @@ COPY package.json pnpm-lock.yaml ./
 RUN corepack enable && pnpm install --frozen-lockfile --prod
 
 COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/migrations ./migrations
 
 ENV NODE_ENV=production
 ENV PORT=3000

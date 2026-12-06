@@ -1,18 +1,25 @@
 import { logger } from '@shared/utils/logger.js';
+import { Knex } from 'knex';
 import { db } from '../config/database.js';
 import { env } from '../config/env.js';
 import { UserRole, UserStatus } from '@shared/types/index.js';
 import { hashPassword } from '../utils/auth.js';
 
-// 创建数据库表
-export async function createTables() {
+/**
+ * 建表结构的唯一真相（#104）：管理端启动时的 runMigrations()、集成 / 单元测试的初始化都走这里。
+ * 历史上还有一套 migrations/（knex 迁移），两边的表结构早就不是一回事，已退役。
+ *
+ * 幂等：表不存在才建，所以空库和已有的库都可以重复跑。传入 knex 实例是为了给测试用的
+ * 独立数据库建表；不传就是应用自己的连接。只建结构，不初始化管理员账号（那是 runMigrations 的事）。
+ */
+export async function createTables(dbInstance: Knex = db) {
   const tableExists = async (tableName: string) => {
-    return db.schema.hasTable(tableName);
+    return dbInstance.schema.hasTable(tableName);
   };
 
   // 创建用户表
   if (!(await tableExists('users'))) {
-    await db.schema.createTable('users', (table) => {
+    await dbInstance.schema.createTable('users', (table) => {
       table.increments('id').primary();
       table.string('username').notNullable().unique();
       table.string('password').notNullable();
@@ -30,7 +37,7 @@ export async function createTables() {
 
   // 创建实例机器表
   if (!(await tableExists('machines'))) {
-    await db.schema.createTable('machines', (table) => {
+    await dbInstance.schema.createTable('machines', (table) => {
       table.string('id').primary();
       table.string('hostname').notNullable();
       table.string('ip').notNullable();
@@ -42,7 +49,7 @@ export async function createTables() {
       table.integer('instance_count').defaultTo(0);
       table.integer('max_instances').defaultTo(10);
       table.string('status').defaultTo('online');
-      table.timestamp('last_seen').defaultTo(db.fn.now());
+      table.timestamp('last_seen').defaultTo(dbInstance.fn.now());
       table.timestamps(true, true);
     });
 
@@ -51,14 +58,14 @@ export async function createTables() {
 
   // 创建会话表
   if (!(await tableExists('sessions'))) {
-    await db.schema.createTable('sessions', (table) => {
+    await dbInstance.schema.createTable('sessions', (table) => {
       table.string('id').primary();
       table.integer('user_id').unsigned().notNullable();
       table.string('machine_id').nullable();
       table.integer('port').nullable();
       table.string('status').notNullable();
       table.json('options').nullable();
-      table.timestamp('start_time').defaultTo(db.fn.now());
+      table.timestamp('start_time').defaultTo(dbInstance.fn.now());
       table.timestamp('end_time').nullable();
       table.timestamp('disconnected_at').nullable();
       table.integer('duration').defaultTo(0);
@@ -74,7 +81,7 @@ export async function createTables() {
 
   // 创建操作日志表
   if (!(await tableExists('operation_logs'))) {
-    await db.schema.createTable('operation_logs', (table) => {
+    await dbInstance.schema.createTable('operation_logs', (table) => {
       table.increments('id').primary();
       table.integer('admin_id').unsigned().notNullable();
       table.string('action').notNullable();
@@ -88,7 +95,7 @@ export async function createTables() {
 
   // 创建请求日志表
   if (!(await tableExists('request_logs'))) {
-    await db.schema.createTable('request_logs', (table) => {
+    await dbInstance.schema.createTable('request_logs', (table) => {
       table.increments('id').primary();
       table.integer('user_id').unsigned().nullable();
       table.string('method').notNullable();
@@ -105,7 +112,7 @@ export async function createTables() {
 
   // 创建 Webhook 事件表
   if (!(await tableExists('webhook_events'))) {
-    await db.schema.createTable('webhook_events', (table) => {
+    await dbInstance.schema.createTable('webhook_events', (table) => {
       table.increments('id').primary();
       table.integer('user_id').unsigned().notNullable();
       table.string('event_type').notNullable();
@@ -122,7 +129,7 @@ export async function createTables() {
 
   // 创建积分历史表
   if (!(await tableExists('credit_history'))) {
-    await db.schema.createTable('credit_history', (table) => {
+    await dbInstance.schema.createTable('credit_history', (table) => {
       table.increments('id').primary();
       table.integer('user_id').unsigned().notNullable();
       table.string('action').notNullable(); // 'add', 'deduct', 'use'
@@ -137,17 +144,17 @@ export async function createTables() {
   }
 }
 
-// 创建性能优化索引
-export async function createIndexes() {
-  const isMySQL = db.client.config.client === 'mysql2';
-  const isSQLite = db.client.config.client === 'better-sqlite3';
+/** 创建性能优化索引；已存在的索引跳过（MySQL 报 1061，SQLite 用 IF NOT EXISTS） */
+export async function createIndexes(dbInstance: Knex = db) {
+  const isMySQL = dbInstance.client.config.client === 'mysql2';
+  const isSQLite = dbInstance.client.config.client === 'better-sqlite3';
 
   const safeCreateIndex = async (indexName: string, table: string, column: string) => {
     try {
       if (isMySQL) {
-        await db.raw(`ALTER TABLE \`${table}\` ADD INDEX \`${indexName}\` (\`${column}\`)`);
+        await dbInstance.raw(`ALTER TABLE \`${table}\` ADD INDEX \`${indexName}\` (\`${column}\`)`);
       } else {
-        await db.raw(`CREATE INDEX IF NOT EXISTS "${indexName}" ON "${table}" ("${column}")`);
+        await dbInstance.raw(`CREATE INDEX IF NOT EXISTS "${indexName}" ON "${table}" ("${column}")`);
       }
       logger.info(`✅ 索引 ${indexName} 创建成功`);
     } catch (err: unknown) {
@@ -213,12 +220,17 @@ export async function initAdminUser() {
   }
 }
 
-// 运行所有迁移
+/** 在指定连接上建出全部表和索引（只建结构，不建管理员账号） */
+export async function applySchema(dbInstance: Knex = db): Promise<void> {
+  await createTables(dbInstance);
+  await createIndexes(dbInstance);
+}
+
+// 运行所有迁移：管理端启动时调用
 export async function runMigrations() {
   try {
     logger.info('🔄 开始数据库迁移...');
-    await createTables();
-    await createIndexes();
+    await applySchema();
     await initAdminUser();
     logger.info('✅ 数据库迁移完成');
   } catch (error: unknown) {

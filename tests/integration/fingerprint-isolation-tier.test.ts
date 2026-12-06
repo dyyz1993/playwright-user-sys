@@ -1077,7 +1077,9 @@ describe('浏览器指纹隔离测试 (TIER-101 ~ TIER-120)', () => {
 
         expect(firstDocument.ownDeviceMemory).toBe(true);
         expect(firstDocument.deviceMemory).toBe(8);
-        expect(firstDocument.remoteCursor).toBe(true);
+        // 光标元素是按需开启的：只有 viewer 走「光标」校准流程（配置 remoteCursor/remoteCursorPreview）后，
+        // 注入脚本才创建它；默认配置的文档里不该有。这里断言默认不存在，防止光标脚本倒退回无条件注入每个文档。
+        expect(firstDocument.remoteCursor).toBe(false);
         expect(firstDocument.focusBridge).toBe('function');
 
         // 焦点桥：页面 focusin → binding → Node 侧 rawFocusEvent（远端输入聚焦同步依赖它）

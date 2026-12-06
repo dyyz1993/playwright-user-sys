@@ -305,6 +305,8 @@
     let countdownTimer = null;
     let heartbeatTimer = null;
     let statsTimer = null;
+    // 手机端把会话交给独立的 viewer 页之后置位：本页随即被导航走，这不是关页面，关页时不能释放会话
+    let sessionHandedOff = false;
     let creditsUsed = 0;
     const activityLog = [];
 
@@ -339,6 +341,7 @@
           || window.innerWidth < 768;
         if (isMobile) {
           document.cookie = 'token=' + demoApiKey + '; path=/; max-age=3600';
+          sessionHandedOff = true;
           window.location.href = '/browser-viewer/index.html?sessionId=' + sessionId + '&token=' + encodeURIComponent(demoApiKey);
           return;
         }
@@ -366,6 +369,7 @@
         || window.innerWidth < 768;
       
       if (isMobile && sessionId && demoApiKey) {
+        sessionHandedOff = true;
         window.location.href = '/browser-viewer/index.html?sessionId=' + sessionId + '&token=' + encodeURIComponent(demoApiKey);
         return;
       }
@@ -682,6 +686,7 @@ dz.addEventListener('drop',function(e){e.preventDefault();dz.classList.remove('d
     // 进入往返缓存时它也会触发（event.persisted 为 true），按「后退」回来页面会原样恢复，这时不释放会话、直接返回
     window.addEventListener('pagehide', (event) => {
       if (event.persisted) return;
+      if (sessionHandedOff) return;
       if (sessionId) {
         // 释放会话用 DELETE。sendBeacon 只能发 POST，而 POST /api/demo/session 是创建会话，所以用 fetch keepalive
         fetch('/api/demo/session', {

@@ -42,6 +42,25 @@ describe('demo 页关闭时的会话处理（源码契约）', () => {
     expect(handler.indexOf('cleanup();')).toBeGreaterThan(guard);
   });
 
+  it('手机端跳到独立 viewer 页是把会话交接过去，不是关页面：跳转前先标记已交接，关页时不释放', () => {
+    const handoffNavigation = "window.location.href = '/browser-viewer/index.html?sessionId='";
+    // 每处交接：跳转的上一行必须是置位语句
+    const lineBeforeEachHandoff = demoPageSource
+      .split(handoffNavigation)
+      .slice(0, -1)
+      .map((chunk) => chunk.trimEnd().split('\n').pop()?.trim());
+
+    expect(lineBeforeEachHandoff, '应能找到两处跳转到独立 viewer 页的交接').toHaveLength(2);
+    expect(lineBeforeEachHandoff).toEqual(['sessionHandedOff = true;', 'sessionHandedOff = true;']);
+
+    const handler = pagehideHandler();
+    const guard = handler.indexOf('if (sessionHandedOff) return;');
+
+    expect(guard, 'pagehide 处理器里应有「已交接」的判断').toBeGreaterThan(-1);
+    expect(guard).toBeGreaterThan(handler.indexOf('if (event.persisted) return;'));
+    expect(guard).toBeLessThan(handler.indexOf("fetch('/api/demo/session'"));
+  });
+
   it('真正关页面时用 fetch keepalive 发 DELETE 释放会话', () => {
     const handler = pagehideHandler();
 

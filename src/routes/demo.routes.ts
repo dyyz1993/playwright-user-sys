@@ -7,10 +7,12 @@ import { zodToRequestSchema } from '../schemas/route-schema.js';
 import { clientIpSchema, demoSessionBodySchema, demoSessionIdParamSchema } from '../schemas/demo.schema.js';
 import { env, isDemoEnabled } from '../config/env.js';
 import { getCapacityRetryAfterMs, toRetryAfterSeconds } from '../utils/response.js';
+import { resolveViewsDir } from '../utils/paths.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const viewsDir = path.join(__dirname, '..', 'views');
+// 模板不参与编译：按运行时布局解析（源码布局 src/views、镜像 /app/src/views），不能取本目录的上一级
+const viewsDir = resolveViewsDir(__dirname);
 
 const demoService = new DemoService();
 let initialized = false;

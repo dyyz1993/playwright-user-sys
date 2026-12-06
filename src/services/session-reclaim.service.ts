@@ -3,6 +3,7 @@ import { logger } from '@shared/utils/logger.js';
 import { MachineModel, describeMetricOverload } from '../models/machine.model.js';
 import { machineBreaker } from './machine-circuit-breaker.service.js';
 import type { ReclaimIdleSessionsResponse } from '../shared/types/grpc.js';
+import { recordOverloadHeartbeat, recordReclaimRequest } from './capacity-stats.service.js';
 
 /**
  * 资源紧张时提前回收空闲会话（issue #100）。
@@ -59,11 +60,13 @@ export async function reclaimIdleSessionsOnMachine(
   } catch (error: unknown) {
     // 旧版本机器端没有这个 RPC，会回 UNIMPLEMENTED：按「一个都没回收」处理
     logger.warn(`回收空闲会话失败，按未回收处理 (${machineId}, 触发: ${options.trigger}):`, error);
+    recordReclaimRequest(machineId, 0);
     return EMPTY_RESULT(machineId);
   }
 
   const reclaimedSessionIds = response?.reclaimed_session_ids ?? [];
   const skipped = response?.skipped ?? 0;
+  recordReclaimRequest(machineId, reclaimedSessionIds.length);
   const triggerLabel = options.trigger === 'capacity' ? '并发槽已满' : '机器持续过载';
 
   if (reclaimedSessionIds.length === 0) {
@@ -137,32 +140,45 @@ const overloadStreaks = new Map<string, number>();
 /** 正在回收中的机器：同一台机器不能并发回收（RPC 最多要等 30 秒） */
 const inFlightMachines = new Set<string>();
 
+export interface HeartbeatOverloadResult {
+  /** 本条心跳的指标是否超过阈值（与回收开关无关） */
+  overloaded: boolean;
+  /** 过载原因，如 `cpu 96%, memory 93.2%`；没过载为空串 */
+  reason: string;
+}
+
 /**
  * 收到心跳时调用：机器连续过载 → 每条心跳回收 1 个空闲最久的会话。
- * 全程不抛错。
+ * 全程不抛错。返回本条心跳是否过载（容量汇总日志用）。
  */
 export async function handleHeartbeatOverload(
   machineId: string,
   heartbeat: { cpu_usage: number; memory_usage: number },
   overrides: ReclaimOverrides = {}
-): Promise<void> {
+): Promise<HeartbeatOverloadResult> {
   // 心跳的读数是刚到的，直接看数值，不用判断新鲜度
   const overloadReason = describeMetricOverload(heartbeat.cpu_usage, heartbeat.memory_usage);
 
-  if (!overloadReason || !isReclaimEnabled()) {
+  if (!overloadReason) {
     overloadStreaks.delete(machineId);
-    return;
+    return { overloaded: false, reason: '' };
+  }
+  recordOverloadHeartbeat(machineId);
+
+  if (!isReclaimEnabled()) {
+    overloadStreaks.delete(machineId);
+    return { overloaded: true, reason: overloadReason };
   }
 
   const streak = (overloadStreaks.get(machineId) ?? 0) + 1;
   overloadStreaks.set(machineId, streak);
   if (streak < OVERLOAD_RECLAIM_CONSECUTIVE_HEARTBEATS) {
-    return;
+    return { overloaded: true, reason: overloadReason };
   }
 
   if (inFlightMachines.has(machineId)) {
     logger.info(`机器 ${machineId} 上一次空闲会话回收还没结束，跳过本条心跳`);
-    return;
+    return { overloaded: true, reason: overloadReason };
   }
 
   inFlightMachines.add(machineId);
@@ -174,6 +190,7 @@ export async function handleHeartbeatOverload(
   } finally {
     inFlightMachines.delete(machineId);
   }
+  return { overloaded: true, reason: overloadReason };
 }
 
 /** 仅供测试：清空「连续过载」计数和在途标记 */

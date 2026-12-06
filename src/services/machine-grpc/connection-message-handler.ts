@@ -55,6 +55,13 @@ export class ConnectionMessageHandler {
   private async handleHeartbeat(machineId: string, heartbeat: Heartbeat): Promise<void> {
     // 先记下收到心跳的时刻（分配会话时用它判断机器指标是否新鲜），后面的落库失败不影响
     noteHeartbeat(machineId);
+    let summaryName: string | undefined;
+    let maxSessions: number = heartbeat.active_sessions;
+    /**
+     * 本条心跳的指标是否过载（以及原因），由阈值判断给出。
+     * 阈值判断自己出错时为 undefined，汇总日志里如实写 unknown，不冒充 false
+     */
+    let overload: { overloaded: boolean; reason: string } | undefined;
     try {
       logger.debug(`收到心跳 (${machineId}): ${JSON.stringify(heartbeat)}`);
 
@@ -66,6 +73,15 @@ export class ConnectionMessageHandler {
       const machine = await MachineModel.findById(machineId);
 
       logger.debug(`findById 返回: machine=${machine ? '存在' : 'null'}`);
+
+      // 汇总日志里的「会话 x/y」和机器名用；查不到机器时退回内存态。只给日志用，取不到也不能影响心跳
+      try {
+        summaryName = machine?.hostname;
+        maxSessions =
+          machine?.maxInstances ?? memoryStore.getMachine(machineId)?.max_sessions ?? heartbeat.active_sessions;
+      } catch {
+        // 保持默认值
+      }
 
       if (machine) {
         logger.debug(`machine.grpcPort=${machine.grpcPort}`);
@@ -120,12 +136,42 @@ export class ConnectionMessageHandler {
       logger.error(`按心跳校正实例数失败 (${machineId}):`, error);
     }
 
+    // 把心跳里的会话最后活动时间落库（issue #107）。同样是附加动作：出错只记日志
+    try {
+      const { syncSessionLastActivity } = await import('../session-activity.service.js');
+      await syncSessionLastActivity(machineId, heartbeat);
+    } catch (error: unknown) {
+      logger.error(`心跳更新会话最后活动时间失败 (${machineId}):`, error);
+    }
+
     // 机器持续过载时回收空闲会话（issue #100）。放在最后：它是附加动作，出错不能影响上面的指标落库和实例数校正
     try {
       const { handleHeartbeatOverload } = await import('../session-reclaim.service.js');
-      await handleHeartbeatOverload(machineId, heartbeat);
+      overload = await handleHeartbeatOverload(machineId, heartbeat);
     } catch (error: unknown) {
       logger.error(`心跳触发空闲会话回收失败 (${machineId}):`, error);
+    }
+
+    // 机器级汇总日志（issue #107）：一行看清这台机器的容量、过载和各类累计次数
+    try {
+      const { logCapacityHeartbeat } = await import('../capacity-stats.service.js');
+      const { pairSessionLastActivity } = await import('../session-activity.service.js');
+      // 空闲时长用机器端自己的时钟算（心跳时间戳 - 活动时间戳），机器和管理端时钟不一致也不影响
+      const machineNow = heartbeat.timestamp;
+      const idleValues = pairSessionLastActivity(heartbeat).map((pair) =>
+        Math.max(0, machineNow - pair.lastActivityMs)
+      );
+      logCapacityHeartbeat({
+        machineId,
+        machineName: summaryName,
+        activeSessions: heartbeat.active_sessions,
+        maxSessions,
+        overloaded: overload?.overloaded ?? 'unknown',
+        overloadReason: overload?.reason,
+        maxIdleMs: idleValues.length > 0 ? Math.max(...idleValues) : undefined,
+      });
+    } catch (error: unknown) {
+      logger.error(`输出容量心跳日志失败 (${machineId}):`, error);
     }
   }
 

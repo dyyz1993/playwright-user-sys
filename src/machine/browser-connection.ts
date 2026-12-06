@@ -249,6 +249,8 @@ export interface IdleSessionInfo {
   sessionId: string;
   idleMs: number;
   connectedAt: number;
+  /** 最后一次收到客户端数据消息的时刻（Unix 毫秒） */
+  lastActivity: number;
 }
 
 /** 列出当前已连接会话的空闲情况（心跳、日志、调试用）；浏览器已经不在了的连接记录不算 */
@@ -258,7 +260,26 @@ export function listIdleSessions(state: ConnectionState, now: number = Date.now(
     if (!state.sessions.has(sessionId)) {
       continue;
     }
-    result.push({ sessionId, idleMs: Math.max(0, now - connection.lastActivity), connectedAt: connection.connectedAt });
+    result.push({
+      sessionId,
+      idleMs: Math.max(0, now - connection.lastActivity),
+      connectedAt: connection.connectedAt,
+      lastActivity: connection.lastActivity,
+    });
+  }
+  return result;
+}
+
+/**
+ * 心跳用：按 state.sessions 的键顺序给出每个会话的最后活动时间（Unix 毫秒），与 browserService.sessionKeys() 严格同序同长。
+ * 取 connection.lastActivity（最后一次收到客户端数据消息的时刻）而不是 now - idleMs：idleMs 被 clamp 到不小于 0，
+ * 且两次取时钟会有偏差，直接给原始时间戳最准。还没有客户端接入过的会话填 0（proto 默认值，管理端按未知处理）。
+ */
+export function listSessionLastActivity(state: ConnectionState): number[] {
+  const result: number[] = [];
+  for (const sessionId of state.sessions.keys()) {
+    const connection = state.connections.get(sessionId);
+    result.push(connection ? connection.lastActivity : 0);
   }
   return result;
 }

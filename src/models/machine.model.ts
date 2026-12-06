@@ -5,6 +5,7 @@ import { env } from '../config/env.js';
 import { logger } from '@shared/utils/logger.js';
 import { getLastHeartbeatAt } from '../services/machine-heartbeat-tracker.service.js';
 import { machineBreaker } from '../services/machine-circuit-breaker.service.js';
+import { recordOverloadOutcome } from '../services/capacity-stats.service.js';
 
 function mapMachineRow(machine: MachineRow): MachineInfo {
   return {
@@ -338,6 +339,10 @@ export class MachineModel {
           logger.warn(
             `所有 ${healthy.length} 台有容量的机器 CPU 或内存都超过阈值 (cpu>${cpuThreshold}%, memory>${memoryThreshold}%)，拒绝本次分配: ${reasonList}`
           );
+          recordOverloadOutcome(
+            overloaded.map((item) => item.id),
+            'reject'
+          );
           throw new AllMachinesOverloadedError(
             overloaded.map((item) => item.id),
             Object.fromEntries(overloaded.map((item) => [item.id, item.reason]))
@@ -348,6 +353,10 @@ export class MachineModel {
           `所有 ${healthy.length} 台有容量的机器 CPU 或内存都超过阈值 (cpu>${cpuThreshold}%, memory>${memoryThreshold}%)，回退为按实例数分配`
         );
         candidates.push(...healthy);
+        recordOverloadOutcome(
+          overloaded.map((item) => item.id),
+          'fallback'
+        );
       }
 
       const machine = candidates[0];

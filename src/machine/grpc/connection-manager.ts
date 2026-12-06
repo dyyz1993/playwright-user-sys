@@ -82,19 +82,28 @@ export class ConnectionManager {
     });
   }
 
+  /**
+   * 机器端心跳的载荷（三处心跳共用，保证字段一致）。
+   * diskUsage 不传时不带磁盘使用率：响应管理端心跳请求这条路径要保持同步，不等磁盘统计
+   */
+  private buildHeartbeat(diskUsage?: number): MachineMessage['heartbeat'] {
+    return {
+      timestamp: Date.now(),
+      cpu_usage: getCpuUsage(),
+      memory_usage: getMemoryUsage(),
+      disk_usage: diskUsage,
+      active_sessions: browserService.getActiveSessions(),
+      active_session_ids: browserService.sessionKeys(),
+      session_last_activity_ms: browserService.sessionLastActivity(),
+    };
+  }
+
   async sendInitialHeartbeat(): Promise<void> {
     const diskUsage = await getDiskUsage();
 
-    const heartbeat = {
+    const heartbeat: MachineMessage = {
       machine_id: this.machineId,
-      heartbeat: {
-        timestamp: Date.now(),
-        cpu_usage: getCpuUsage(),
-        memory_usage: getMemoryUsage(),
-        disk_usage: diskUsage,
-        active_sessions: browserService.getActiveSessions(),
-        active_session_ids: browserService.sessionKeys(),
-      },
+      heartbeat: this.buildHeartbeat(diskUsage),
     };
 
     logger.info(`准备发送首次心跳消息: ${JSON.stringify(heartbeat)}`);
@@ -169,16 +178,9 @@ export class ConnectionManager {
     try {
       const diskUsage = await getDiskUsage();
 
-      const heartbeat = {
+      const heartbeat: MachineMessage = {
         machine_id: this.machineId,
-        heartbeat: {
-          timestamp: Date.now(),
-          cpu_usage: getCpuUsage(),
-          memory_usage: getMemoryUsage(),
-          disk_usage: diskUsage,
-          active_sessions: browserService.getActiveSessions(),
-          active_session_ids: browserService.sessionKeys(),
-        },
+        heartbeat: this.buildHeartbeat(diskUsage),
       };
 
       logger.debug(`心跳消息内容: ${JSON.stringify(heartbeat)}`);
@@ -336,15 +338,9 @@ export class ConnectionManager {
 
   private handleHeartbeatRequest(_request: HeartbeatRequest): void {
     try {
-      const response = {
+      const response: MachineMessage = {
         machine_id: this.machineId,
-        heartbeat: {
-          timestamp: Date.now(),
-          cpu_usage: getCpuUsage(),
-          memory_usage: getMemoryUsage(),
-          active_sessions: browserService.getActiveSessions(),
-          active_session_ids: browserService.sessionKeys(),
-        },
+        heartbeat: this.buildHeartbeat(),
       };
 
       if (!this.connected) {

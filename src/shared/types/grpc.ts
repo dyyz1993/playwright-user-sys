@@ -28,6 +28,11 @@ export interface Heartbeat {
   active_sessions: number;
   /** 机器上当前存活的会话 ID 列表（旧机器端不发送，此时为 undefined） */
   active_session_ids?: string[];
+  /**
+   * 与 active_session_ids 同序、同长的会话最后活动时间（Unix 毫秒）；0 表示该会话还没有客户端接入过。
+   * 旧机器端不发送，此时为 undefined / 空数组
+   */
+  session_last_activity_ms?: number[];
 }
 
 export interface HeartbeatRequest {

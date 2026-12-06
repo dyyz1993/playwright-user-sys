@@ -3,6 +3,7 @@ import { statusMethods } from './session-status.model.js';
 import { queryMethods } from './session-queries.model.js';
 import { statsMethods } from './session-stats.model.js';
 import { paginateMethods } from './session-paginate.model.js';
+import { activityMethods } from './session-activity.model.js';
 
 export type { Session, CreateSessionInput, UpdateSessionInput, SessionFilterOptions, Knex } from './types.js';
 export { parseSessionOptions, parseSessionRowWithDates } from './types.js';
@@ -13,6 +14,9 @@ class SessionModel {
   static update = crudMethods.update;
   static batchUpdate = crudMethods.batchUpdate;
   static updateLastActivity = crudMethods.updateLastActivity;
+
+  static findLastActivityByIds = activityMethods.findLastActivityByIds;
+  static touchLastActivity = activityMethods.touchLastActivity;
   static getDetailById = crudMethods.getDetailById;
 
   static markMachineSessionsAsDisconnected = statusMethods.markMachineSessionsAsDisconnected;

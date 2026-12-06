@@ -1,6 +1,7 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import fp from 'fastify-plugin';
 import { RequestLogModel } from '../models/request-log.model.js';
+import { redactUrl } from '@shared/utils/session-ended.js';
 
 // 扩展 FastifyRequest 类型以添加 startTime 属性
 declare module 'fastify' {
@@ -37,7 +38,8 @@ export const requestLogger = fp(async (fastify) => {
       await RequestLogModel.create({
         user_id: userId,
         method: request.method,
-        path: request.url,
+        // 查询串里的凭证类参数打码后再落库（issue #108）
+        path: redactUrl(request.url),
         status_code: reply.statusCode,
         ip: request.ip,
         user_agent: request.headers['user-agent'],

@@ -1,4 +1,5 @@
 import * as stream from 'stream';
+import { buildSessionEndedResponse, formatHttpResponse, type SessionEndedSignal } from '@shared/utils/session-ended.js';
 
 const REASON_PHRASES: Record<number, string> = {
   400: 'Bad Request',
@@ -9,6 +10,22 @@ const REASON_PHRASES: Record<number, string> = {
   500: 'Internal Server Error',
   503: 'Service Unavailable',
 };
+
+/**
+ * 拒绝一个「会话已结束」的升级请求：410 Gone + 约定的头和 JSON 正文（见 shared/utils/session-ended.ts）。
+ * 用 end 而不是 rejectUpgrade 的 write + destroy：destroy 可能在正文发出去之前就断了连接。
+ */
+export function rejectSessionEnded(socket: stream.Duplex, signal: SessionEndedSignal): void {
+  try {
+    if (!socket.destroyed && socket.writable) {
+      socket.end(formatHttpResponse(buildSessionEndedResponse(signal)));
+      return;
+    }
+  } catch {
+    // socket 已经不可写：没有响应可发，下面统一销毁
+  }
+  socket.destroy();
+}
 
 /**
  * 升级请求被拒绝时直接写一条 HTTP 响应再断开。

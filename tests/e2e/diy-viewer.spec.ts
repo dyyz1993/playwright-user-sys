@@ -103,7 +103,7 @@ async function installFakeWebSockets(page: Page): Promise<void> {
 
       removeEventListener(type: string): void {
         const key = ('on' + type) as keyof this;
-        this[key] = null;
+        this[key] = null as never;
       }
     }
 

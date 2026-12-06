@@ -8,6 +8,7 @@ import { env } from '../config/env.js';
 import { db } from '../config/database.js';
 import { calculateCreditsUsed } from '@shared/utils/credits-calculator.js';
 import { v4 as uuidv4 } from 'uuid';
+import { machineBreaker } from './machine-circuit-breaker.service.js';
 // Dynamic import to avoid import-time side effects (gRPC/proto loading)
 // machine-grpc/index.ts creates connectionManager and loads proto at import time
 
@@ -31,6 +32,65 @@ const TERMINAL_STATUSES: SessionStatus[] = [
   SessionStatus.EXPIRED,
   SessionStatus.COMPLETED,
 ];
+
+/**
+ * 没有任何机器能接新会话（没有已连接的机器，或并发槽全部已满且回收不到空闲会话）。
+ * 是暂时不可用而不是服务器出错：调用方回 503 + Retry-After，由 SDK 重试。
+ */
+export class NoCapacityError extends Error {
+  /** 建议调用方多久后重试（毫秒） */
+  readonly retryAfterMs = 30000;
+
+  /** 没有已连接的机器和并发槽全满是两种情况，文案要能区分，排障时一眼看出是哪一种 */
+  constructor(message: string = '所有机器并发已满，请稍后再试') {
+    super(message);
+    this.name = 'NoCapacityError';
+  }
+}
+
+/**
+ * 选一台能接新会话的机器（issue #100）：
+ * 1. findAvailable 拿到就用；全部熔断 / 全部过载的错误原样上抛（调用方回 503）
+ * 2. 没有已连接机器或全部满员 → 提前回收开着时，先在满员的机器上回收 1 个空闲会话再选一次
+ * 3. 还是没有 → NoCapacityError
+ */
+async function pickMachineForNewSession(): Promise<{ id: string; ip: string; proxyPort?: number }> {
+  // 抛出的 AllMachinesOverloadedError / AllMachinesTrippedError 不接：原样往上抛
+  const machine = await MachineModel.findAvailable();
+  if (machine) {
+    return machine;
+  }
+
+  // 开关调用时读取
+  if (env.MACHINE_RECLAIM_IDLE_UNDER_PRESSURE !== 'false') {
+    // 回收只是尽力腾位置：出错按回收不到处理，最终由 NoCapacityError 统一表达
+    let reclaimed: string[] = [];
+    try {
+      const { reclaimIdleSessionForCapacity } = await import('./session-reclaim.service.js');
+      reclaimed = await reclaimIdleSessionForCapacity();
+    } catch (error: unknown) {
+      logger.error('并发槽已满时回收空闲会话失败:', error);
+    }
+
+    if (reclaimed.length > 0) {
+      // 回收后第二次选择可能抛过载 / 熔断错误，同样原样上抛
+      const machine = await MachineModel.findAvailable();
+      if (machine) {
+        return machine;
+      }
+    }
+  }
+
+  // 一台机器都没连上时说「并发已满」会误导排障，区分开
+  const { connectionManager } = await import('./machine-grpc/index.js');
+  if (connectionManager.getAllConnectedMachines().length === 0) {
+    logger.error('没有可用的实例机器（当前没有在线的机器）');
+    throw new NoCapacityError('当前没有在线的机器，请稍后再试');
+  }
+
+  logger.error('没有可用的实例机器（所有机器并发槽已满，且没有可回收的空闲会话）');
+  throw new NoCapacityError();
+}
 
 export async function releaseSession(options: ReleaseSessionOptions): Promise<ReleaseSessionResult> {
   const { sessionId, userId, machineId } = options;
@@ -130,6 +190,36 @@ export async function releaseSession(options: ReleaseSessionOptions): Promise<Re
 const SESSION_COST = 1;
 
 /**
+ * 创建会话失败时退回预扣的点数。
+ * 调用方拿到的是错误、拿不到可用会话，这 1 点不能收。退款失败只记日志：
+ * 不能让它盖掉原始的启动错误。
+ */
+async function refundPreDeductedCredits(sessionId: string, userId: number): Promise<void> {
+  try {
+    await db.transaction(async (trx) => {
+      await trx('users').where({ id: userId }).increment('credits', SESSION_COST);
+      await trx('sessions').where({ id: sessionId }).update({ credits_used: 0 });
+      const userAfterRefund = await trx('users').where({ id: userId }).first();
+
+      const now = new Date();
+      await trx('credit_history').insert({
+        user_id: userId,
+        amount: SESSION_COST,
+        action: 'refund',
+        balance_after: userAfterRefund!.credits,
+        description: `Session launch failed refund: ${sessionId.substring(0, 8)}...`,
+        metadata: JSON.stringify({ type: 'launch_failed_refund', session_id: sessionId }),
+        created_at: now,
+        updated_at: now,
+      });
+    });
+    logger.info(`已退回启动失败会话的预扣点数 (sessionId: ${sessionId}, ${SESSION_COST} 点)`);
+  } catch (refundError: unknown) {
+    logger.error(`退回预扣点数失败 (sessionId: ${sessionId}):`, refundError);
+  }
+}
+
+/**
  * 创建浏览器会话的核心服务
  * 从controller抽离出来，供API和WebSocket直连两种方式共同使用
  * @param userId 用户ID
@@ -152,11 +242,7 @@ export async function createBrowserSession(
   logger.info(`创建会话的选项: ${JSON.stringify(options)}`);
 
   logger.info('开始查找可用的实例机器');
-  const machine = await MachineModel.findAvailable();
-  if (!machine) {
-    logger.error('没有找到可用的实例机器');
-    throw new Error('当前没有可用的实例机器，请稍后再试');
-  }
+  const machine = await pickMachineForNewSession();
 
   const machineId = machine.id;
   logger.info(`找到可用的实例机器: ${machineId}`);
@@ -234,6 +320,9 @@ export async function createBrowserSession(
       status: SessionStatus.CREATED,
       options: JSON.stringify(options),
       credits_used: isDemo ? 0 : SESSION_COST,
+      // 显式写开始时间：不写的话这一列落到默认值 CURRENT_TIMESTAMP，留下的是时间文本而不是毫秒数，
+      // 浏览器启动完成前（最长要等 30 秒）点数监控读到的就是它
+      start_time: now,
       created_at: now,
       updated_at: now,
     });
@@ -245,12 +334,17 @@ export async function createBrowserSession(
 
   logger.info(`创建会话成功: ${sessionId}`);
 
+  // 浏览器是否已启动成功：用来区分"启动失败"和"启动成功后落库 / 建连失败"，只有前者算机器启动失败
+  let launchSucceeded = false;
   try {
     logger.info(`向机器 ${machineId} 发送启动浏览器请求 (sessionId: ${sessionId})`);
 
     const { connectionManager } = await import('./machine-grpc/index.js');
     const launchOptions = { ...options, userId };
     const result = await connectionManager.launchBrowser(machineId, sessionId, launchOptions);
+    // 启动成功：清掉这台机器的启动失败计数
+    machineBreaker.recordLaunchSuccess(machineId);
+    launchSucceeded = true;
     logger.info(`启动浏览器结果: ${JSON.stringify(result)}`);
 
     const now = new Date();
@@ -300,7 +394,16 @@ export async function createBrowserSession(
       created_at: createdAt,
     };
   } catch (error: unknown) {
+    // 按启动结果记一笔（会话级错误由熔断器忽略，不计数）。
+    // 浏览器已经起来、只是后面落库 / 建连出错时不算机器启动失败
+    if (!launchSucceeded) {
+      machineBreaker.recordLaunchFailure(machineId, error);
+    }
     const errMsg = error instanceof Error ? error.message : String(error);
+    // 调用方拿不到可用会话，预扣的点数要退回去（Demo 会话没有预扣）
+    if (!isDemo) {
+      await refundPreDeductedCredits(sessionId, userId);
+    }
     const errorCode = (error as { code?: string }).code;
     if (
       errorCode === 'SHARED_SESSION_EXISTS' ||

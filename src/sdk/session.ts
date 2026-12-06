@@ -61,6 +61,10 @@ export class Session {
       buffer = await fs.readFile(filePath);
       filename = path.basename(filePath);
     } else {
+      // Buffer 分支和路径分支用同一个上限，否则超大请求会整个读完才被服务端拒掉
+      if (filePath.length > MAX_FILE_SIZE) {
+        throw new Error(`文件大小 ${filePath.length} 超过限制 ${MAX_FILE_SIZE}`);
+      }
       buffer = filePath;
       filename = options?.filename ?? `upload-${Date.now()}.bin`;
     }

@@ -4,6 +4,7 @@ import { browserService } from '../browser.service.js';
 import { logger } from '@shared/utils/logger.js';
 import { sendResponse } from './events-helpers.js';
 import type { KeyInput, MouseEventData } from './events-types.js';
+import type { NavigateMessage } from '../schemas/ws-events.schema.js';
 
 const pressedMouseButtons = new WeakMap<Page, Set<string>>();
 const pressedKeyboardKeys = new WeakMap<Page, Set<KeyInput>>();
@@ -55,10 +56,13 @@ export async function handleMouseEvents(
         const { selector, frameSelector, value, replace } = data;
         if (!selector && value) {
           await page.keyboard.type(value, { delay: 50 });
-          sendResponse(ws, requestType, { success: true });
+          sendResponse(ws, requestType, { success: true }, requestId);
           return true;
         }
+        // 下面几处失败都回一条带 requestId 的响应：chrome-viewer 的输入是等回包的，
+        // 不回的话文本其实已经打进去了，界面上却在 8 秒后报"超时"
         if (!selector) {
+          sendResponse(ws, requestType, { success: false, error: 'input 需要 value 或 selector' }, requestId);
           return false;
         }
 
@@ -70,6 +74,7 @@ export async function handleMouseEvents(
               return null;
             });
           if (!iframeHandle) {
+            sendResponse(ws, requestType, { success: false, error: `找不到 iframe: ${frameSelector}` }, requestId);
             return false;
           }
           targetContext = (await iframeHandle.contentFrame())!;
@@ -118,14 +123,19 @@ export async function handleMouseEvents(
           }
 
           logger.info(`Successfully filled input for session ${sessionId}`);
-          sendResponse(ws, requestType, { success: true });
+          sendResponse(ws, requestType, { success: true }, requestId);
           return true;
         } catch (fillError: unknown) {
           logger.error(`Failed to fill input for session ${sessionId} (${selector}):`, fillError);
-          sendResponse(ws, requestType, {
-            success: false,
-            error: (fillError as Error).message,
-          });
+          sendResponse(
+            ws,
+            requestType,
+            {
+              success: false,
+              error: (fillError as Error).message,
+            },
+            requestId
+          );
           return false;
         }
       }
@@ -269,7 +279,7 @@ export async function handleNavigate(
   ws: WebSocket,
   sessionId: string,
   page: Page,
-  data: Record<string, unknown> | undefined,
+  data: NavigateMessage,
   requestType: string,
   requestId?: string | number
 ): Promise<void> {
@@ -289,8 +299,8 @@ export async function handleNavigate(
       }
       logger.info(`Navigate action ${data.action} for session ${sessionId}`);
     } else {
-      logger.info(`Navigating page for session ${sessionId} to ${data?.url}`);
-      await page.goto(data?.url as string, {
+      logger.info(`Navigating page for session ${sessionId} to ${data.url}`);
+      await page.goto(data.url as string, {
         waitUntil: 'domcontentloaded',
         timeout: PAGE_LOAD_TIMEOUT,
       });

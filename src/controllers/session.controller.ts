@@ -5,11 +5,26 @@ import fs from 'fs/promises';
 import http from 'http';
 import { SessionModel } from '../models/session/index.js';
 import { UserModel } from '../models/user.model.js';
-import { sendSuccess, sendError, sendCreated, getSafeErrorMessage, logAndSendError } from '../utils/response.js';
+import {
+  sendSuccess,
+  sendError,
+  sendServiceUnavailable,
+  getCapacityRetryAfterMs,
+  sendCreated,
+  getSafeErrorMessage,
+  logAndSendError,
+} from '../utils/response.js';
 import { SessionStatus, SessionCreateOptions, WebhookEventType } from '@shared/types/index.js';
 import { createWebhookEvent } from '../utils/webhook.js';
-import { createSessionRequestSchema, injectFileRequestSchema, uploadUrlRequestSchema } from '../schemas/index.js';
+import {
+  createSessionRequestSchema,
+  injectFileRequestSchema,
+  uploadUrlRequestSchema,
+  sessionListQuerySchema,
+  apiKeyHeaderSchema,
+} from '../schemas/index.js';
 import { env } from '../config/env.js';
+import { formatZodIssues } from '@shared/utils/validation.js';
 import {
   serializeSessionTimestamps,
   toSessionDetail,
@@ -91,6 +106,21 @@ export async function createSession(request: FastifyRequest, reply: FastifyReply
         return sendError(reply, errMsg, 429);
       }
 
+      // machine 侧 gRPC 入口把请求判为无效参数（REST 校验之后仍漏网的边界情况）：这是客户端问题，回 400
+      if (errMsg.includes('无效的启动浏览器请求')) {
+        return sendError(reply, errMsg, 400);
+      }
+
+      // 所有机器并发已满 / 全部过载 / 都在启动失败熔断冷却：是暂时不可用而不是服务器出错，
+      // 带上可重试时间回 503（issue #100）
+      const retryAfterMs = getCapacityRetryAfterMs(serviceError);
+      if (retryAfterMs !== null) {
+        return sendServiceUnavailable(reply, errMsg, retryAfterMs);
+      }
+      if (errMsg.includes('所有机器都在启动失败熔断冷却中')) {
+        return sendServiceUnavailable(reply, errMsg);
+      }
+
       return sendError(reply, '启动浏览器实例失败: ' + errMsg, 500);
     }
   } catch (error: unknown) {
@@ -137,7 +167,8 @@ export async function getUserSessions(request: FastifyRequest<PaginationQueryRou
     }
 
     const userId = request.user.id;
-    const query = request.query;
+    // page/limit/sort/order 的兜底规则在 schema 里（非法值回落默认值，不报错）
+    const query = sessionListQuerySchema.parse(request.query);
 
     // 获取用户的所有会话
     const paginatedSessions = await SessionModel.findByUserId(userId, query);
@@ -182,13 +213,15 @@ export async function releaseSession(request: FastifyRequest<IdParamRoute>, repl
       machineId: session.machine_id || undefined,
     });
 
-    if (session.machine_id && !result.alreadyDisconnected) {
+    if (session.machine_id) {
       try {
         await connectionManager.closeBrowser(session.machine_id, sessionId);
       } catch (machineError: unknown) {
         request.log.error({ err: machineError, sessionId }, '关闭浏览器实例失败（会话已释放）');
       }
+    }
 
+    if (!result.alreadyDisconnected) {
       await createWebhookEvent(session.user_id, WebhookEventType.SESSION_DISCONNECTED, {
         session_id: sessionId,
         disconnected_at: new Date(),
@@ -217,7 +250,8 @@ export async function getAllSessions(request: FastifyRequest<PaginationQueryRout
       return sendError(reply, '无权访问', 403);
     }
 
-    const query = request.query;
+    // page/limit/sort/order 的兜底规则在 schema 里（非法值回落默认值，不报错）
+    const query = sessionListQuerySchema.parse(request.query);
 
     // 获取所有会话
     const paginatedSessions = await SessionModel.findAll(query);
@@ -295,10 +329,12 @@ export async function getSessionScreenshot(request: FastifyRequest<IdParamRoute>
       return sendError(reply, '会话不存在', 404);
     }
 
-    const apiKey = request.headers['x-api-key'] as string;
-    if (!apiKey) {
+    // 请求头可能是 string[]，统一按 unknown 交给 schema；缺失 / 空串都维持 401
+    const apiKeyHeader = apiKeyHeaderSchema.safeParse(request.headers);
+    if (!apiKeyHeader.success) {
       return sendError(reply, 'API Key 不能为空', 401);
     }
+    const apiKey = apiKeyHeader.data['x-api-key'];
 
     const user = await UserModel.findByApiKey(apiKey);
     if (!user) {
@@ -414,6 +450,9 @@ export async function injectFileToSession(request: FastifyRequest<IdParamRoute>,
     );
     return sendSuccess(reply, result, '文件注入成功');
   } catch (error: unknown) {
+    if (error instanceof z.ZodError) {
+      return sendError(reply, '无效的请求数据: ' + formatZodIssues(error), 400);
+    }
     logger.error('文件注入失败:', error);
     return sendError(reply, getSafeErrorMessage(error) || '文件注入失败', 500);
   }
@@ -493,6 +532,9 @@ export async function uploadUrlToSession(request: FastifyRequest<IdParamRoute>, 
     });
     return sendSuccess(reply, result, 'URL 文件下载并注入成功');
   } catch (error: unknown) {
+    if (error instanceof z.ZodError) {
+      return sendError(reply, '无效的请求数据: ' + formatZodIssues(error), 400);
+    }
     logger.error('URL 文件注入失败:', error);
     return sendError(reply, getSafeErrorMessage(error) || 'URL 文件注入失败', 500);
   }

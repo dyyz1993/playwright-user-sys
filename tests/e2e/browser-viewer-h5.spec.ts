@@ -25,7 +25,7 @@ async function installFakeViewerWebSockets(page: Page): Promise<void> {
 
       constructor(url: string) {
         this.url = url;
-        sockets.push(this);
+        sockets.push(this as unknown as Record<string, unknown>);
         setTimeout(() => this.onopen?.({ type: 'open' }), 0);
       }
 
@@ -44,7 +44,7 @@ async function installFakeViewerWebSockets(page: Page): Promise<void> {
 
       removeEventListener(type: string): void {
         const key = `on${type}` as keyof this;
-        this[key] = null;
+        this[key] = null as never;
       }
     }
 

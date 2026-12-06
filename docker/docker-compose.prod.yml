@@ -40,8 +40,27 @@ services:
       - ADMIN_USERNAME=${ADMIN_USERNAME}
       - ADMIN_PASSWORD=${ADMIN_PASSWORD}
       - GRPC_PORT=50051
+      # gRPC 共享密钥（可选）：不配或留空 = 不启用鉴权；配了就必须和 machine 用同一个值
+      - GRPC_AUTH_SECRET=${GRPC_AUTH_SECRET:-}
       - MACHINE_MONITOR_INTERVAL=${MACHINE_MONITOR_INTERVAL}
+      - SESSION_CONNECT_TIMEOUT_MS=${SESSION_CONNECT_TIMEOUT_MS:-300000}
+      - MACHINE_CPU_OVERLOAD_THRESHOLD=${MACHINE_CPU_OVERLOAD_THRESHOLD:-85}
+      - MACHINE_MEMORY_OVERLOAD_THRESHOLD=${MACHINE_MEMORY_OVERLOAD_THRESHOLD:-90}
+      # 所有有容量的机器都过载时：拒绝新会话（503）。false = 回退为按实例数分配（旧行为）
+      - MACHINE_REJECT_WHEN_OVERLOADED=${MACHINE_REJECT_WHEN_OVERLOADED:-true}
+      # 资源紧张时提前回收空闲会话：并发槽全满时先回收 1 个再放行；机器持续过载时每条心跳回收 1 个。false = 不做
+      - MACHINE_RECLAIM_IDLE_UNDER_PRESSURE=${MACHINE_RECLAIM_IDLE_UNDER_PRESSURE:-true}
+      # 提前回收要求的空闲时长（毫秒），和 machine 侧配同一个值（machine 侧是下限）
+      - SESSION_IDLE_RECLAIM_MIN_MS=${SESSION_IDLE_RECLAIM_MIN_MS:-300000}
+      - MACHINE_BREAKER_FAILURE_THRESHOLD=${MACHINE_BREAKER_FAILURE_THRESHOLD:-1}
+      - MACHINE_BREAKER_COOLDOWN_MS=${MACHINE_BREAKER_COOLDOWN_MS:-60000}
+      - MACHINE_BREAKER_MAX_COOLDOWN_MS=${MACHINE_BREAKER_MAX_COOLDOWN_MS:-600000}
       - PUBLIC_MANAGER_URL=${PUBLIC_MANAGER_URL}
+      - WEBHOOK_ALLOW_PRIVATE_NETWORKS=${WEBHOOK_ALLOW_PRIVATE_NETWORKS:-}
+      # webhook 投递（毫秒）：轮询间隔（0 = 关闭投递器）/ 单事件最多尝试次数 / 只补发多久以内创建的事件（0 = 不限年龄）
+      - WEBHOOK_DELIVERY_INTERVAL_MS=${WEBHOOK_DELIVERY_INTERVAL_MS:-5000}
+      - WEBHOOK_MAX_DELIVERY_ATTEMPTS=${WEBHOOK_MAX_DELIVERY_ATTEMPTS:-5}
+      - WEBHOOK_MAX_EVENT_AGE_MS=${WEBHOOK_MAX_EVENT_AGE_MS:-3600000}
     healthcheck:
       test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"]
       interval: 30s
@@ -80,13 +99,25 @@ services:
       - MACHINE_NAME="Production Machine 1"
       - MANAGER_HOST=manager:50051
       - MACHINE_GRPC_PORT=50052
+      - GRPC_AUTH_SECRET=${GRPC_AUTH_SECRET:-}
       - PROXY_PORT=8082
       - MAX_SESSIONS=${MAX_SESSIONS}
       - SESSION_TIMEOUT=${SESSION_TIMEOUT}
+      # machine 进程加载的是共享的 src/config/env.ts（manager schema），同样要求 ADMIN_PASSWORD / JWT_SECRET；
+      # 旧的生产 compose 给 machine 塞的是示例值 admin123（7 位，新版镜像要求 ≥8）——必须与 manager 同源。
+      - JWT_SECRET=${JWT_SECRET}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD}
+      # 代码默认值只有 10s：不显式配置，客户端一断开会话立刻被回收，表现为"反复掉线"。
+      # SESSION_ACTIVITY_TIMEOUT：已连接的会话，客户端连续这么久没发来任何数据消息就回收（ping/pong 不算活动，0 = 关闭）。
+      - SESSION_ACTIVITY_TIMEOUT=${SESSION_ACTIVITY_TIMEOUT:-1800000}
+      - DISCONNECTION_TIMEOUT=${DISCONNECTION_TIMEOUT:-600000}
+      # 提前回收空闲会话（资源紧张时）的最小空闲时长（毫秒），是管理端那个值的下限
+      - SESSION_IDLE_RECLAIM_MIN_MS=${SESSION_IDLE_RECLAIM_MIN_MS:-300000}
       - HEARTBEAT_INTERVAL=${HEARTBEAT_INTERVAL}
       - CHROME_BIN=/opt/google/chrome/chromium
       - CHROME_PATH=/opt/google/chrome/chromium
       - NO_PROXY=${NO_PROXY}
+      - no_proxy=${NO_PROXY}
     depends_on:
       - manager
     healthcheck:
@@ -127,13 +158,25 @@ services:
       - MACHINE_NAME="Production Machine 2"
       - MANAGER_HOST=manager:50051
       - MACHINE_GRPC_PORT=50053
+      - GRPC_AUTH_SECRET=${GRPC_AUTH_SECRET:-}
       - PROXY_PORT=8083
       - MAX_SESSIONS=${MAX_SESSIONS}
       - SESSION_TIMEOUT=${SESSION_TIMEOUT}
+      # machine 进程加载的是共享的 src/config/env.ts（manager schema），同样要求 ADMIN_PASSWORD / JWT_SECRET；
+      # 旧的生产 compose 给 machine 塞的是示例值 admin123（7 位，新版镜像要求 ≥8）——必须与 manager 同源。
+      - JWT_SECRET=${JWT_SECRET}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD}
+      # 代码默认值只有 10s：不显式配置，客户端一断开会话立刻被回收，表现为"反复掉线"。
+      # SESSION_ACTIVITY_TIMEOUT：已连接的会话，客户端连续这么久没发来任何数据消息就回收（ping/pong 不算活动，0 = 关闭）。
+      - SESSION_ACTIVITY_TIMEOUT=${SESSION_ACTIVITY_TIMEOUT:-1800000}
+      - DISCONNECTION_TIMEOUT=${DISCONNECTION_TIMEOUT:-600000}
+      # 提前回收空闲会话（资源紧张时）的最小空闲时长（毫秒），是管理端那个值的下限
+      - SESSION_IDLE_RECLAIM_MIN_MS=${SESSION_IDLE_RECLAIM_MIN_MS:-300000}
       - HEARTBEAT_INTERVAL=${HEARTBEAT_INTERVAL}
       - CHROME_BIN=/opt/google/chrome/chromium
       - CHROME_PATH=/opt/google/chrome/chromium
       - NO_PROXY=${NO_PROXY}
+      - no_proxy=${NO_PROXY}
     depends_on:
       - manager
     healthcheck:

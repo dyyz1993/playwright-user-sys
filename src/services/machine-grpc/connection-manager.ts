@@ -1,5 +1,6 @@
 import { EventEmitter } from 'events';
 import { logger } from '@shared/utils/logger.js';
+import type { MachineLaunchOptions } from '@shared/types/index.js';
 import { MachineModel } from '../../models/machine.model.js';
 import type { MachineMessage, ManagerMessage, MachineProtoPackage } from '../../shared/types/grpc.js';
 import { ConnectionPool } from './connection-pool.js';
@@ -37,12 +38,17 @@ export class MachineConnectionManager extends EventEmitter {
 
     call.on('end', () => {
       logger.info(`机器连接已结束: ${machineId}`);
-      this.removeConnection(machineId);
+      // 只有触发事件的仍是当前连接才移除：旧流被新流替换后迟到的事件不能把新流摘掉
+      if (this.pool.get(machineId) === call) {
+        void this.removeConnection(machineId);
+      }
     });
 
     call.on('error', (error: unknown) => {
       logger.error(`机器连接错误 (${machineId}):`, error);
-      this.removeConnection(machineId);
+      if (this.pool.get(machineId) === call) {
+        void this.removeConnection(machineId);
+      }
     });
 
     MachineModel.update(machineId, { status: 'online' })
@@ -107,43 +113,16 @@ export class MachineConnectionManager extends EventEmitter {
     }
   }
 
-  async launchBrowser(
-    machineId: string,
-    sessionId: string,
-    options: {
-      userAgent?: string;
-      proxy?: string;
-      viewport?: { width: number; height: number };
-      args?: string[];
-      storageStatePath?: string;
-      storageState?: {
-        cookies?: Array<{
-          name: string;
-          value: string;
-          domain: string;
-          path: string;
-          expires?: number;
-          httpOnly?: boolean;
-          secure?: boolean;
-          sameSite?: string;
-        }>;
-        origins?: Array<{
-          origin: string;
-          localStorage: Record<string, string> | Array<{ name: string; value: string }>;
-        }>;
-      };
-      sharedUserData?: boolean | string;
-      timezone?: string;
-      proxyBypass?: string;
-      userDataDir?: string;
-      userId?: number;
-    }
-  ) {
+  async launchBrowser(machineId: string, sessionId: string, options: MachineLaunchOptions) {
     return this.commands.launchBrowser(machineId, sessionId, options);
   }
 
   async closeBrowser(machineId: string, sessionId: string) {
     return this.commands.closeBrowser(machineId, sessionId);
+  }
+
+  async reclaimIdleSessions(machineId: string, params: { minIdleMs: number; maxCount: number }) {
+    return this.commands.reclaimIdleSessions(machineId, params);
   }
 
   async requestScreenshot(machineId: string, sessionId: string) {

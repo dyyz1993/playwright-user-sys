@@ -1226,7 +1226,7 @@ describe('安全测试 (TIER-041 ~ TIER-050)', () => {
       console.log('\n[步骤 3] 测试错误消息不泄露系统信息...');
       const errorResponse = await managerApp.inject({
         method: 'GET',
-        url: '/api/sessions/nonexistent-session-id',
+        url: '/api/sessions/00000000-0000-4000-8000-000000000000',
         headers: {
           'x-api-key': user.apiKey, // 使用 API Key 而不是 JWT token
         },

@@ -625,126 +625,31 @@ describe('浏览器启动参数集成测试', () => {
   });
 
   /**
-   * TIER-074: 验证 userDataDir 参数 - 数据持久化
+   * TIER-074: userDataDir 不再接受
    *
-   * 测试步骤:
-   * 1. 创建一个临时 userDataDir
-   * 2. 使用该 userDataDir 创建浏览器会话
-   * 3. 在浏览器中设置一些 localStorage
-   * 4. 关闭浏览器
-   * 5. 再次创建使用相同 userDataDir 的会话
-   * 6. 验证 localStorage 数据是否保留
-   *
-   * 期望结果: userDataDir 中的数据应该在不同会话间保持
-   * 当前状态: ⏳ 待实现
+   * 用户数据目录只由服务端按 userId / sessionId 推导：调用方指定的路径会原样进入 machine，
+   * 而关闭会话时 machine 会对这个目录做递归删除——等于开放任意目录删除。
+   * 需要跨会话保留数据请用 sharedUserData。
    */
-  it('TIER-074: 验证 userDataDir 参数 - 数据持久化', { timeout: 90000 }, async () => {
+  it('TIER-074: userDataDir 被拒绝（400，点名未知字段）', async () => {
     const user = testUsers[0];
-
-    // 步骤 1: 创建临时 userDataDir
-    console.log('\n[步骤 1] 创建临时 userDataDir...');
     const userDataDir = join(tmpdir(), `chrome-profile-${Date.now()}`);
-    mkdirSync(userDataDir, { recursive: true });
-    console.log(`   ✅ userDataDir 创建: ${userDataDir}`);
 
-    // 步骤 2: 第一次创建会话
-    console.log('\n[步骤 2] 第一次创建浏览器会话...');
-    const response1 = await managerApp.inject({
+    const response = await managerApp.inject({
       method: 'POST',
       url: '/api/sessions',
       headers: {
         authorization: `Bearer ${user.token}`,
       },
       payload: {
-        userDataDir, // 新参数
+        userDataDir,
       },
     });
 
-    if (response1.statusCode === 400) {
-      console.log('   ⏳ 参数尚未实现');
-      rmSync(userDataDir, { recursive: true, force: true });
-    } else {
-      expect(response1.statusCode).toBe(201);
-      const sessionData1 = JSON.parse(response1.body);
-      const sessionId1 = sessionData1.data.id;
-
-      // 步骤 3: 设置 localStorage（实现后取消注释）
-      /*
-      const session1 = await SessionModel.findById(sessionId1);
-      const browser1 = await puppeteer.connect({
-        browserWSEndpoint: session1!.browser_ws_endpoint,
-      });
-      const page1 = (await browser1.pages())[0];
-
-      await page1.goto('about:blank');
-      await page1.evaluate(() => {
-        localStorage.setItem('testKey', 'testValue');
-        localStorage.setItem('timestamp', Date.now().toString());
-      });
-
-      await browser1.close();
-      console.log('   ✅ localStorage 已设置');
-
-      // 步骤 4: 关闭会话
-      await managerApp.inject({
-        method: 'DELETE',
-        url: `/api/sessions/${sessionId1}`,
-        headers: {
-          authorization: `Bearer ${user.token}`,
-        },
-      });
-      console.log('   ✅ 会话已关闭');
-
-      // 步骤 5: 第二次创建会话（使用相同 userDataDir）
-      console.log('\n[步骤 5] 第二次创建浏览器会话...');
-      const response2 = await managerApp.inject({
-        method: 'POST',
-        url: '/api/sessions',
-        headers: {
-          authorization: `Bearer ${user.token}`,
-        },
-        payload: {
-          userDataDir,
-        },
-      });
-
-      expect(response2.statusCode).toBe(201);
-      const sessionData2 = JSON.parse(response2.body);
-      const sessionId2 = sessionData2.data.sessionId;
-
-      // 步骤 6: 验证数据是否保留
-      console.log('\n[步骤 6] 验证数据是否保留...');
-      const session2 = await SessionModel.findById(sessionId2);
-      const browser2 = await puppeteer.connect({
-        browserWSEndpoint: session2!.browser_ws_endpoint,
-      });
-      const page2 = (await browser2.pages())[0];
-
-      await page2.goto('about:blank');
-      const storedData = await page2.evaluate(() => ({
-        testKey: localStorage.getItem('testKey'),
-        timestamp: localStorage.getItem('timestamp'),
-      }));
-
-      expect(storedData.testKey).toBe('testValue');
-      expect(storedData.timestamp).toBeTruthy();
-
-      await browser2.close();
-
-      // 清理
-      await managerApp.inject({
-        method: 'DELETE',
-        url: `/api/sessions/${sessionId2}`,
-        headers: {
-          authorization: `Bearer ${user.token}`,
-        },
-      });
-      */
-
-      rmSync(userDataDir, { recursive: true, force: true });
-    }
-
-    console.log('✅ TIER-074 userDataDir 持久化测试完成（待实现）');
+    expect(response.statusCode).toBe(400);
+    const body = JSON.parse(response.body);
+    expect(body.success).toBe(false);
+    expect(body.error).toContain('userDataDir');
   });
 
   /**

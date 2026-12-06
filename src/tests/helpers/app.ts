@@ -2,6 +2,8 @@ import Fastify, { FastifyInstance } from 'fastify';
 import multipart from '@fastify/multipart';
 import authPlugin from '../../plugins/auth.plugin.js';
 import errorHandlerPlugin from '../../plugins/error-handler.plugin.js';
+// 与生产应用（manager/app.ts）保持同一份 Ajv 配置，否则路由级校验行为会和线上不一致
+import { ajvOptions } from '../../plugins/ajv-options.js';
 import userRoutes from '../../routes/user.routes.js';
 import authRoutes from '../../routes/auth.routes.js';
 import adminApiRoutes from '../../routes/admin-api/index.js';
@@ -17,6 +19,7 @@ import fileRoutes from '../../routes/file.routes.js';
 export async function build(): Promise<FastifyInstance> {
   const app = Fastify({
     logger: false,
+    ajv: ajvOptions,
   });
 
   await app.register(multipart, {

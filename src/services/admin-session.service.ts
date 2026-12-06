@@ -1,5 +1,4 @@
 import { SessionModel } from '../models/session/index.js';
-import { MachineModel } from '../models/machine.model.js';
 import { UserModel } from '../models/user.model.js';
 import { SessionStatus, WebhookEventType } from '@shared/types/index.js';
 import { createWebhookEvent } from '../utils/webhook.js';
@@ -23,6 +22,13 @@ export async function batchReleaseSessions(sessionIds: string[]): Promise<BatchR
       }
 
       if (session.status === SessionStatus.DISCONNECTED || session.status === SessionStatus.ERROR) {
+        if (session.machine_id) {
+          try {
+            await connectionManager.closeBrowser(session.machine_id, sessionId);
+          } catch (_machineError: unknown) {
+            // The database is already terminal, but the machine may still hold the shared browser.
+          }
+        }
         released.push(sessionId);
         continue;
       }
@@ -46,8 +52,7 @@ export async function batchReleaseSessions(sessionIds: string[]): Promise<BatchR
         const duration = Math.floor((now.getTime() - startTime.getTime()) / 1000);
 
         await SessionModel.markDisconnected(sessionId, duration);
-
-        await MachineModel.decrementInstanceCount(session.machine_id);
+        // 机器实例计数已在 markDisconnected 事务内递减，这里不再额外递减
 
         await createWebhookEvent(session.user_id, WebhookEventType.SESSION_DISCONNECTED, {
           session_id: sessionId,

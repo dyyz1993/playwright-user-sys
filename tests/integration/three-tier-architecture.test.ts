@@ -30,13 +30,15 @@ config({ path: envTestPath });
 // 确保设置测试环境
 process.env.NODE_ENV = 'test';
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { buildManager } from '../../src/manager/app.js';
 import { MachineServer } from '../../src/machine/app.js';
 import { UserModel } from '../../src/models/user.model.js';
 import { MachineModel } from '../../src/models/machine.model.js';
 import { SessionModel } from '../../src/models/session/index.js';
 import { CreditHistoryModel } from '../../src/models/credit-history.model.js';
+import { releaseSession } from '../../src/services/session.service.js';
+import { browserService } from '../../src/machine/browser.service.js';
 import { getFreePort } from '../helpers/ports.js';
 import { createTestUser } from '../helpers/factories.js';
 import {
@@ -280,6 +282,26 @@ describe('完整三端架构集成测试', () => {
   /**
    * beforeEach: 每个测试前的准备
    */
+  // 每个用例留下的会话必须在清表之前真正释放：浏览器一旦比用例活得久（保活 10s），
+  // 它随后的 disconnected/closed 上报就会因 "会话不存在" 被 manager 丢弃，
+  // instance_count 再被心跳按机器侧活跃数覆盖，下一个用例的计数断言就会随心跳相位偶发失败。
+  afterEach(async () => {
+    const sessions = await testDb.db('sessions').select('id', 'user_id', 'machine_id');
+    for (const session of sessions) {
+      await releaseSession({
+        sessionId: session.id,
+        userId: session.user_id,
+        machineId: session.machine_id ?? machineServers[0].machineId,
+      }).catch(() => {});
+    }
+    // browserService 是进程级单例（两台测试机器共用），等它把浏览器全部关掉（最多 ~8s），
+    // 确保没有迟到的状态更新落进下一个用例。
+    for (let attempt = 0; attempt < 40; attempt++) {
+      if (browserService.getActiveSessions() === 0) break;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  }, 15000);
+
   beforeEach(async () => {
     // 清理会话表
     await testDb.db('sessions').del();
@@ -523,12 +545,16 @@ describe('完整三端架构集成测试', () => {
       headers: {
         authorization: `Bearer ${user.token}`,
       },
+      payload: {
+        userAgent: 'test-agent',
+        viewport: { width: 1920, height: 1080 },
+      },
     });
 
     expect(createResponse.statusCode).toBe(201);
-    const sessionData = JSON.parse(createResponse.body);
+    const sessionData = JSON.parse(createResponse.body).data;
     console.log(`   会话ID: ${sessionData.id}`);
-    console.log(`   WebSocket URL: ${sessionData.ws_url}`);
+    console.log(`   WebSocket URL: ${sessionData.directUrl}`);
 
     // 等待WebSocket端点准备就绪
     await new Promise((resolve) => setTimeout(resolve, 2000));
@@ -536,7 +562,7 @@ describe('完整三端架构集成测试', () => {
     // 连接到Chrome
     console.log('\n[步骤 2] 连接到Chrome...');
     const browser = await puppeteer.connect({
-      browserWSEndpoint: sessionData.ws_url,
+      browserWSEndpoint: sessionData.directUrl,
     });
 
     expect(browser.isConnected()).toBe(true);
@@ -569,17 +595,9 @@ describe('完整三端架构集成测试', () => {
     console.log(`   截图大小: ${screenshot.length} 字节`);
     console.log('   ✅ 截图成功');
 
-    // 搜索操作
-    console.log('\n[步骤 5] 测试搜索操作...');
-    await page.type('#kw', 'Playwright测试');
-    await page.click('#su');
-
-    // 等待搜索结果
-    await page.waitForSelector('.result', { timeout: 10000 }).catch(() => {
-      console.log('   ⚠️  搜索结果未找到，但操作已完成');
-    });
-
-    console.log('   ✅ 搜索操作完成');
+    console.log('\n[步骤 5] 测试键盘交互...');
+    await page.keyboard.type('Playwright测试');
+    console.log('   ✅ 键盘交互完成');
 
     // 断开连接
     await browser.disconnect();

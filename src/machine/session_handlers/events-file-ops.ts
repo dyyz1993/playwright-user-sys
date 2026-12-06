@@ -4,13 +4,73 @@ import path from 'path';
 import { logger } from '@shared/utils/logger.js';
 import { CONFIG } from '../config.js';
 import { sendResponse, sendNotification } from './events-helpers.js';
+import { isPathInsideRoots } from '../schemas/file.schema.js';
 import { activeEventConnections } from './events-types.js';
-import type { FileUploadStartData, FileUploadChunkData } from './events-types.js';
+import type {
+  FileUploadChunkInput,
+  FileUploadStartInput,
+  FileInjectInBrowserInput,
+} from '../schemas/ws-events.schema.js';
+import { MAX_UPLOAD_SIZE } from '../schemas/ws-events.schema.js';
+import { safeFileIdSchema } from '../schemas/file.schema.js';
+
+/** 每个上传文件已写入的字节数（key 是 machine 上的文件路径），用来卡住"声明很小、实际一直写"的上传 */
+const receivedBytesByFile = new Map<string, number>();
+
+/** 缩略图只给小图片用，超过这个大小直接拒绝，避免把大文件整个读进内存再转 base64 */
+export const MAX_THUMBNAIL_SIZE = 5 * 1024 * 1024;
+
+/** browseDir / getThumbnail 允许浏览的根目录：机器的临时目录和系统 /tmp（viewer 文件管理器从 /tmp 起步） */
+function getAllowedBrowseRoots(): string[] {
+  const roots: string[] = [];
+  for (const root of ['/tmp', CONFIG.tempDir]) {
+    try {
+      // /tmp 在 macOS 上是软链接，和目标路径的 realpath 比较前要先解析根目录
+      roots.push(fs.realpathSync.native(root));
+    } catch {
+      // 根目录不存在时无法浏览，跳过即可
+    }
+  }
+  return roots;
+}
+
+export type BrowsePathResult =
+  | { status: 'ok'; realPath: string; resolvedPath: string }
+  // 字面上在允许范围内、但目标不存在（realpath 报 ENOENT）：调用方回原来的读目录错误
+  | { status: 'missing'; resolvedPath: string }
+  // 字面上就在范围外，或者 realpath 指向范围外 / 因权限等原因解析不了
+  | { status: 'denied'; resolvedPath: string };
+
+/**
+ * 把客户端给的路径解析成"确定落在允许根目录内"的真实路径。
+ * 先做字面包含性检查，再对真实路径（已解析软链接）复查一次，防止软链接逃逸。
+ */
+export async function resolveBrowsePath(requestedPath: string): Promise<BrowsePathResult> {
+  const resolved = path.resolve(requestedPath);
+  const roots = getAllowedBrowseRoots();
+  if (roots.length === 0 || !isPathInsideRoots(resolved, roots)) {
+    return { status: 'denied', resolvedPath: resolved };
+  }
+  let realPath: string;
+  try {
+    realPath = await fs.promises.realpath(resolved);
+  } catch (error: unknown) {
+    // 只有"目标不存在"才回退到字面路径；其它失败（权限、软链接成环等）一律当成拒绝
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return { status: 'missing', resolvedPath: resolved };
+    }
+    return { status: 'denied', resolvedPath: resolved };
+  }
+  if (!isPathInsideRoots(realPath, roots)) {
+    return { status: 'denied', resolvedPath: resolved };
+  }
+  return { status: 'ok', realPath, resolvedPath: resolved };
+}
 
 export async function handleFileUploadStart(
   ws: WebSocket,
   sessionId: string,
-  data: FileUploadStartData,
+  data: FileUploadStartInput,
   requestType = 'fileUploadStart',
   requestId?: string | number
 ): Promise<void> {
@@ -33,6 +93,8 @@ export async function handleFileUploadStart(
       receivedChunks: 0,
       fileSize: data.size,
     };
+
+    receivedBytesByFile.set(filePath, 0);
 
     const connectionInfo = activeEventConnections.get(ws);
     if (connectionInfo) {
@@ -72,7 +134,7 @@ export async function handleFileUploadStart(
 export async function handleFileUploadChunk(
   ws: WebSocket,
   sessionId: string,
-  data: FileUploadChunkData,
+  data: FileUploadChunkInput,
   requestType = 'fileUploadChunk',
   requestId?: string | number
 ): Promise<void> {
@@ -96,7 +158,22 @@ export async function handleFileUploadChunk(
 
     const uploadState = uploadStates[fileName];
 
+    // 分片必须按顺序到达：下标越界或乱序都会让文件内容错位
+    if (data.chunkIndex !== uploadState.receivedChunks || data.chunkIndex >= uploadState.totalChunks) {
+      throw new Error(
+        `chunkIndex ${data.chunkIndex} out of range (expected ${uploadState.receivedChunks} of ${uploadState.totalChunks})`
+      );
+    }
+
     const chunkBuffer = Buffer.from(data.chunk, 'base64');
+    // 累计写入不能超过声明的大小，否则 isLast 一直不发就能无限写盘
+    const receivedBytes = (receivedBytesByFile.get(uploadState.filePath) ?? 0) + chunkBuffer.length;
+    receivedBytesByFile.set(uploadState.filePath, receivedBytes);
+    if (receivedBytes > Math.min(uploadState.fileSize, MAX_UPLOAD_SIZE)) {
+      delete uploadStates[fileName];
+      receivedBytesByFile.delete(uploadState.filePath);
+      throw new Error('Upload exceeds declared file size');
+    }
     try {
       fs.appendFileSync(uploadState.filePath, chunkBuffer);
     } catch (writeError: unknown) {
@@ -110,6 +187,7 @@ export async function handleFileUploadChunk(
 
     if (data.isLast) {
       delete uploadStates[fileName];
+      receivedBytesByFile.delete(uploadState.filePath);
       logger.info(`File upload completed for session ${sessionId}: ${uploadState.filePath}`);
     }
 
@@ -178,23 +256,15 @@ export async function handleFileList(ws: WebSocket, sessionId: string, requestTy
   }
 }
 
-export async function handleBrowseDir(
-  ws: WebSocket,
-  eventData: Record<string, unknown>,
-  requestType: string
-): Promise<void> {
-  const requestedPath = (eventData.path as string) || '/';
-  const tempDir = path.resolve(CONFIG.tempDir);
-  const allowedBasePaths = ['/tmp', tempDir];
+export async function handleBrowseDir(ws: WebSocket, requestedPath: string, requestType: string): Promise<void> {
+  const browsePath = await resolveBrowsePath(requestedPath);
 
-  const resolvedPath = path.resolve(requestedPath);
-  const isAllowed = allowedBasePaths.some((bp) => resolvedPath.startsWith(bp));
-
-  if (!isAllowed) {
+  if (browsePath.status === 'denied') {
     sendResponse(ws, requestType, { success: false, error: 'Access denied: path not allowed' });
     return;
   }
-
+  // 对客户端始终回字面路径（/tmp/x 而不是 /private/tmp/x），目录项也从字面路径拼出来
+  const resolvedPath = browsePath.resolvedPath;
   try {
     const entries = await fs.promises.readdir(resolvedPath, { withFileTypes: true });
     const items = await Promise.all(
@@ -243,43 +313,42 @@ export async function handleBrowseDir(
   }
 }
 
-export async function handleGetThumbnail(
-  ws: WebSocket,
-  eventData: Record<string, unknown>,
-  requestType: string
-): Promise<void> {
-  const filePath = eventData.path as string;
+export async function handleGetThumbnail(ws: WebSocket, requestedPath: string, requestType: string): Promise<void> {
+  const browsePath = await resolveBrowsePath(requestedPath);
 
-  const tempDir2 = path.resolve(CONFIG.tempDir);
-  const resolvedPath2 = path.resolve(filePath);
-  const isAllowed2 = resolvedPath2.startsWith('/tmp') || resolvedPath2.startsWith(tempDir2);
-
-  if (!isAllowed2) {
+  if (browsePath.status !== 'ok') {
     sendResponse(ws, requestType, { success: false, error: 'Access denied' });
     return;
   }
+  const realPath = browsePath.realPath;
 
   try {
-    const stat = await fs.promises.stat(resolvedPath2);
+    const stat = await fs.promises.stat(realPath);
     if (!stat.isFile()) {
       sendResponse(ws, requestType, { success: false, error: 'Not a file' });
       return;
     }
+    if (stat.size > MAX_THUMBNAIL_SIZE) {
+      sendResponse(ws, requestType, { success: false, error: 'File too large for thumbnail' });
+      return;
+    }
 
-    const fileBuffer = await fs.promises.readFile(resolvedPath2);
-    const ext = resolvedPath2.split('.').pop()?.toLowerCase() || 'png';
+    const fileBuffer = await fs.promises.readFile(realPath);
+    const ext = realPath.split('.').pop()?.toLowerCase() || 'png';
     const mimeType =
-      {
-        jpg: 'image/jpeg',
-        jpeg: 'image/jpeg',
-        png: 'image/png',
-        gif: 'image/gif',
-        webp: 'image/webp',
-        bmp: 'image/bmp',
-        svg: 'image/svg+xml',
-        ico: 'image/x-icon',
-        avif: 'image/avif',
-      }[ext] || 'image/png';
+      (
+        {
+          jpg: 'image/jpeg',
+          jpeg: 'image/jpeg',
+          png: 'image/png',
+          gif: 'image/gif',
+          webp: 'image/webp',
+          bmp: 'image/bmp',
+          svg: 'image/svg+xml',
+          ico: 'image/x-icon',
+          avif: 'image/avif',
+        } as Record<string, string>
+      )[ext] || 'image/png';
 
     const base64 = fileBuffer.toString('base64');
 
@@ -287,7 +356,7 @@ export async function handleGetThumbnail(
       success: true,
       dataUrl: `data:${mimeType};base64,${base64}`,
       size: stat.size,
-      name: resolvedPath2.split('/').pop(),
+      name: realPath.split('/').pop(),
     });
   } catch (err: unknown) {
     sendResponse(ws, requestType, { success: false, error: (err as Error).message });
@@ -297,7 +366,7 @@ export async function handleGetThumbnail(
 export async function handleFileInjectInBrowser(
   ws: WebSocket,
   sessionId: string,
-  data: { filepath: string; selector: string; frameSelector?: string },
+  data: FileInjectInBrowserInput,
   requestType = 'fileInjectInBrowser',
   requestId?: string | number
 ): Promise<void> {
@@ -319,35 +388,45 @@ export async function handleFileInjectInBrowser(
 export async function handleInjectFile(
   ws: WebSocket,
   sessionId: string,
-  eventData: Record<string, unknown>,
+  fileId: unknown,
+  selector: unknown,
   page: import('puppeteer-core').Page
 ): Promise<void> {
-  if (eventData.fileId) {
-    try {
-      var tempDir = path.join(CONFIG.tempDir, sessionId);
-      var filePath = path.join(tempDir, eventData.fileId as string);
-      var exists = await fs.promises
-        .access(filePath)
-        .then(function () {
-          return true;
-        })
-        .catch(function () {
-          return false;
-        });
-      if (!exists) {
-        sendNotification(ws, 'injectResult', { success: false, error: 'File not found' });
-        return;
-      }
-      var selector = (eventData.selector as string) || 'input[type="file"]';
-      var inputEl = await page.$(selector);
-      if (!inputEl) {
-        sendNotification(ws, 'injectResult', { success: false, error: 'No file input found' });
-        return;
-      }
-      await (inputEl as unknown as import('puppeteer-core').ElementHandle<HTMLInputElement>).uploadFile(filePath);
-      sendNotification(ws, 'injectResult', { success: true });
-    } catch (err: unknown) {
-      sendNotification(ws, 'injectResult', { success: false, error: (err as Error).message });
+  if (!fileId) {
+    return;
+  }
+  // 分发器已经校验过，这里是纵深防御：fileId 会被拼进 tempDir 路径，不能带路径分隔符
+  const fileIdResult = safeFileIdSchema.safeParse(fileId);
+  if (!fileIdResult.success) {
+    logger.warn(`Rejected injectFile with unsafe fileId (session: ${sessionId})`);
+    sendNotification(ws, 'injectResult', { success: false, error: 'Invalid fileId' });
+    return;
+  }
+  const safeSelector = typeof selector === 'string' && selector.length <= 2048 ? selector : 'input[type="file"]';
+
+  try {
+    const tempDir = path.join(CONFIG.tempDir, sessionId);
+    const filePath = path.join(tempDir, fileIdResult.data);
+    const exists = await fs.promises
+      .access(filePath)
+      .then(function () {
+        return true;
+      })
+      .catch(function () {
+        return false;
+      });
+    if (!exists) {
+      sendNotification(ws, 'injectResult', { success: false, error: 'File not found' });
+      return;
     }
+    const inputEl = await page.$(safeSelector);
+    if (!inputEl) {
+      sendNotification(ws, 'injectResult', { success: false, error: 'No file input found' });
+      return;
+    }
+    await (inputEl as unknown as import('puppeteer-core').ElementHandle<HTMLInputElement>).uploadFile(filePath);
+    sendNotification(ws, 'injectResult', { success: true });
+  } catch (err: unknown) {
+    sendNotification(ws, 'injectResult', { success: false, error: (err as Error).message });
   }
 }

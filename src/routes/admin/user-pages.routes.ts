@@ -1,4 +1,6 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+import { adminUsersPageQuerySchema } from '../../schemas/admin-pages.schema.js';
+import { redirectInvalidInput } from './invalid-input.js';
 import { getUsersPageData } from '../../controllers/admin/users-page.controller.js';
 import { getUserEditPageData } from '../../controllers/admin/user-edit-page.controller.js';
 import { getSafeErrorMessage } from '../../utils/response.js';
@@ -13,7 +15,7 @@ export default async function adminUserPageRoutes(fastify: FastifyInstance): Pro
       try {
         if (!requireAdmin(request, reply)) return reply.redirect('/admin');
 
-        const query = request.query as Parameters<typeof getUsersPageData>[0];
+        const query = adminUsersPageQuerySchema.parse(request.query);
         const data = await getUsersPageData(query);
 
         return reply.view('pages/users', {
@@ -24,6 +26,8 @@ export default async function adminUserPageRoutes(fastify: FastifyInstance): Pro
           flash: request.flash,
         });
       } catch (error: unknown) {
+        const redirected = redirectInvalidInput(request, reply, error, '/admin/users');
+        if (redirected) return redirected;
         request.log.error({ err: error }, '获取用户列表失败');
         request.flash('error', '获取用户列表失败: ' + getSafeErrorMessage(error));
         return reply.redirect('/admin');

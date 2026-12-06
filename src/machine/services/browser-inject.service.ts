@@ -24,6 +24,7 @@ export class BrowserInjectService {
     const { sessionId, filePath, selector, frameSelector, timeout = 10000, originalName } = options;
 
     try {
+      // validateFilePath 内部用 resolvePathInsideRoots(tempDir) 做根目录包含性判断
       if (!fileService.validateFilePath(filePath)) {
         throw new Error(`文件路径不安全: ${filePath}`);
       }
@@ -61,7 +62,7 @@ export class BrowserInjectService {
 
       let uploadPath = filePath;
       const displayName = originalName || extractOriginalName(filePath);
-      if (displayName) {
+      if (displayName && displayName !== '.' && displayName !== '..') {
         const linkDir = path.dirname(filePath);
         const linkPath = path.join(linkDir, displayName);
         try {

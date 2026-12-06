@@ -29,8 +29,11 @@ vi.mock('../../../models/machine.model.js', () => ({
 }));
 
 describe('HealthService', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks();
+    // 熔断器是进程内单例，每个用例从干净状态开始
+    const { machineBreaker } = await import('../../../services/machine-circuit-breaker.service.js');
+    machineBreaker.resetAll();
   });
 
   describe('checkDatabase', () => {
@@ -98,6 +101,42 @@ describe('HealthService', () => {
 
       expect(result.status).toBe('ok');
       expect(result.machines).toBe(2);
+    });
+
+    it('checkGrpc 结果带熔断摘要：没有记录时为空', async () => {
+      const { machineBreaker } = await import('../../../services/machine-circuit-breaker.service.js');
+      machineBreaker.resetAll();
+      const { checkGrpc } = await import('../../../services/health.service.js');
+
+      const result = await checkGrpc(
+        () => ['machine-1'],
+        async () => 1
+      );
+
+      expect(result.circuitBreaker).toEqual({ tripped: [], tracked: 0 });
+    });
+
+    it('checkGrpc 结果带熔断摘要：冷却中的机器和有记录的机器数', async () => {
+      const { machineBreaker } = await import('../../../services/machine-circuit-breaker.service.js');
+      machineBreaker.resetAll();
+      const { checkGrpc } = await import('../../../services/health.service.js');
+      // 默认阈值 1：一次启动超时就熔断，冷却 60 秒
+      machineBreaker.recordLaunchFailure('machine-1', new Error('gRPC call timeout: LaunchBrowser machine-1'));
+
+      const result = await checkGrpc(
+        () => ['machine-1'],
+        async () => 1
+      );
+
+      expect(result.status).toBe('ok');
+      expect(result.circuitBreaker).toEqual({
+        tripped: [{ machineId: 'machine-1', trips: 1, remainingSeconds: expect.any(Number) }],
+        tracked: 1,
+      });
+      const remainingSeconds = result.circuitBreaker?.tripped[0].remainingSeconds ?? 0;
+      expect(remainingSeconds).toBeGreaterThan(0);
+      expect(remainingSeconds).toBeLessThanOrEqual(60);
+      machineBreaker.resetAll();
     });
 
     it('should return disabled when no machines connected', async () => {

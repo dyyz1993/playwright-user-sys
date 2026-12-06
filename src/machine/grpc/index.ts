@@ -7,14 +7,19 @@ import retry from 'async-retry';
 import os from 'os';
 import { browserService } from '../browser.service.js';
 import { logger } from '@shared/utils/logger.js';
-import { MachineConfig, CONFIG } from '../config.js';
+import { MachineConfig, CONFIG, getGrpcAuthSecret } from '../config.js';
+import { grpcAuthStartupWarnings, grpcServerInterceptors, withGrpcAuthMetadata } from '@shared/grpc/auth.js';
 
-// gRPC 重连退避计数器
-let grpcReconnectAttempts = 0;
 import { ConnectionManager } from './connection-manager.js';
 import { getDiskSpace, getLocalIpAddress } from './system-info.js';
 import { serviceImplementation } from './service-handlers.js';
-import type { RegisterRequest, RegisterResponse, MachineMessage, ManagerMessage } from '../../shared/types/grpc.js';
+import type {
+  RegisterRequest,
+  RegisterResponse,
+  MachineMessage,
+  ManagerMessage,
+  SessionCloseReason,
+} from '../../shared/types/grpc.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -34,8 +39,12 @@ interface MachineServiceConstructor {
 }
 
 interface MachineServiceClient {
-  Register(request: RegisterRequest, callback: (err: unknown, response: RegisterResponse) => void): void;
-  Connect(): grpc.ClientDuplexStream<MachineMessage, ManagerMessage>;
+  Register(
+    request: RegisterRequest,
+    metadata: grpc.Metadata | null,
+    callback: (err: unknown, response: RegisterResponse) => void
+  ): void;
+  Connect(metadata?: grpc.Metadata): grpc.ClientDuplexStream<MachineMessage, ManagerMessage>;
 }
 
 const protoDef = grpc.loadPackageDefinition(packageDefinition).machine as unknown as {
@@ -85,8 +94,8 @@ export class GrpcClient extends EventEmitter {
       this.sendSessionStatus(sessionId, 'disconnected', duration);
     });
 
-    browserService.on('sessionClosed', (sessionId: string, duration: number) => {
-      this.sendSessionStatus(sessionId, 'closed', duration);
+    browserService.on('sessionClosed', (sessionId: string, duration: number, reason?: SessionCloseReason) => {
+      this.sendSessionStatus(sessionId, 'closed', duration, reason);
     });
 
     browserService.on('sessionScreenshot', (sessionId: string, screenshotUrl: string) => {
@@ -126,15 +135,19 @@ export class GrpcClient extends EventEmitter {
 
         logger.info('注册机器:', request);
 
-        this.client.Register(request, (err: unknown, response: RegisterResponse) => {
-          if (err) {
-            logger.error('注册失败:', err);
-            reject(err);
-          } else {
-            logger.info('注册成功:', response);
-            resolve(response);
+        this.client.Register(
+          request,
+          withGrpcAuthMetadata(undefined, getGrpcAuthSecret()),
+          (err: unknown, response: RegisterResponse) => {
+            if (err) {
+              logger.error('注册失败:', err);
+              reject(err);
+            } else {
+              logger.info('注册成功:', response);
+              resolve(response);
+            }
           }
-        });
+        );
       });
     } catch (error: unknown) {
       logger.error('注册时获取系统信息失败:', error);
@@ -158,15 +171,19 @@ export class GrpcClient extends EventEmitter {
 
         logger.info('使用默认磁盘空间注册机器:', request);
 
-        this.client.Register(request, (err: unknown, response: RegisterResponse) => {
-          if (err) {
-            logger.error('注册失败:', err);
-            reject(err);
-          } else {
-            logger.info('注册成功:', response);
-            resolve(response);
+        this.client.Register(
+          request,
+          withGrpcAuthMetadata(undefined, getGrpcAuthSecret()),
+          (err: unknown, response: RegisterResponse) => {
+            if (err) {
+              logger.error('注册失败:', err);
+              reject(err);
+            } else {
+              logger.info('注册成功:', response);
+              resolve(response);
+            }
           }
-        });
+        );
       });
     }
   }
@@ -192,7 +209,7 @@ export class GrpcClient extends EventEmitter {
 
               logger.info('尝试连接到管理端...');
 
-              const call = this.client.Connect();
+              const call = this.client.Connect(withGrpcAuthMetadata(undefined, getGrpcAuthSecret()));
               this.connectionManager.setupStreamHandlers(call);
               this.connectionManager.setConnected(true);
               this.emit('connected');
@@ -260,7 +277,8 @@ export class GrpcClient extends EventEmitter {
     }
   }
 
-  sendSessionStatus(sessionId: string, status: string, duration: number): void {
+  /** reason 只在机器主动回收（空闲超时 / 资源紧张）时带，普通关闭 / 断开 / 出错都没有 */
+  sendSessionStatus(sessionId: string, status: string, duration: number, reason?: SessionCloseReason): void {
     if (!this.connectionManager.isConnected()) {
       logger.warn(`无法发送会话状态更新，未连接到管理服务器`);
       return;
@@ -284,12 +302,14 @@ export class GrpcClient extends EventEmitter {
         }
       }
 
-      const message = {
+      // 没有原因时不要带 reason 键：管理端那边按「有没有这个字段」区分是不是主动回收
+      const message: MachineMessage = {
         machine_id: this.config.machineId,
         session_status: {
           session_id: sessionId,
           status: status,
           duration: finalDuration,
+          ...(reason ? { reason } : {}),
         },
       };
 
@@ -297,7 +317,9 @@ export class GrpcClient extends EventEmitter {
       if (writeResult === false) {
         logger.warn(`发送状态更新缓冲区已满，等待排空`);
       } else {
-        logger.info(`已发送会话状态更新 (sessionId: ${sessionId}, status: ${status}, duration: ${finalDuration}s)`);
+        logger.info(
+          `已发送会话状态更新 (sessionId: ${sessionId}, status: ${status}, duration: ${finalDuration}s${reason ? `, reason: ${reason}` : ''})`
+        );
       }
     } catch (error: unknown) {
       logger.error(`发送会话状态更新失败:`, error);
@@ -334,77 +356,18 @@ export class GrpcClient extends EventEmitter {
   }
 }
 
-export const grpcClient = new GrpcClient();
-
-export async function startGrpcClient(): Promise<void> {
-  try {
-    await grpcClient.register();
-    await grpcClient.connect();
-    return;
-  } catch (error: unknown) {
-    logger.error('启动 gRPC 客户端失败:', error);
-
-    const errMsg = error instanceof Error ? error.message : '';
-    const isGrpcConnectionError =
-      errMsg &&
-      (errMsg.includes('UNAVAILABLE: Connection dropped') ||
-        errMsg.includes('UNAVAILABLE: No connection established') ||
-        errMsg.includes('ECONNREFUSED') ||
-        errMsg.includes('UNAVAILABLE'));
-
-    if (isGrpcConnectionError) {
-      logger.warn('检测到 gRPC 连接错误，将在内部处理而不抛出异常');
-
-      // 带指数退避的重连：10s → 20s → 40s → 80s（上限 80s）
-      const baseDelay = 10000;
-      const jitter = Math.random() * 3000; // 添加 0-3s 随机抖动
-      const backoffDelay = Math.min(baseDelay * Math.pow(2, grpcReconnectAttempts), 80000) + jitter;
-      grpcReconnectAttempts++;
-
-      setTimeout(async () => {
-        try {
-          const { getMachineServer } = await import('../index.js');
-          const machineServer = getMachineServer();
-          const machineState = machineServer?.getState();
-
-          if (!machineServer || machineState === 'shutting_down' || machineState === 'stopped') {
-            logger.warn(`机器端当前状态为 ${machineState || 'undefined'}，取消 gRPC 客户端重连`);
-            return;
-          }
-
-          logger.info(`尝试重新启动 gRPC 客户端 (第 ${grpcReconnectAttempts} 次)...`);
-          await startGrpcClient();
-          grpcReconnectAttempts = 0; // 重置退避计数器
-          logger.info('gRPC 客户端重新启动成功');
-        } catch (reconnectError: unknown) {
-          logger.error('gRPC 客户端重新启动失败:', reconnectError);
-
-          try {
-            const { getMachineServer: getServer } = await import('../index.js');
-            const server = getServer();
-            const state = server?.getState();
-
-            if (server && state !== 'shutting_down' && state !== 'stopped') {
-              // 下一次重连会在外层的指数退避中自动调度
-              setTimeout(() => startGrpcClient(), Math.min(baseDelay * Math.pow(2, grpcReconnectAttempts), 80000));
-            }
-          } catch (stateError: unknown) {
-            logger.error('获取机器端状态失败:', stateError);
-            setTimeout(() => startGrpcClient(), Math.min(baseDelay * Math.pow(2, grpcReconnectAttempts), 80000));
-          }
-        }
-      }, backoffDelay);
-
-      return;
-    }
-
-    throw error;
-  }
-}
-
 export function startGrpcServer(port: number = 50052): void {
   logger.info(`开始启动 gRPC 服务器，端口: ${port}`);
-  const server = new grpc.Server();
+  const authSecret = getGrpcAuthSecret();
+  for (const warning of grpcAuthStartupWarnings({
+    secret: authSecret,
+    isProduction: process.env.NODE_ENV === 'production',
+  })) {
+    logger.warn(`[gRPC] ${warning}`);
+  }
+  logger.info(`gRPC 鉴权: ${authSecret ? '已启用' : '未启用'}`);
+
+  const server = new grpc.Server({ interceptors: grpcServerInterceptors(authSecret) });
   server.addService(proto.service, serviceImplementation);
 
   server.bindAsync(`0.0.0.0:${port}`, grpc.ServerCredentials.createInsecure(), (bindErr) => {

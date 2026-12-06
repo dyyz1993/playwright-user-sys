@@ -26,6 +26,8 @@ export interface Heartbeat {
   memory_usage: number;
   disk_usage?: number;
   active_sessions: number;
+  /** 机器上当前存活的会话 ID 列表（旧机器端不发送，此时为 undefined） */
+  active_session_ids?: string[];
 }
 
 export interface HeartbeatRequest {
@@ -90,11 +92,33 @@ export interface CloseBrowserRequest {
   session_id: string;
 }
 
+/**
+ * machine 主动回收会话时带的原因（SessionStatusUpdate.reason）。
+ * 取值同时写在 proto、machine 的 request.schema 和 manager 的 schemas 里，改一处要同步另外两处。
+ */
+export type SessionCloseReason = 'idle_timeout' | 'resource_pressure';
+
 export interface SessionStatusUpdate {
   session_id: string;
   status: string;
   error?: string;
   duration: number;
+  /** 结束原因。只有 machine 主动回收（空闲超时 / 资源紧张）时才带；普通关闭、断开、出错都没有。线上是自由字符串，可能遇到不认识的值 */
+  reason?: string;
+}
+
+export interface ReclaimIdleSessionsRequest {
+  /** 至少空闲这么久（毫秒）的已连接会话才算候选；proto int64 → 线上是字符串数字 */
+  min_idle_ms: number | string;
+  /** 最多回收几个（1~100） */
+  max_count: number;
+}
+
+export interface ReclaimIdleSessionsResponse {
+  /** 实际回收掉的会话；每个还会另外通过 Connect 流上报 closed + reason=resource_pressure */
+  reclaimed_session_ids: string[];
+  /** 已选中、但执行前客户端又有了活动等原因而没有回收的数量 */
+  skipped: number;
 }
 
 export interface SessionScreenshot {
@@ -110,6 +134,11 @@ export interface RestartCommand {
   timestamp: number;
 }
 
+/**
+ * 不在线上传输：proto 的 ManagerMessage oneof 里没有 shutdown 这个分支，
+ * manager 发出去序列化后是 0 字节，machine 收到的是空对象。保留类型只是为了不改动 deleteMachine 的现有行为；
+ * 要让它真正生效得先补 proto，那属于"删除在线机器会关掉 machine 上所有会话"的行为变更，需要单独决定。
+ */
 export interface ShutdownCommand {
   timestamp: number;
   permanent: boolean;
@@ -138,16 +167,21 @@ export interface MachineMessage {
   session_screenshot?: SessionScreenshot;
 }
 
+/** 实时截图命令：machine 截图后通过 MachineMessage.session_screenshot 回报 */
 export interface RequestScreenshotCommand {
   session_id: string;
 }
 
+// 手写类型，不从 proto 生成：新增分支必须同时写进 machine_service.proto 的 ManagerMessage oneof，
+// 否则序列化时会被静默丢掉。哪些分支在线上、哪些不在，见 proto 里 ManagerMessage 上方的说明。
 export interface ManagerMessage {
   heartbeat_request?: HeartbeatRequest;
   close_browser?: CloseBrowserCommand;
   restart?: RestartCommand;
-  shutdown?: ShutdownCommand;
   request_screenshot?: RequestScreenshotCommand;
+  /** 不在线上传输（proto 里没有这个分支），machine 也没有对应的处理逻辑 */
+  shutdown?: ShutdownCommand;
+  /** 不在线上传输（proto 里没有这个分支），machine 也没有对应的处理分支 */
   error?: { message: string };
 }
 
@@ -224,6 +258,11 @@ export interface MachineServiceClient {
     request: InjectFileRequest,
     metadata: import('@grpc/grpc-js').Metadata,
     callback: (err: import('@grpc/grpc-js').ServiceError | null, response: FileInjectResponse) => void
+  ): void;
+  ReclaimIdleSessions(
+    request: ReclaimIdleSessionsRequest,
+    metadata: import('@grpc/grpc-js').Metadata,
+    callback: (err: import('@grpc/grpc-js').ServiceError | null, response: ReclaimIdleSessionsResponse) => void
   ): void;
 }
 

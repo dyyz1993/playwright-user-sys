@@ -1,8 +1,10 @@
 import { logger } from '@shared/utils/logger.js';
+import { env } from './env.js';
 export type DbDriver = 'better-sqlite3' | 'node-sqlite';
 
 export function getSqliteClient(): string {
-  const driver = (process.env.DB_DRIVER as DbDriver) || 'better-sqlite3';
+  // 取值已由 env schema 校验为枚举，不再需要类型断言
+  const driver: DbDriver = env.DB_DRIVER;
 
   switch (driver) {
     case 'better-sqlite3':

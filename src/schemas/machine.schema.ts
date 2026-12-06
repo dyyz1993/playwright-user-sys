@@ -98,3 +98,18 @@ export const updateMachineInputSchema = z.object({
   status: z.enum(['online', 'offline', 'busy']).optional(),
   lastSeen: z.date().optional(),
 });
+
+// POST /api/machines/cleanup 的请求体：清理多少天没活动的离线机器
+export const cleanupMachinesRequestSchema = z.object({
+  daysThreshold: z
+    .number()
+    .int()
+    .min(1, 'daysThreshold 必须在 1-365 之间')
+    .max(365, 'daysThreshold 必须在 1-365 之间')
+    .default(30),
+});
+
+// DELETE /api/machines/:id 的请求体：接口不读任何字段，但以前声明的是"任意对象"，保持放行
+export const deleteMachineRequestSchema = z.object({}).passthrough();
+
+export type CleanupMachinesRequest = z.infer<typeof cleanupMachinesRequestSchema>;

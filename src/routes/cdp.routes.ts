@@ -5,13 +5,32 @@ import { createBrowserSession, releaseSession } from '../services/session.servic
 import { logger } from '@shared/utils/logger.js';
 import { UserStatus, SessionStatus } from '@shared/types/index.js';
 import { env } from '../config/env.js';
+import { getCapacityRetryAfterMs, toRetryAfterSeconds } from '../utils/response.js';
+import {
+  apiKeyHeaderSchema,
+  apiKeyQuerySchema,
+  apiKeySchema,
+  cdpSessionIdParamSchema,
+  hostHeaderSchema,
+} from '../schemas/cdp.schema.js';
 
-function getApiKey(request: FastifyRequest): string | null {
-  const queryKey = (request.query as Record<string, string>).apiKey;
-  if (queryKey) return queryKey;
-  const headerKey = request.headers['x-api-key'] as string;
-  if (headerKey) return headerKey;
-  return null;
+/** host 头不合法时使用的安全默认值（与原来的缺省值一致） */
+function defaultHost(): string {
+  return `localhost:${env.PORT || 3000}`;
+}
+
+/**
+ * 取 API Key：query 优先，其次 header。
+ * - 没传：返回 null（调用方回 401 "API Key required"）
+ * - 传了但不合法（空白 / 超过 256 字符）：返回 'invalid'（调用方回 400）
+ */
+function getApiKey(request: FastifyRequest): string | null | 'invalid' {
+  const query = apiKeyQuerySchema.safeParse(request.query);
+  const header = apiKeyHeaderSchema.safeParse(request.headers);
+  const rawKey =
+    query.success && query.data.apiKey ? query.data.apiKey : header.success ? header.data['x-api-key'] : undefined;
+  if (rawKey === undefined || rawKey === '') return null;
+  return apiKeySchema.safeParse(rawKey).success ? rawKey : 'invalid';
 }
 
 async function authenticateUser(apiKey: string) {
@@ -27,8 +46,17 @@ function buildWsUrl(request: FastifyRequest, sessionId: string, apiKey: string):
   if (env.PUBLIC_MACHINE_ENDPOINT) {
     return `ws://${env.PUBLIC_MACHINE_ENDPOINT}?sessionId=${sessionId}&apiKey=${apiKey}`;
   }
-  const host = request.headers.host || `localhost:${env.PORT || 3000}`;
+  const host = resolveHost(request.headers.host);
   return `ws://${host}/ws/connect?sessionId=${sessionId}&apiKey=${apiKey}`;
+}
+
+/**
+ * host 头会被原样拼进 webSocketDebuggerUrl 返回给客户端，只放行 host[:port] 字符集；
+ * 带换行 / 斜杠等非法字符时回退到安全默认值，不回显。
+ */
+function resolveHost(rawHost: string | undefined): string {
+  const parsed = hostHeaderSchema.safeParse(rawHost ?? '');
+  return parsed.success ? parsed.data : defaultHost();
 }
 
 const CDP_VERSION_RESPONSE = {
@@ -63,6 +91,12 @@ export default async function cdpRoutes(fastify: FastifyInstance): Promise<void>
     } catch (error: unknown) {
       const errMsg = error instanceof Error ? error.message : String(error);
       logger.error('CDP /json/version error:', error);
+      // 所有机器满员 / 都过载：暂时不可用，回 503 + Retry-After 而不是 500（issue #100）
+      const retryAfterMs = getCapacityRetryAfterMs(error);
+      if (retryAfterMs !== null) {
+        reply.header('Retry-After', toRetryAfterSeconds(retryAfterMs));
+        return reply.status(503).send({ error: errMsg });
+      }
       return reply.status(500).send({ error: errMsg });
     }
   };
@@ -73,6 +107,9 @@ export default async function cdpRoutes(fastify: FastifyInstance): Promise<void>
   async function listHandler(request: FastifyRequest, reply: FastifyReply) {
     try {
       const apiKey = getApiKey(request);
+      if (apiKey === 'invalid') {
+        return reply.status(400).send({ error: 'Invalid API Key' });
+      }
       if (!apiKey) {
         return reply.status(401).send([{ error: 'API Key required' }]);
       }
@@ -113,6 +150,9 @@ export default async function cdpRoutes(fastify: FastifyInstance): Promise<void>
   fastify.put('/json/new', async (request: FastifyRequest, reply: FastifyReply) => {
     try {
       const apiKey = getApiKey(request);
+      if (apiKey === 'invalid') {
+        return reply.status(400).send({ error: 'Invalid API Key' });
+      }
       if (!apiKey) {
         return reply.status(401).send({ error: 'API Key required' });
       }
@@ -135,6 +175,12 @@ export default async function cdpRoutes(fastify: FastifyInstance): Promise<void>
     } catch (error: unknown) {
       const errMsg = error instanceof Error ? error.message : String(error);
       logger.error('CDP /json/new error:', error);
+      // 所有机器满员 / 都过载：暂时不可用，回 503 + Retry-After 而不是 500（issue #100）
+      const retryAfterMs = getCapacityRetryAfterMs(error);
+      if (retryAfterMs !== null) {
+        reply.header('Retry-After', toRetryAfterSeconds(retryAfterMs));
+        return reply.status(503).send({ error: errMsg });
+      }
       return reply.status(500).send({ error: errMsg });
     }
   });
@@ -142,6 +188,9 @@ export default async function cdpRoutes(fastify: FastifyInstance): Promise<void>
   fastify.get('/json/close/:sessionId', async (request: FastifyRequest, reply: FastifyReply) => {
     try {
       const apiKey = getApiKey(request);
+      if (apiKey === 'invalid') {
+        return reply.status(400).send({ error: 'Invalid API Key' });
+      }
       if (!apiKey) {
         return reply.status(401).send({ error: 'API Key required' });
       }
@@ -151,7 +200,12 @@ export default async function cdpRoutes(fastify: FastifyInstance): Promise<void>
         return reply.status(401).send({ error: 'Invalid API Key' });
       }
 
-      const { sessionId } = request.params as { sessionId: string };
+      // 非法 sessionId 必然查不到：沿用原来的 404，不让它进数据库层
+      const parsed = cdpSessionIdParamSchema.safeParse(request.params);
+      if (!parsed.success) {
+        return reply.status(404).send({ error: 'Session not found' });
+      }
+      const { sessionId } = parsed.data;
 
       const session = await SessionModel.findById(sessionId);
       if (!session) {

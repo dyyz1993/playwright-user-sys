@@ -8,7 +8,15 @@
 import { describe, it, expect, beforeEach, beforeAll, vi } from 'vitest';
 import { db, initDatabase } from '../../../config/database.js';
 import { MachineModel } from '../../../models/machine.model.js';
+import { SessionModel } from '../../../models/session/index.js';
+import { UserModel } from '../../../models/user.model.js';
+import { hashPassword } from '../../../utils/auth.js';
+import { UserRole, UserStatus, SessionStatus } from '../../../shared/types/index.js';
 import { clearAllTables } from '../../helpers/database.js';
+
+vi.mock('../../../utils/webhook.js', () => ({
+  createWebhookEvent: vi.fn().mockResolvedValue(undefined),
+}));
 
 vi.mock('../../../services/machine-grpc/index.js', () => ({
   connectionManager: {
@@ -354,5 +362,56 @@ describe('MachineModel', () => {
     const count = await MachineModel.deleteOldMachines(cutoffDate);
 
     expect(count).toBeGreaterThanOrEqual(0);
+  });
+
+  // ========================================
+  // MM-18: 更新机器为离线不得触碰会话
+  // ========================================
+  it('update 传 status: offline 不会更新 sessions 表', async () => {
+    const user = await UserModel.create({
+      username: `offline_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+      password: await hashPassword('password123'),
+      role: UserRole.USER,
+      status: UserStatus.ACTIVE,
+      credits: 100,
+    });
+    if (!user) {
+      throw new Error('Failed to create test user');
+    }
+
+    await MachineModel.register({
+      id: 'machine-001',
+      hostname: 'test-host',
+      ip: '192.168.1.100',
+    });
+
+    // 三种会话：刚创建、已连接、早已断开的历史会话
+    const created = await SessionModel.create({ user_id: user.id, machine_id: 'machine-001', port: 30001 });
+    const connected = await SessionModel.create({ user_id: user.id, machine_id: 'machine-001', port: 30002 });
+    await SessionModel.markConnected(connected!.id);
+    const historical = await SessionModel.create({ user_id: user.id, machine_id: 'machine-001', port: 30003 });
+    await SessionModel.markDisconnected(historical!.id, 60);
+
+    const ids = [created!.id, connected!.id, historical!.id];
+    const snapshotRows = async () =>
+      db('sessions')
+        .whereIn('id', ids)
+        .orderBy('id', 'asc')
+        .select('*')
+        .then((rows) => rows.map((r) => ({ ...r })));
+
+    const before = await snapshotRows();
+
+    await MachineModel.update('machine-001', { status: 'offline' });
+
+    const machine = await MachineModel.findById('machine-001');
+    expect(machine!.status).toBe('offline');
+
+    // 会话行一字未改（含 updated_at）
+    const after = await snapshotRows();
+    expect(after).toEqual(before);
+    expect((await SessionModel.findById(created!.id))!.status).toBe(SessionStatus.CREATED);
+    expect((await SessionModel.findById(connected!.id))!.status).toBe(SessionStatus.CONNECTED);
+    expect((await SessionModel.findById(historical!.id))!.status).toBe(SessionStatus.DISCONNECTED);
   });
 });

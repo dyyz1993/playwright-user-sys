@@ -1,8 +1,16 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { zodToJsonSchema } from 'zod-to-json-schema';
+import { zodToRequestSchema } from '../../schemas/route-schema.js';
 import { z } from 'zod';
 import { errorResponseSchema, idParamSchema, numericIdParamSchema, timestampSchema } from '../../schemas/index.js';
-import { OperationLogQueryRoute, OperationLogStatsQueryRoute } from '@shared/types/routes.js';
+import {
+  userLogsQueryInputSchema,
+  userLogsQuerySchema,
+  operationLogListQueryInputSchema,
+  operationLogListQuerySchema,
+  operationLogStatsQueryInputSchema,
+  operationLogStatsQuerySchema,
+} from '../../schemas/admin-api.schema.js';
 import { createAuthenticate } from './authenticate.js';
 import { getSafeErrorMessage } from '../../utils/response.js';
 import { tryCatchWrapper } from '../../utils/try-catch-wrapper.js';
@@ -26,7 +34,8 @@ export async function adminApiOperationLogRoutes(fastify: FastifyInstance): Prom
     {
       onRequest: [authenticate],
       schema: {
-        params: zodToJsonSchema(idParamSchema),
+        params: zodToRequestSchema(idParamSchema),
+        querystring: zodToRequestSchema(userLogsQueryInputSchema),
         response: {
           200: zodToJsonSchema(
             z.object({
@@ -51,11 +60,11 @@ export async function adminApiOperationLogRoutes(fastify: FastifyInstance): Prom
     async (request: FastifyRequest, reply: FastifyReply) => {
       try {
         const { id: userId } = numericIdParamSchema.parse(request.params);
-        const query = request.query as { page?: string; limit?: string };
+        const query = userLogsQuerySchema.parse(request.query);
 
         const result = await AdminOpLogService.getUserOperationLogs(userId, {
-          page: query.page || '1',
-          limit: query.limit || '10',
+          page: String(query.page),
+          limit: String(query.limit),
         });
 
         return reply.send({
@@ -80,17 +89,7 @@ export async function adminApiOperationLogRoutes(fastify: FastifyInstance): Prom
     {
       onRequest: [authenticate],
       schema: {
-        querystring: {
-          type: 'object',
-          properties: {
-            page: { type: 'number', default: 1 },
-            limit: { type: 'number', default: 20 },
-            action: { type: 'string' },
-            startDate: { type: 'string' },
-            endDate: { type: 'string' },
-            dateRange: { type: 'string', enum: ['all', 'today', 'yesterday', 'week', 'month'] },
-          },
-        },
+        querystring: zodToRequestSchema(operationLogListQueryInputSchema),
         response: {
           200: zodToJsonSchema(
             z.object({
@@ -116,11 +115,12 @@ export async function adminApiOperationLogRoutes(fastify: FastifyInstance): Prom
         tags: ['admin'],
       },
     },
-    async (request: FastifyRequest<OperationLogQueryRoute>, reply: FastifyReply) => {
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      // 放在 try 外面：下面那个 catch 只处理认证失败，ZodError 要交给全局错误处理器回 400
+      const query = operationLogListQuerySchema.parse(request.query);
+
       try {
-        const query = request.query;
-        const page = Math.max(1, parseInt(query.page || '1', 10) || 1);
-        const limit = Math.min(100, Math.max(1, parseInt(query.limit || '20', 10) || 20));
+        const { page, limit } = query;
 
         const filters: Record<string, unknown> = {};
 
@@ -174,12 +174,7 @@ export async function adminApiOperationLogRoutes(fastify: FastifyInstance): Prom
     {
       onRequest: [authenticate],
       schema: {
-        querystring: {
-          type: 'object',
-          properties: {
-            dateRange: { type: 'string', enum: ['all', 'today', 'week', 'month'] },
-          },
-        },
+        querystring: zodToRequestSchema(operationLogStatsQueryInputSchema),
         response: {
           200: zodToJsonSchema(
             z.object({
@@ -197,8 +192,8 @@ export async function adminApiOperationLogRoutes(fastify: FastifyInstance): Prom
         tags: ['admin'],
       },
     },
-    tryCatchWrapper(async (request: FastifyRequest<OperationLogStatsQueryRoute>, reply: FastifyReply) => {
-      const query = request.query;
+    tryCatchWrapper(async (request: FastifyRequest, reply: FastifyReply) => {
+      const query = operationLogStatsQuerySchema.parse(request.query);
       const filters: Record<string, unknown> = {};
 
       if (query.dateRange && query.dateRange !== 'all') {

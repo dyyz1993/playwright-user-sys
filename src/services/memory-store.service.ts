@@ -78,6 +78,33 @@ class MemoryStoreService extends EventEmitter {
     }
   }
 
+  /**
+   * 收到心跳时立即刷新内存里的心跳时刻（以及心跳带来的纯内存指标）。
+   *
+   * 不查库、不发事件、不打日志：数据库再慢（或断连），内存里的 last_heartbeat 也是新的，
+   * checkMachineStatus 的心跳超时判断才不会把活着的机器误判为离线。
+   * 不像 updateMachineStatus 那样整条重建（会强制 online=true 并覆盖端口等字段），
+   * 也不改变 online 状态。机器不在内存里时不创建，返回 false。
+   */
+  touchMachineHeartbeat(
+    machineId: string,
+    metrics: { cpu_usage?: number; memory_usage?: number; disk_usage?: number; active_sessions?: number }
+  ): boolean {
+    const status = this.machineStore.get(machineId);
+    if (!status) {
+      return false;
+    }
+
+    status.last_heartbeat = new Date();
+    if (metrics.cpu_usage !== undefined) status.cpu_usage = metrics.cpu_usage;
+    if (metrics.memory_usage !== undefined) status.memory_usage = metrics.memory_usage;
+    if (metrics.disk_usage !== undefined) status.disk_space = metrics.disk_usage;
+    if (metrics.active_sessions !== undefined) status.active_sessions = metrics.active_sessions;
+
+    this.machineStore.set(machineId, status);
+    return true;
+  }
+
   markMachineOffline(machineId: string): void {
     const status = this.machineStore.get(machineId);
     if (status && status.online) {

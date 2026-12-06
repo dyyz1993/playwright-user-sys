@@ -8,6 +8,7 @@ vi.mock('../../../machine/browser.service.js', () => ({
     handleConnection: vi.fn(),
     handleDisconnection: vi.fn(),
     updateSessionActivity: vi.fn(),
+    updateActivity: vi.fn(),
     updateSessionConfig: vi.fn(),
     listBrowserTabs: vi.fn(),
     on: vi.fn(),

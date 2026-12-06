@@ -1,8 +1,14 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { zodToJsonSchema } from 'zod-to-json-schema';
+import { zodToRequestSchema } from '../schemas/route-schema.js';
 import { z } from 'zod';
 import { errorResponseSchema, idParamSchema, numericIdParamSchema } from '../schemas/index.js';
-import { UpdateMachineBodyRoute } from '@shared/types/routes.js';
+import {
+  updateMachineInputSchema,
+  updateMachineBodySchema,
+  machineIdListInputSchema,
+  batchHealthCheckBodySchema,
+} from '../schemas/admin-machine.schema.js';
 import { createAuthenticate } from './admin-api/authenticate.js';
 import * as AdminMachineService from '../services/admin-machine.service.js';
 import { tryCatchWrapper } from '../utils/try-catch-wrapper.js';
@@ -15,7 +21,7 @@ export default async function adminMachineApiRoutes(fastify: FastifyInstance): P
     {
       onRequest: [authenticate],
       schema: {
-        params: zodToJsonSchema(idParamSchema),
+        params: zodToRequestSchema(idParamSchema),
         response: {
           200: zodToJsonSchema(
             z.object({
@@ -64,17 +70,8 @@ export default async function adminMachineApiRoutes(fastify: FastifyInstance): P
     {
       onRequest: [authenticate],
       schema: {
-        params: zodToJsonSchema(idParamSchema),
-        body: {
-          type: 'object',
-          properties: {
-            hostname: { type: 'string' },
-            ip: { type: 'string' },
-            grpcPort: { type: 'number' },
-            proxyPort: { type: 'number' },
-            maxInstances: { type: 'number' },
-          },
-        },
+        params: zodToRequestSchema(idParamSchema),
+        body: zodToRequestSchema(updateMachineInputSchema),
         response: {
           200: zodToJsonSchema(
             z.object({
@@ -99,26 +96,13 @@ export default async function adminMachineApiRoutes(fastify: FastifyInstance): P
         tags: ['admin', 'machines'],
       },
     },
-    async (request: FastifyRequest<UpdateMachineBodyRoute>, reply: FastifyReply) => {
+    async (request: FastifyRequest, reply: FastifyReply) => {
       try {
         const adminId = request.user?.id;
         const { id: machineIdNum } = numericIdParamSchema.parse(request.params);
         const machineId = String(machineIdNum);
-        const body = request.body;
-
-        if (body.ip) {
-          const ipRegex = /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/;
-          if (!ipRegex.test(body.ip)) {
-            return reply.status(400).send({ success: false, error: '无效的 IP 地址格式' });
-          }
-        }
-
-        if (body.grpcPort !== undefined && (body.grpcPort < 1 || body.grpcPort > 65535)) {
-          return reply.status(400).send({ success: false, error: 'gRPC 端口必须在 1-65535 之间' });
-        }
-        if (body.proxyPort !== undefined && (body.proxyPort < 1 || body.proxyPort > 65535)) {
-          return reply.status(400).send({ success: false, error: '代理端口必须在 1-65535 之间' });
-        }
+        // 主机名 / IP / 端口 / 实例数的格式和范围都在 schema 里，文案沿用接口原来的 400 文案
+        const body = updateMachineBodySchema.parse(request.body);
 
         const updatedMachine = await AdminMachineService.updateMachineConfig(machineId, body, adminId || 0);
 
@@ -147,7 +131,7 @@ export default async function adminMachineApiRoutes(fastify: FastifyInstance): P
     {
       onRequest: [authenticate],
       schema: {
-        params: zodToJsonSchema(idParamSchema),
+        params: zodToRequestSchema(idParamSchema),
         response: {
           200: zodToJsonSchema(
             z.object({
@@ -193,13 +177,7 @@ export default async function adminMachineApiRoutes(fastify: FastifyInstance): P
     {
       onRequest: [authenticate],
       schema: {
-        body: {
-          type: 'object',
-          properties: {
-            machineIds: { type: 'array', items: { type: 'string' } },
-          },
-          required: ['machineIds'],
-        },
+        body: zodToRequestSchema(machineIdListInputSchema),
         response: {
           200: zodToJsonSchema(
             z.object({
@@ -226,13 +204,9 @@ export default async function adminMachineApiRoutes(fastify: FastifyInstance): P
       },
     },
     tryCatchWrapper(async (request: FastifyRequest, reply: FastifyReply) => {
-      const body = request.body as { machineIds: string[] };
+      const { machineIds } = batchHealthCheckBodySchema.parse(request.body);
 
-      if (!body.machineIds || !Array.isArray(body.machineIds) || body.machineIds.length === 0) {
-        return reply.status(400).send({ success: false, error: '请提供要检查的机器 ID 列表' });
-      }
-
-      const results = await AdminMachineService.batchHealthCheck(body.machineIds);
+      const results = await AdminMachineService.batchHealthCheck(machineIds);
 
       const healthy = results.filter((r) => r.status === 'healthy').length;
       const unhealthy = results.filter((r) => r.status === 'unhealthy').length;

@@ -9,6 +9,14 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { UserRole, SessionStatus } from '../../../shared/types/index.js';
 
+/** session.service / machine.model 在本文件里是全量 mock，拿不到真实的错误类；
+ * 管理端按「错误类名 + retryAfterMs」识别这类错误（见 utils/response.ts 的 getCapacityRetryAfterMs），
+ * 真实错误类的形状由 session.service / machine.model 自己的测试保证。
+ */
+function capacityError(name: string, message: string, retryAfterMs: number): Error {
+  return Object.assign(new Error(message), { name, retryAfterMs });
+}
+
 // Mock 所有依赖
 vi.mock('../../../models/session/index.js', () => ({
   SessionModel: {
@@ -46,23 +54,35 @@ vi.mock('../../../services/machine-grpc/index.js', () => ({
   },
 }));
 
-vi.mock('../../../utils/response.js', () => ({
-  sendSuccess: vi.fn((reply, _data, _message, _statusCode) => {
-    reply.status = vi.fn().mockReturnValue(reply);
-    reply.send = vi.fn().mockReturnValue(reply);
-    return reply;
-  }),
-  sendError: vi.fn((reply, _message, _statusCode) => {
-    reply.status = vi.fn().mockReturnValue(reply);
-    reply.send = vi.fn().mockReturnValue(reply);
-    return reply;
-  }),
-  sendCreated: vi.fn((reply, _data, _message) => {
-    reply.status = vi.fn().mockReturnValue(reply);
-    reply.send = vi.fn().mockReturnValue(reply);
-    return reply;
-  }),
-}));
+vi.mock('../../../utils/response.js', async (importOriginal) => {
+  // 容量类错误的识别用真实实现（按错误类名 + retryAfterMs）
+  const actual = await importOriginal<typeof import('../../../utils/response.js')>();
+  return {
+    getCapacityRetryAfterMs: actual.getCapacityRetryAfterMs,
+    sendSuccess: vi.fn((reply, _data, _message, _statusCode) => {
+      reply.status = vi.fn().mockReturnValue(reply);
+      reply.send = vi.fn().mockReturnValue(reply);
+      return reply;
+    }),
+    sendError,
+    sendCreated: vi.fn((reply, _data, _message) => {
+      reply.status = vi.fn().mockReturnValue(reply);
+      reply.send = vi.fn().mockReturnValue(reply);
+      return reply;
+    }),
+    // 和真实实现保持同样的行为：先写 Retry-After 头，再走 sendError(reply, message, 503)
+    sendServiceUnavailable: vi.fn((reply, message, retryAfterMs) => {
+      reply.header = vi.fn().mockReturnValue(reply);
+      reply.header('Retry-After', actual.toRetryAfterSeconds(retryAfterMs));
+      reply.status = vi.fn().mockReturnValue(reply);
+      reply.send = vi.fn().mockReturnValue(reply);
+      sendError(reply, message, 503);
+      return reply;
+    }),
+  };
+});
+
+const sendError = vi.hoisted(() => vi.fn());
 
 vi.mock('../../../utils/webhook.js', () => ({
   createWebhookEvent: vi.fn(),
@@ -166,6 +186,49 @@ describe('SessionController', () => {
     );
   });
 
+  // 已知坏样本：严格模式生效之前，调用方发的顶层 args 被静默丢弃（#65）；
+  // 严格模式生效后如果不收下它，这些调用方会从"参数没生效"变成直接 400
+  it('顶层 args 是 browserArgs 的别名：归一成 browserArgs 后再交给服务层', async () => {
+    vi.mocked(createBrowserSession).mockResolvedValue({
+      sessionId: 'session-123',
+      status: SessionStatus.CREATED,
+      browserWSEndpoint: 'ws://localhost:9222',
+      created_at: new Date(),
+    });
+
+    const { createSession } = await import('../../../controllers/session.controller.js');
+
+    const request = {
+      user: { id: 1, role: UserRole.USER },
+      body: { args: ['--site-per-process'] },
+      log: { info: vi.fn(), error: vi.fn() },
+    };
+    const reply = { code: vi.fn(), send: vi.fn() };
+
+    await createSession(request as unknown as Record<string, unknown>, reply as unknown as Record<string, unknown>);
+
+    expect(createBrowserSession).toHaveBeenCalledWith(1, { browserArgs: ['--site-per-process'] });
+    expect(sendError).not.toHaveBeenCalled();
+  });
+
+  it('args 和 browserArgs 同时传：400，不交给服务层', async () => {
+    const { createSession } = await import('../../../controllers/session.controller.js');
+    // mock 是跨用例复用的同一个 spy，先清掉前面用例留下的调用记录
+    vi.mocked(createBrowserSession).mockClear();
+
+    const request = {
+      user: { id: 1, role: UserRole.USER },
+      body: { args: ['--mute-audio'], browserArgs: ['--site-per-process'] },
+      log: { info: vi.fn(), error: vi.fn() },
+    };
+    const reply = { code: vi.fn(), send: vi.fn() };
+
+    await createSession(request as unknown as Record<string, unknown>, reply as unknown as Record<string, unknown>);
+
+    expect(createBrowserSession).not.toHaveBeenCalled();
+    expect(sendError).toHaveBeenCalledWith(reply, '无效的请求数据: browserArgs: args 和 browserArgs 只能传一个', 400);
+  });
+
   // ========================================
   // SESS-02: 创建会话-未认证
   // ========================================
@@ -219,6 +282,80 @@ describe('SessionController', () => {
     await createSession(request as unknown as Record<string, unknown>, reply as unknown as Record<string, unknown>);
 
     expect(sendError).toHaveBeenCalledWith(reply, '点数不足，请联系管理员充值', 402);
+  });
+
+  // ========================================
+  // SESS-03b: 创建会话-所有机器都在启动失败熔断冷却
+  // ========================================
+  it('所有机器都在熔断冷却时创建会话应该回 503 并带上可重试时间', async () => {
+    vi.mocked(createBrowserSession).mockRejectedValue(new Error('所有机器都在启动失败熔断冷却中，约 12 秒后重试'));
+
+    const { createSession } = await import('../../../controllers/session.controller.js');
+
+    const request = {
+      user: {
+        id: 1,
+        role: UserRole.USER,
+      },
+      body: {},
+      log: {
+        info: vi.fn(),
+        error: vi.fn(),
+      },
+    };
+
+    const reply = {
+      code: vi.fn(),
+      send: vi.fn(),
+    };
+
+    await createSession(request as unknown as Record<string, unknown>, reply as unknown as Record<string, unknown>);
+
+    expect(sendError).toHaveBeenCalledWith(reply, '所有机器都在启动失败熔断冷却中，约 12 秒后重试', 503);
+    // 只有文案、没有结构化重试时间：按默认 30 秒回
+    expect(reply.header).toHaveBeenCalledWith('Retry-After', '30');
+  });
+
+  /** 三种「暂时不可用」都要回 503 + Retry-After（秒，向上取整） */
+  async function createAndCatch(error: Error) {
+    vi.mocked(createBrowserSession).mockRejectedValue(error);
+
+    const { createSession } = await import('../../../controllers/session.controller.js');
+    const reply = { code: vi.fn(), send: vi.fn() };
+    const request = {
+      user: { id: 1, role: UserRole.USER },
+      body: {},
+      log: { info: vi.fn(), error: vi.fn() },
+    };
+
+    await createSession(request as unknown as Record<string, unknown>, reply as unknown as Record<string, unknown>);
+
+    return reply;
+  }
+
+  it('所有机器并发已满（NoCapacityError）时回 503 + Retry-After: 30', async () => {
+    const reply = await createAndCatch(capacityError('NoCapacityError', '所有机器并发已满，请稍后再试', 30000));
+
+    expect(sendError).toHaveBeenCalledWith(reply, '所有机器并发已满，请稍后再试', 503);
+    expect(reply.header).toHaveBeenCalledWith('Retry-After', '30');
+  });
+
+  it('所有候选机器都过载（AllMachinesOverloadedError）时回 503 + Retry-After: 30', async () => {
+    const reply = await createAndCatch(
+      capacityError('AllMachinesOverloadedError', '所有 1 台有容量的机器都过载', 30000)
+    );
+
+    expect(sendError).toHaveBeenCalledWith(reply, expect.stringContaining('都过载'), 503);
+    expect(reply.header).toHaveBeenCalledWith('Retry-After', '30');
+  });
+
+  it('AllMachinesTrippedError 实例按它自己的 retryAfterMs 回 Retry-After（向上取整）', async () => {
+    const reply = await createAndCatch(
+      capacityError('AllMachinesTrippedError', '所有机器都在启动失败熔断冷却中，约 13 秒后重试', 12001)
+    );
+
+    expect(sendError).toHaveBeenCalledWith(reply, expect.stringContaining('约 13 秒后重试'), 503);
+    expect(reply.header).toHaveBeenCalledWith('Retry-After', '13');
   });
 
   // ========================================
@@ -418,6 +555,8 @@ describe('SessionController', () => {
       creditsUsed: 2,
       alreadyDisconnected: true,
     });
+    vi.mocked(connectionManager.closeBrowser).mockClear();
+    vi.mocked(createWebhookEvent).mockClear();
 
     const { releaseSession } = await import('../../../controllers/session.controller.js');
 
@@ -442,6 +581,8 @@ describe('SessionController', () => {
 
     await releaseSession(request as unknown as Record<string, unknown>, reply as unknown as Record<string, unknown>);
 
+    expect(connectionManager.closeBrowser).toHaveBeenCalledWith('machine-1', 'session-123');
+    expect(createWebhookEvent).not.toHaveBeenCalled();
     expect(sendSuccess).toHaveBeenCalledWith(
       reply,
       {
@@ -609,7 +750,13 @@ describe('SessionController', () => {
 
     await getUserSessions(request as unknown as Record<string, unknown>, reply as unknown as Record<string, unknown>);
 
-    expect(SessionModel.findByUserId).toHaveBeenCalledWith(1, { page: '1', limit: '10' });
+    // query 先过 sessionListQuerySchema：值合法则原样下传，另带上 schema 给出的默认排序
+    expect(SessionModel.findByUserId).toHaveBeenCalledWith(1, {
+      page: '1',
+      limit: '10',
+      sort: 'created_at',
+      order: 'desc',
+    });
     expect(sendSuccess).toHaveBeenLastCalledWith(reply, {
       ...mockSessions,
       items: mockSessions.items.map((item: Record<string, unknown>) => ({
@@ -672,7 +819,7 @@ describe('SessionController', () => {
 
     await getAllSessions(request as unknown as Record<string, unknown>, reply as unknown as Record<string, unknown>);
 
-    expect(SessionModel.findAll).toHaveBeenCalledWith({ page: '1', limit: '10' });
+    expect(SessionModel.findAll).toHaveBeenCalledWith({ page: '1', limit: '10', sort: 'created_at', order: 'desc' });
     expect(sendSuccess).toHaveBeenLastCalledWith(reply, {
       ...mockSessions,
       items: mockSessions.items.map((item: Record<string, unknown>) => ({

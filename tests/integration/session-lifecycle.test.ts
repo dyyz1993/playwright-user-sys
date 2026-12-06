@@ -17,6 +17,9 @@
  * INT-LIFECYCLE-013: 活跃会话监控
  * INT-LIFECYCLE-014: 会话详情
  * INT-LIFECYCLE-015: 会话清理
+ * INT-LIFECYCLE-016: 机器离线时的会话结算（issue #69）
+ * INT-LIFECYCLE-017: 创建后从未接入的会话超时结算
+ * INT-LIFECYCLE-018: 机器上报 closed + reason（空闲被回收）按过期结算，带原因且只结算一次
  */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
@@ -62,6 +65,14 @@ describe('会话生命周期集成测试', () => {
     // 初始化数据库连接和迁移
     await initDatabase();
     await runMigrations();
+
+    // 全局初始化（src/tests/globalSetup.ts）先用 migrations/ 下的 knex 迁移建表，那版 webhook_events
+    // 没有 user_id / delivered / attempts / last_attempt / error；这里对齐成运行时的结构
+    // （src/models/migrations.ts，管理端启动时走的就是它）。INT-LIFECYCLE-018 会真的写一条事件
+    if (!(await db.schema.hasColumn('webhook_events', 'attempts'))) {
+      await db.schema.dropTable('webhook_events');
+      await runMigrations();
+    }
 
     // 清理数据库
     await clearTables('sessions', 'users', 'machines');
@@ -447,6 +458,7 @@ describe('会话生命周期集成测试', () => {
 
   /**
    * INT-LIFECYCLE-015: 会话清理
+   * INT-LIFECYCLE-016: 机器离线时的会话结算（issue #69）
    * 测试能够清理超时会话
    */
   it('INT-LIFECYCLE-015: 应该能清理超时会话', { timeout: 70000 }, async () => {
@@ -471,5 +483,223 @@ describe('会话生命周期集成测试', () => {
     // 验证会话已被标记为过期
     const expiredSession = await SessionModel.findById(session!.id);
     expect(expiredSession).toHaveProperty('status', SessionStatus.EXPIRED);
+  });
+
+  /**
+   * INT-LIFECYCLE-016: 机器离线时的会话结算
+   * 活跃会话（created / connected）被结算为 error 且写入 end_time，
+   * 早已结束的历史会话一字未改，用户点数只按差额扣一次
+   */
+  it('INT-LIFECYCLE-016: 机器离线应只结算活跃会话且只扣一次点', async () => {
+    const offlineModule = await import('../../src/services/machine-offline.service.js');
+    const handleMachineOfflineSessions = offlineModule.handleMachineOfflineSessions;
+    const REASON = '机器离线：集成测试';
+
+    const created = await SessionModel.create({
+      user_id: testUser.id,
+      machine_id: testMachine.id,
+      port: await getFreePort(),
+    });
+    const connected = await SessionModel.create({
+      user_id: testUser.id,
+      machine_id: testMachine.id,
+      port: await getFreePort(),
+    });
+    await SessionModel.markConnected(connected!.id);
+    // 早已 error 的历史会话
+    const historical = await SessionModel.create({
+      user_id: testUser.id,
+      machine_id: testMachine.id,
+      port: await getFreePort(),
+    });
+    await SessionModel.markError(historical!.id, 60);
+
+    // 把两条活跃会话的开始时间拨到过去，保证有时长和点数可结算
+    const past = new Date(Date.now() - 120000);
+    await db('sessions').whereIn('id', [created!.id, connected!.id]).update({ start_time: past });
+
+    const historyBefore = await db('sessions').where({ id: historical!.id }).first();
+    const creditsBefore = Number((await db('users').where({ id: testUser.id }).first()).credits);
+    const lastHistoryId = (await db('credit_history').max('id as maxId').first()).maxId || 0;
+
+    const count = await handleMachineOfflineSessions(testMachine.id, REASON, { force: true });
+
+    expect(count).toBe(2);
+
+    for (const id of [created!.id, connected!.id]) {
+      const row = await db('sessions').where({ id }).first();
+      expect(row.status).toBe(SessionStatus.ERROR);
+      expect(row.error_message).toBe(REASON);
+      expect(row.end_time).toBeTruthy();
+      expect(row.disconnected_at).toBeNull();
+      expect(Number(row.credits_used)).toBeGreaterThanOrEqual(1);
+    }
+
+    // 历史会话一字未改
+    const historyAfter = await db('sessions').where({ id: historical!.id }).first();
+    expect(historyAfter).toEqual(historyBefore);
+
+    // 点数 = 扣除两条会话的 credits_used 之和，且 credit_history 恰好新增两条
+    const settledRows = await db('sessions').whereIn('id', [created!.id, connected!.id]);
+    const expectedDeducted = settledRows.reduce(
+      (sum: number, r: { credits_used: number | string }) => sum + Number(r.credits_used),
+      0
+    );
+    const creditsAfter = Number((await db('users').where({ id: testUser.id }).first()).credits);
+    expect(creditsBefore - creditsAfter).toBe(expectedDeducted);
+
+    const newHistory = await db('credit_history').where('id', '>', lastHistoryId);
+    expect(newHistory.length).toBe(2);
+
+    // 幂等：再次触发没有新的结算、没有新的扣点
+    expect(await handleMachineOfflineSessions(testMachine.id, REASON, { force: true })).toBe(0);
+    expect(Number((await db('users').where({ id: testUser.id }).first()).credits)).toBe(creditsAfter);
+    expect((await db('credit_history').where('id', '>', lastHistoryId)).length).toBe(2);
+  });
+
+  /**
+   * INT-LIFECYCLE-017: 创建后从未接入的会话超时结算
+   * expireUnconnectedSessions 把超龄的 created 会话结算为 expired，且只结算一次
+   */
+  it('INT-LIFECYCLE-017: 创建后从未接入的会话超时后应被结算为 expired 且只结算一次', async () => {
+    const sessionModule = await import('../../src/models/session/index.js');
+    const timeoutModule = await import('../../src/services/session-timeout.service.js');
+    const typesModule = await import('../../src/shared/types/index.js');
+    const SessionStatusTyped = typesModule.SessionStatus;
+
+    // 前面的用例留下了一些 created 状态的会话。本用例是最后一个，直接把它们标成已完成（不走结算、不扣点），
+    // 这样巡检只会命中下面这一条，断言不受本文件跑了多久影响
+    await db('sessions')
+      .where({ user_id: testUser.id, status: SessionStatusTyped.CREATED })
+      .update({ status: SessionStatusTyped.COMPLETED, updated_at: new Date() });
+
+    const session = await SessionModel.create({
+      user_id: testUser.id,
+      machine_id: testMachine.id,
+      port: await getFreePort(),
+    });
+    // 手动把创建时间和开始时间一起挪到过去（模拟从未接入的超时会话）。
+    // 只挪 created_at 不行：结算时长按 start_time 算，start_time 还是「刚刚」时只有零点几秒；
+    // 而 MySQL 存 datetime 会四舍五入到秒，start_time 甚至可能比结算时刻还晚，时长和点数都会被算成 0
+    const pastTime = new Date(Date.now() - 20 * 1000); // 20 秒前
+    await db('sessions').where({ id: session!.id }).update({ created_at: pastTime, start_time: pastTime });
+
+    // 先把查询执行完再取 length（查询构造器上没有 length）
+    const countHistory = async () => (await db('credit_history').where({ user_id: testUser.id })).length;
+
+    // 超时阈值显式传 15 秒：会话只回拨 20 秒，心跳对账（3 分钟宽限）和后台巡检（默认 5 分钟）都碰不到它，
+    // 结果不受正在运行的定时器影响
+    const expiredCount = await timeoutModule.expireUnconnectedSessions({ timeoutMs: 15000 });
+
+    expect(expiredCount).toBe(1);
+
+    const expiredSession = await sessionModule.SessionModel.findById(session!.id);
+    expect(expiredSession?.status).toBe(SessionStatusTyped.EXPIRED);
+    expect(expiredSession?.end_time).toBeTruthy();
+    // 时长按开始时间算（库里只精确到秒），20 秒的会话收 1 点
+    expect(expiredSession?.duration).toBeGreaterThanOrEqual(19);
+    expect(expiredSession?.duration).toBeLessThanOrEqual(22);
+    expect(expiredSession?.credits_used).toBe(1);
+    // 点数监控（每 5 秒）可能刚好先按墙钟记过这 1 点：那时结算不再重复扣，也就没有新的流水。
+    // 这里只保证「只结算一次」，不依赖流水一定新增一行
+    const historyAfterFirst = await countHistory();
+
+    // 只结算一次：再次巡检不再命中，结束时间与积分流水都不变
+    const expiredAgain = await timeoutModule.expireUnconnectedSessions({ timeoutMs: 15000 });
+    expect(expiredAgain).toBe(0);
+
+    const settledSession = await sessionModule.SessionModel.findById(session!.id);
+    expect(settledSession?.status).toBe(SessionStatusTyped.EXPIRED);
+    expect(settledSession?.end_time).toEqual(expiredSession?.end_time);
+    expect(await countHistory()).toBe(historyAfterFirst);
+  });
+
+  /**
+   * INT-LIFECYCLE-018: 机器上报 closed + reason=idle_timeout（issue #100 / #101）
+   * 空闲被回收的会话按过期结算：状态 expired、error_message 是原因、instance_count 只递减一次、
+   * 只发一条 session.expired 且带 reason；重复上报不重复扣费、不重复发事件。
+   * 用真实的 MySQL + 真实的 SessionModel / settleExpiredSession（handleSessionStatus 的 closed 分支走的就是它）
+   */
+  it('INT-LIFECYCLE-018: 机器上报 closed + reason=idle_timeout 时按过期结算，带原因且只结算一次', async () => {
+    const timeoutModule = await import('../../src/services/session-timeout.service.js');
+    const typesModule = await import('../../src/shared/types/index.js');
+    const SessionStatusTyped = typesModule.SessionStatus;
+    const REASON = 'idle_timeout';
+
+    // 前面的用例留下了 created / completed 的会话行：这里只按会话 id 断言，不受它们影响
+    const session = await SessionModel.create({
+      user_id: testUser.id,
+      machine_id: testMachine.id,
+      port: await getFreePort(),
+    });
+    await SessionModel.markConnected(session!.id);
+    // 开始时间拨到 20 秒前：结算按 start_time 算墙钟时长（MySQL 的 datetime 四舍五入到秒，断言留 ±2 秒余量）
+    const pastTime = new Date(Date.now() - 20 * 1000);
+    await db('sessions').where({ id: session!.id }).update({ start_time: pastTime });
+    await db('machines').where({ id: testMachine.id }).update({ instance_count: 1 });
+
+    const userBefore = await db('users').where({ id: testUser.id }).first();
+    const originalWebhookUrl = userBefore.webhook_url;
+    // webhook 事件只对配置了 webhook_url 的用户创建
+    await db('users').where({ id: testUser.id }).update({ webhook_url: 'http://127.0.0.1:9/webhook' });
+
+    const sessionEvents = async () => {
+      const rows = await db('webhook_events')
+        .where({ user_id: testUser.id, event_type: 'session.expired' })
+        .orderBy('id', 'asc');
+      return rows.filter((row: { payload: unknown }) => JSON.stringify(row.payload).includes(session!.id));
+    };
+    const countHistory = async () => (await db('credit_history').where({ user_id: testUser.id })).length;
+
+    try {
+      // 机器端已自行关闭浏览器：notifyMachine=false；duration 传 0 = 按 start_time 算
+      const settled = await timeoutModule.settleExpiredSession(
+        { id: session!.id, user_id: testUser.id, machine_id: testMachine.id },
+        { duration: 0, notifyMachine: false, reason: REASON }
+      );
+
+      expect(settled).toBe(true);
+
+      const row = await db('sessions').where({ id: session!.id }).first();
+      expect(row.status).toBe(SessionStatusTyped.EXPIRED);
+      expect(row.error_message).toBe(REASON);
+      expect(row.end_time).toBeTruthy();
+      expect(Number(row.duration)).toBeGreaterThanOrEqual(18);
+      expect(Number(row.duration)).toBeLessThanOrEqual(22);
+      expect(Number(row.credits_used)).toBe(1);
+
+      // instance_count 只递减一次
+      const machine = await db('machines').where({ id: testMachine.id }).first();
+      expect(Number(machine.instance_count)).toBe(0);
+
+      // 只发一条 session.expired，且带 reason
+      const events = await sessionEvents();
+      expect(events).toHaveLength(1);
+      const payload = typeof events[0].payload === 'string' ? JSON.parse(events[0].payload) : events[0].payload;
+      expect(payload).toMatchObject({ session_id: session!.id, duration: Number(row.duration), reason: REASON });
+
+      const creditsAfterFirst = Number((await db('users').where({ id: testUser.id }).first()).credits);
+      const historyAfterFirst = await countHistory();
+
+      // 机器端的流消息和回收 RPC 响应可能各上报一次：重复上报不重复扣费、不重复发事件
+      const settledAgain = await timeoutModule.settleExpiredSession(
+        { id: session!.id, user_id: testUser.id, machine_id: testMachine.id },
+        { duration: 0, notifyMachine: false, reason: 'resource_pressure' }
+      );
+
+      expect(settledAgain).toBe(false);
+      const rowAgain = await db('sessions').where({ id: session!.id }).first();
+      expect(rowAgain.status).toBe(SessionStatusTyped.EXPIRED);
+      expect(rowAgain.error_message).toBe(REASON);
+      expect(rowAgain.end_time).toEqual(row.end_time);
+      expect(Number((await db('machines').where({ id: testMachine.id }).first()).instance_count)).toBe(0);
+      expect(Number((await db('users').where({ id: testUser.id }).first()).credits)).toBe(creditsAfterFirst);
+      expect(await countHistory()).toBe(historyAfterFirst);
+      expect(await sessionEvents()).toHaveLength(1);
+    } finally {
+      await db('users')
+        .where({ id: testUser.id })
+        .update({ webhook_url: originalWebhookUrl ?? null });
+    }
   });
 });

@@ -7,6 +7,7 @@ import plugins from '../plugins/index.js';
 import { logger } from '@shared/utils/logger.js';
 import { createFastifyLoggerConfig } from '@shared/utils/pino-config.js';
 import { NativeWebSocketProxyService } from '../services/native-websocket-proxy.service.js';
+import { ajvOptions } from '../plugins/ajv-options.js';
 
 /**
  * 重置所有机器状态
@@ -32,6 +33,7 @@ export async function buildManager(): Promise<FastifyInstance> {
   const app = Fastify({
     bodyLimit: 1048576,
     logger: createFastifyLoggerConfig(),
+    ajv: ajvOptions,
   });
 
   // 在注册任何路由之前，初始化原生WebSocket代理服务
@@ -80,22 +82,28 @@ export async function startManager() {
     await memoryStore.loadInitialData();
     logger.info('内存存储服务已初始化');
 
-    // 启动 gRPC 服务器
+    // 启动 gRPC 服务器（端口已在 env schema 里校验为 1..65535 的整数）
     const { startGrpcServer } = await import('../services/machine-grpc/index.js');
-    const grpcPort = parseInt(env.GRPC_PORT + '' || '50051', 10);
-    startGrpcServer(grpcPort);
+    startGrpcServer(env.GRPC_PORT);
 
     // 注意: 代理服务已移除，使用 SLB 或直接连接机器替代
 
     // 启动机器监控服务
     const { startMachineMonitor } = await import('../services/machine-monitor.service.js');
-    const monitorInterval = parseInt(env.MACHINE_MONITOR_INTERVAL + '' || '30000', 10);
-    const machineMonitorTimer = await startMachineMonitor(monitorInterval);
+    const machineMonitorTimer = await startMachineMonitor(env.MACHINE_MONITOR_INTERVAL);
 
     // 启动点数监控服务
     const { startCreditsMonitor } = await import('../services/credits-monitor.service.js');
     const creditsMonitorTimer = startCreditsMonitor(5000);
     logger.info('✅ 点数监控服务已启动，检查间隔: 5秒');
+
+    // 启动会话接入超时监控（结算创建后从未接入的会话）
+    const { startSessionTimeoutMonitor } = await import('../services/session-timeout.service.js');
+    const sessionTimeoutTimer = startSessionTimeoutMonitor(30000);
+
+    // 启动 webhook 投递器（间隔为 0 时返回 null，等于关闭）
+    const { startWebhookDelivery } = await import('../services/webhook-delivery.service.js');
+    const webhookDeliveryTimer = startWebhookDelivery(env.WEBHOOK_DELIVERY_INTERVAL_MS);
 
     // 启动临时文件定时清理（每6小时）
     const tempCleanupInterval = setInterval(
@@ -141,6 +149,11 @@ export async function startManager() {
       const { stopCreditsMonitor } = await import('../services/credits-monitor.service.js');
       stopCreditsMonitor(creditsMonitorTimer);
 
+      const { stopWebhookDelivery } = await import('../services/webhook-delivery.service.js');
+      stopWebhookDelivery(webhookDeliveryTimer);
+
+      clearInterval(sessionTimeoutTimer);
+
       clearInterval(tempCleanupInterval);
       clearInterval(sharedCleanupInterval);
     });
@@ -149,7 +162,7 @@ export async function startManager() {
     await fastify.listen({ port: env.PORT, host: '0.0.0.0' });
 
     logger.info(`✅ HTTP 服务器已启动: http://${env.HOST}:${env.PORT}`);
-    logger.info(`✅ gRPC 服务器已启动: ${env.HOST}:${grpcPort}`);
+    logger.info(`✅ gRPC 服务器已启动: ${env.HOST}:${env.GRPC_PORT}`);
     logger.info(`📚 API 文档: http://${env.HOST}:${env.PORT}/docs`);
   } catch (error: unknown) {
     logger.error('❌ 启动服务器失败:', error);

@@ -5,6 +5,14 @@ import type { Session } from './types.js';
 import { crudMethods } from './session-crud.model.js';
 import { calculateCreditsUsed } from '../../shared/utils/credits-calculator.js';
 
+/** 会话终态：进入后不再重复结算 / 扣费 / 递减机器实例计数 */
+const TERMINAL_SESSION_STATUSES: SessionStatus[] = [
+  SessionStatus.DISCONNECTED,
+  SessionStatus.ERROR,
+  SessionStatus.EXPIRED,
+  SessionStatus.COMPLETED,
+];
+
 export const statusMethods = {
   async markMachineSessionsAsDisconnected(machineId: string): Promise<number> {
     logger.info(`数据库层面：标记机器 ${machineId} 的所有活跃会话为 DISCONNECTED`);
@@ -33,13 +41,29 @@ export const statusMethods = {
     return crudMethods.findById(id);
   },
 
-  async markDisconnected(id: string, duration: number): Promise<Session | null> {
+  /**
+   * 结算会话并写入终态。
+   *
+   * - 不传 options：最终状态为 DISCONNECTED（行为与之前完全一致）。
+   * - 传 `{ status: SessionStatus.ERROR }`：最终状态为 ERROR，记录 error_message，不写 disconnected_at；
+   *   用于机器离线等异常结束的场景；终态守卫、时长计算、差额扣点、点数不足扣到 0、
+   *   credit_history、instance_count 递减都不变。
+   */
+  async markDisconnected(
+    id: string,
+    duration: number,
+    options?: { status?: SessionStatus.DISCONNECTED | SessionStatus.ERROR; error?: string }
+  ): Promise<Session | null> {
     const { logger } = await import('@shared/utils/logger.js');
+
+    const finalStatus = options?.status === SessionStatus.ERROR ? SessionStatus.ERROR : SessionStatus.DISCONNECTED;
+    const isError = finalStatus === SessionStatus.ERROR;
+    const actionLabel = isError ? '标记会话为错误' : '标记会话已断开';
 
     await db.transaction(async (trx) => {
       const session = await trx('sessions').where({ id }).first();
       if (!session) {
-        logger.error(`标记会话已断开失败: 会话不存在 (${id})`);
+        logger.error(`${actionLabel}失败: 会话不存在 (${id})`);
         return;
       }
 
@@ -70,13 +94,27 @@ export const statusMethods = {
         logger.warn(`持续时间为负数，重置为0 (${id})`);
       }
 
+      // 已记录的消耗只增不减：点数监控按会话墙钟把 duration / credits_used 记在会话行上，
+      // 而客户端断开时机器上报的是"客户端累计附着时长"，通常更短。以前直接覆盖会把值改小，
+      // 客户端在保活期内重连后监控按墙钟把差额再扣一遍，同一段时间收两次钱
+      const recordedDuration = session.duration || 0;
+      if (recordedDuration > finalDuration) {
+        logger.info(`保留已记录的较长持续时间 (${id}): 已记录 ${recordedDuration}秒 > 本次 ${finalDuration}秒`);
+        finalDuration = recordedDuration;
+      }
+
       const creditsUsed = calculateCreditsUsed(finalDuration);
 
       logger.info(
-        `标记会话已断开 (${id}): 持续时间=${finalDuration}秒, 消耗点数=${creditsUsed}点, 初始消耗=${initialCreditsUsed}点`
+        `${actionLabel} (${id}): 持续时间=${finalDuration}秒, 消耗点数=${creditsUsed}点, 初始消耗=${initialCreditsUsed}点` +
+          (isError ? `, 原因=${options?.error ?? '未提供'}` : '')
       );
 
       try {
+        // 与之前一致：不写 disconnected_at；异常结束时额外记录 error_message
+        const statusFields: Record<string, unknown> =
+          isError && options?.error !== undefined ? { error_message: options.error } : {};
+
         const updateResult = await trx('sessions')
           .where({ id })
           .whereNotIn('status', [
@@ -86,11 +124,12 @@ export const statusMethods = {
             SessionStatus.COMPLETED,
           ])
           .update({
-            status: SessionStatus.DISCONNECTED,
+            status: finalStatus,
             end_time: new Date(),
             duration: finalDuration,
             credits_used: creditsUsed,
             updated_at: new Date(),
+            ...statusFields,
           });
 
         const rowsAffected = Array.isArray(updateResult) ? updateResult[0] : updateResult;
@@ -139,7 +178,9 @@ export const statusMethods = {
                 amount: creditsToDeduct,
                 action: 'use',
                 balance_after: balanceAfter,
-                description: `Session usage: ${id.substring(0, 8)}... (${finalDuration}s)`,
+                description: isError
+                  ? `Session ended with error: ${id.substring(0, 8)}... (${finalDuration}s) - ${options?.error ?? 'unknown'}`
+                  : `Session usage: ${id.substring(0, 8)}... (${finalDuration}s)`,
                 metadata: { session_id: id, duration: finalDuration },
               },
               trx
@@ -153,7 +194,7 @@ export const statusMethods = {
           logger.info(`无需额外扣费 (${id}), credits_used 未增加`);
         }
       } catch (error: unknown) {
-        logger.error(`标记会话已断开失败 (${id}):`, error);
+        logger.error(`${actionLabel}失败 (${id}):`, error);
         throw error;
       }
     });
@@ -161,7 +202,32 @@ export const statusMethods = {
     return crudMethods.findById(id);
   },
 
-  async markExpired(id: string, duration: number): Promise<Session | null> {
+  /**
+   * 会话刚被按「客户端断开」结算（disconnected），随后机器端报告它其实是被回收的（closed + 回收原因）：
+   * 机器端回收时会关浏览器，客户端连接会先断，disconnected 可能先到一步（端到端实测）。
+   * 这里只把结果改成「已过期 + 原因」，计费、时长、机器实例计数都保持断开结算时的值（那一步已经做过）。
+   * 只对 status = disconnected 的行生效：返回更新后的会话；已被别的流程改走或不存在时返回 null。
+   */
+  async markReclaimedAfterDisconnect(id: string, reason: string): Promise<Session | null> {
+    const updateResult = await db('sessions')
+      .where({ id, status: SessionStatus.DISCONNECTED })
+      .update({ status: SessionStatus.EXPIRED, error_message: reason, updated_at: new Date() });
+
+    const rowsAffected = Array.isArray(updateResult) ? updateResult[0] : updateResult;
+    return rowsAffected > 0 ? crudMethods.findById(id) : null;
+  },
+
+  /**
+   * 把会话结算为 expired（事务内改状态、递减机器实例计数、按差额扣点）。
+   *
+   * 返回结算后的会话；**这次没有真的结算时返回 null**（会话不存在、已是终态、或被别的流程抢先一步）。
+   * 调用方要靠它决定发不发事件：不能改成「读回来是 expired 就算结算过」——重复上报时读到的
+   * 是上一次结算的结果，那样同一个会话的事件会发两遍（提前回收的流消息和 RPC 响应各上报一次）。
+   *
+   * @param reason 过期原因（如 resource_pressure / connect_timeout）。传了才写 error_message，
+   *   给用户 / 管理员看「为什么过期」；不传时行为与之前完全一致
+   */
+  async markExpired(id: string, duration: number, reason?: string): Promise<Session | null> {
     const { logger } = await import('@shared/utils/logger.js');
 
     const session = await crudMethods.findById(id);
@@ -196,22 +262,108 @@ export const statusMethods = {
       `标记会话已过期 (${id}): 持续时间=${finalDuration}秒, 消耗点数=${creditsUsed}点, 初始消耗=${previousCreditsUsed}点`
     );
 
-    // 使用事务确保状态更新和积分扣减的原子性
-    await db.transaction(async (trx) => {
-      await trx('sessions').where({ id }).update({
-        status: SessionStatus.EXPIRED,
-        end_time: new Date(),
-        duration: finalDuration,
-        credits_used: creditsUsed,
-        updated_at: new Date(),
-      });
+    // 使用事务确保状态更新和积分扣减的原子性。
+    // 事务的返回值 = 这次有没有真的结算：守卫拦下或一行没改都算没有，外层据此返回 null
+    const settled = await db.transaction(async (trx) => {
+      const current = await trx('sessions').where({ id }).first();
+      if (!current) {
+        logger.error(`标记会话已过期失败: 会话不存在 (${id})`);
+        return false;
+      }
 
-      if (creditsUsed > previousCreditsUsed) {
-        const creditsToDeduct = creditsUsed - previousCreditsUsed;
-        const { UserModel } = await import('../user.model.js');
-        await UserModel.deductCredits(session.user_id, creditsToDeduct, trx);
+      // 终态守卫：已是终态的会话不重复结算、不重复扣费
+      if (TERMINAL_SESSION_STATUSES.includes(current.status)) {
+        logger.info(`会话已是终态 (${current.status})，跳过过期结算 (${id})`);
+        return false;
+      }
+
+      try {
+        const updateResult = await trx('sessions')
+          .where({ id })
+          .whereNotIn('status', TERMINAL_SESSION_STATUSES)
+          .update({
+            status: SessionStatus.EXPIRED,
+            end_time: new Date(),
+            duration: finalDuration,
+            credits_used: creditsUsed,
+            updated_at: new Date(),
+            // 只在传了原因时写：不传不能把已有的 error_message 抹成 null
+            ...(reason !== undefined ? { error_message: reason } : {}),
+          });
+
+        const rowsAffected = Array.isArray(updateResult) ? updateResult[0] : updateResult;
+
+        if (rowsAffected === 0) {
+          logger.info(`会话已是终态或已被其他请求更新 (${id}), 跳过后续扣费`);
+          return false;
+        }
+
+        logger.info(`数据库更新成功 (${id}), 影响行数: ${rowsAffected}`);
+
+        if (current.machine_id) {
+          await trx('machines')
+            .where({ id: current.machine_id })
+            .update({
+              instance_count: trx.raw('CASE WHEN instance_count > 0 THEN instance_count - 1 ELSE 0 END'),
+              updated_at: new Date(),
+            });
+          logger.info(`已递减机器实例计数 (${current.machine_id}), 会话: ${id}`);
+        }
+
+        const creditsToDeduct = Math.max(0, creditsUsed - (current.credits_used || 0));
+
+        if (creditsToDeduct > 0) {
+          try {
+            const affectedRows = await trx('users')
+              .where({ id: current.user_id })
+              .where('credits', '>=', creditsToDeduct)
+              .decrement('credits', creditsToDeduct);
+
+            // 点数不足时扣到 0，不抛错，保证会话能进入终态
+            if (affectedRows === 0) {
+              await trx('users').where({ id: current.user_id }).update({ credits: 0, updated_at: new Date() });
+            }
+
+            const userAfter = await trx('users').where({ id: current.user_id }).first();
+            const balanceAfter = userAfter ? userAfter.credits : 0;
+
+            logger.info(
+              `🔴 扣除点数: ${creditsToDeduct} 点, 用户 ${current.user_id} (初始${previousCreditsUsed} -> ${creditsUsed}), 剩余 ${balanceAfter}`
+            );
+
+            const { CreditHistoryModel } = await import('../credit-history.model.js');
+            await CreditHistoryModel.create(
+              {
+                user_id: current.user_id,
+                amount: creditsToDeduct,
+                action: 'use',
+                balance_after: balanceAfter,
+                description: `Session usage: ${id.substring(0, 8)}... (${finalDuration}s)`,
+                metadata: { session_id: id, duration: finalDuration },
+              },
+              trx
+            );
+            logger.info(
+              `✅ 创建积分历史记录: 用户 ${current.user_id}, 扣除 ${creditsToDeduct} 点, 剩余 ${balanceAfter} 点`
+            );
+          } catch (error: unknown) {
+            logger.error(`扣除用户 ${current.user_id} 的点数失败:`, error);
+            throw error;
+          }
+        } else {
+          logger.info(`无需额外扣费 (${id}), credits_used 未增加`);
+        }
+
+        return true;
+      } catch (error: unknown) {
+        logger.error(`标记会话已过期失败 (${id}):`, error);
+        throw error;
       }
     });
+
+    if (!settled) {
+      return null;
+    }
 
     const updatedSession = await crudMethods.findById(id);
 

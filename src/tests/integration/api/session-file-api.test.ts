@@ -120,7 +120,7 @@ describe('Session File API 集成测试', () => {
 
       const response = await app.inject({
         method: 'POST',
-        url: '/api/sessions/non-existent-id/inject-file',
+        url: '/api/sessions/00000000-0000-4000-8000-000000000000/inject-file',
         headers: { 'x-api-key': user.api_key!! },
         payload: {
           machineFilePath: 'data/temp/test.txt',
@@ -304,7 +304,7 @@ describe('Session File API 集成测试', () => {
 
       const response = await app.inject({
         method: 'POST',
-        url: '/api/sessions/non-existent-id/upload-url',
+        url: '/api/sessions/00000000-0000-4000-8000-000000000000/upload-url',
         headers: { 'x-api-key': user.api_key!! },
         payload: {
           url: 'https://example.com/file.pdf',

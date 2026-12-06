@@ -39,18 +39,10 @@ export interface EventConnectionInfo {
   _activityInterval?: NodeJS.Timeout;
 }
 
-export interface FileUploadStartData {
-  filename: string;
-  totalChunks: number;
-  size: number;
-}
-
-export interface FileUploadChunkData {
-  filepath: string;
-  chunkIndex: number;
-  data: string;
-  chunk: string;
-  isLast?: boolean;
+/** `tab` 消息：action / tabId 可能来自顶层，也可能来自 data；create 是 viewer 新增的"新建标签页" */
+export interface TabActionData {
+  action?: 'list' | 'switch' | 'close' | 'create';
+  tabId?: string;
 }
 
 export interface MouseEventData {
@@ -64,7 +56,8 @@ export interface MouseEventData {
   ty?: number;
   x?: number;
   y?: number;
-  button?: string;
+  /** 'left' / 'middle' / 'right'，或浏览器 MouseEvent.button 的数字 0 / 1 / 2（browser-viewer.js 直接透传） */
+  button?: string | number;
   key?: string;
   code?: string;
   type?: string;

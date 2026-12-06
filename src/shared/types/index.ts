@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import { FastifyRequest, FastifyReply, RouteGenericInterface } from 'fastify';
 
 export type {
@@ -141,11 +140,31 @@ export interface SessionCreateOptions {
   // 当 sharedUserData 为 true 时，所有会话共享同一个用户数据目录
   // 当 sharedUserData 为 false 或未设置时，每个会话有独立的用户数据目录
   sharedUserData?: boolean;
-  // 浏览器时区设置
+  // 浏览器时区设置（IANA 时区名）
   timezone?: string;
-  // @deprecated 出于安全考虑，不再允许客户端指定任意路径
-  userDataDir?: string;
+  // 追加到 Chromium 启动命令行的参数，只放行白名单内的开关（见 shared/validation/browser-args.ts）
+  browserArgs?: string[];
 }
+
+/**
+ * manager → machine：启动浏览器时交给 gRPC 命令层的选项
+ * REST / WS / manager 侧 gRPC 三个入口共用；cookies / localStorage 到不了 machine，所以不在这里
+ */
+export type MachineLaunchOptions = Pick<
+  SessionCreateOptions,
+  | 'userAgent'
+  | 'proxy'
+  | 'proxyBypass'
+  | 'viewport'
+  | 'storageStatePath'
+  | 'storageState'
+  | 'sharedUserData'
+  | 'timezone'
+  | 'browserArgs'
+> & {
+  /** 会话归属的用户，machine 用它推导用户数据目录 */
+  userId?: number;
+};
 
 // 实例机器信息
 // Note: Consider using ZodMachineDetail from schemas for API responses

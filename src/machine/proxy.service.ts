@@ -4,6 +4,7 @@ import { Socket } from 'net';
 import { MachineConfig } from './config.js';
 import { sessionManager } from './browser.service.js';
 import { logger } from '@shared/utils/logger.js';
+import { SESSION_ID_PATTERN } from './schemas/file.schema.js';
 
 // !! 导入新的处理器函数 !!
 import { handleEventsConnection } from './session_handlers/events.handler.js';
@@ -11,6 +12,7 @@ import { handleStreamConnection } from './session_handlers/stream.handler.js';
 
 // !! 导入 WebSocketServer 和 WebSocket !!
 import { WebSocketServer, WebSocket } from 'ws';
+import { DataFrameCounter } from './ws-frame-classifier.js';
 
 /**
  * 代理服务
@@ -155,8 +157,6 @@ export class ProxyService {
    */
   private handleWebSocketUpgrade(req: IncomingMessage, socket: Socket, head: Buffer): void {
     let sessionId: string | null = null;
-    // !! activityInterval 仅用于 fallback 路径 !!
-    let activityInterval: NodeJS.Timeout | undefined;
 
     try {
       logger.info(`收到 WebSocket 升级请求: ${req.url}`);
@@ -180,6 +180,14 @@ export class ProxyService {
 
       if (!sessionId) {
         logger.error('无法确定 sessionId (查询参数或路径中均未找到)');
+        socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+
+      // sessionId 会被 path.join(tempDir, sessionId) 用到（上传、注入文件），格式不对直接拒绝
+      if (!SESSION_ID_PATTERN.test(sessionId)) {
+        logger.error(`sessionId 格式非法: ${JSON.stringify(sessionId)}`);
         socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
         socket.destroy();
         return;
@@ -216,17 +224,18 @@ export class ProxyService {
         return;
       }
 
-      // !! 恢复原始逻辑：为 CDP 代理连接设置活动监控 !!
+      // !! 为 CDP 代理连接设置活动监控：客户端往浏览器发了数据帧才算「在用」 !!
+      // 以前这里有一个每秒无条件刷新活动时间的定时器，连着但一直不发消息的会话永远不会被空闲回收（#99）
       logger.info(`为 CDP 代理连接设置活动监控 (sessionId: ${sessionId})`);
       sessionManager.handleConnection(sessionId); // 通知连接
-      activityInterval = setInterval(() => {
-        if (sessionId) {
-          sessionManager.updateActivity(sessionId);
-        }
-      }, 1000);
+
+      // upgrade 的 head 是握手之后紧跟的第一段字节，先喂给计数器，后面的块才能按帧边界解析
+      const frameCounter = new DataFrameCounter();
+      if (head.length > 0) {
+        frameCounter.push(head);
+      }
 
       const cleanupProxyListeners = () => {
-        if (activityInterval) clearInterval(activityInterval);
         socket.removeAllListeners('close');
         socket.removeAllListeners('end');
         socket.removeAllListeners('error');
@@ -255,8 +264,9 @@ export class ProxyService {
           sessionManager.handleDisconnection(sessionId);
         }
       });
-      socket.on('data', () => {
-        if (sessionId) {
+      socket.on('data', (chunk: Buffer) => {
+        // 只旁听帧头，不消费数据（http-proxy 负责转发）；ping / pong / close 等控制帧不算活动
+        if (sessionId && frameCounter.push(chunk) > 0) {
           sessionManager.updateActivity(sessionId);
         }
       });
@@ -274,9 +284,6 @@ export class ProxyService {
       });
     } catch (error: unknown) {
       logger.error('处理 WebSocket 升级请求失败:', error);
-      if (activityInterval) {
-        clearInterval(activityInterval);
-      }
       // 避免在已知错误（如找不到会话）时重复通知断开
       if (sessionId && !(error instanceof Error && error.message.includes('Session not found'))) {
         try {

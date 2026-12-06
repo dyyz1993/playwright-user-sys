@@ -3,25 +3,31 @@ import * as http from 'http';
 import * as url from 'url';
 import jwt from 'jsonwebtoken';
 import httpProxy from 'http-proxy';
+import { ZodError } from 'zod';
 import { UserModel } from '../models/user.model.js';
 import { SessionModel } from '../models/session/index.js';
 import { logger } from '@shared/utils/logger.js';
+import { formatZodIssues } from '@shared/utils/validation.js';
 import { createBrowserSession, handleSessionDisconnect } from './session.service.js';
 import { memoryStore } from './memory-store.service.js';
 import { SessionStatus } from '@shared/types/index.js';
-import { startHeartbeat } from './ws-heartbeat.js';
-import { wsConnectQuerySchema, existingSessionQuerySchema } from './websocket-proxy/validation.js';
+import { startHeartbeat, WS_HEARTBEAT_TIMEOUT_MS } from './ws-heartbeat.js';
+import {
+  wsConnectQuerySchema,
+  existingSessionQuerySchema,
+  isSessionReconnectable,
+} from './websocket-proxy/validation.js';
 import { shortId, getJwtSecret, extractTokenFromHeaderOrCookie } from './websocket-proxy/utils.js';
 import { ConnectionManager } from './websocket-proxy/connection-manager.js';
 import { validateOrigin } from './websocket-proxy/origin-validator.js';
 import { handleViewerWebSocketProxy } from './websocket-proxy/viewer-bridge.js';
 import { rejectUpgrade } from './websocket-proxy/error-handler.js';
+import { getCapacityRetryAfterMs, toRetryAfterSeconds } from '../utils/response.js';
 
 export class NativeWebSocketProxyService {
   private proxy: httpProxy;
   private server: http.Server;
   private connectionManager: ConnectionManager;
-  private heartbeatInterval: NodeJS.Timeout | null = null;
   private upgradeHandler: ((request: http.IncomingMessage, socket: stream.Duplex, head: Buffer) => void) | null = null;
 
   get activeConnections(): Set<string> {
@@ -127,13 +133,10 @@ export class NativeWebSocketProxyService {
 
     server.on('upgrade', this.upgradeHandler);
 
-    this.heartbeatInterval = setInterval(() => {
-      const STALE_MS = 5 * 60 * 1000;
-      for (const sid of this.connectionManager.getStaleSessionIds(STALE_MS)) {
-        logger.warn(`清理超时的WebSocket连接 (sessionId: ${sid})`);
-        this.cleanupConnection(sid);
-      }
-    }, 60 * 1000);
+    // 这里曾经每分钟把「进入活跃集合超过 5 分钟」的连接当作陈旧连接清理掉。那个时间戳只在连接建立时写过、
+    // 从不刷新，所以它量的是连接时长而不是是否失活：客户端连着并一直收发数据，到 5 分钟整会被强制断开、
+    // 浏览器被关掉（静默的客户端反而没事——它们在 60 秒心跳超时时就已经只释放了计数）。
+    // 连接是否还活着由每个连接自己的心跳判断（ws-heartbeat.ts），不再按年龄清理。
 
     logger.info('原生WebSocket代理服务已成功初始化，正在监听upgrade事件');
   }
@@ -175,7 +178,7 @@ export class NativeWebSocketProxyService {
   ): Promise<void> {
     const cid = { connectionId: connId, sessionId };
     try {
-      existingSessionQuerySchema.parse(queryParams);
+      const { token: queryToken } = existingSessionQuerySchema.parse(queryParams);
 
       let userId: number;
 
@@ -188,7 +191,6 @@ export class NativeWebSocketProxyService {
         }
         userId = apiUser.id;
       } else {
-        const queryToken = queryParams.token as string | undefined;
         const token: string | null = queryToken || extractTokenFromHeaderOrCookie(request);
 
         if (!token) {
@@ -229,10 +231,13 @@ export class NativeWebSocketProxyService {
         return;
       }
 
-      if (session.status !== SessionStatus.CREATED && session.status !== SessionStatus.CONNECTED) {
+      if (!isSessionReconnectable(session.status)) {
         logger.error(`已有会话代理：会话状态无效 (status: ${session.status})`, cid);
         rejectUpgrade(socket, 410, 'Session is not active');
         return;
+      }
+      if (session.status === SessionStatus.DISCONNECTED) {
+        logger.info(`会话处于保活期内，允许重连 (status: ${session.status})`, cid);
       }
 
       const machineId = session.machine_id;
@@ -266,15 +271,15 @@ export class NativeWebSocketProxyService {
 
       this.connectionManager.add(sessionId);
 
+      const releaseSlotOnly = (reason: string) => this.releaseSlotOnly(sessionId, connId, reason);
+
       const hbHandle = startHeartbeat(socket, sessionId, () => {
-        this.cleanupConnection(sessionId, connId);
+        releaseSlotOnly(`客户端 ${WS_HEARTBEAT_TIMEOUT_MS / 1000} 秒没有发来数据（socket 未关闭）`);
       });
       this.connectionManager.setHeartbeat(sessionId, hbHandle);
 
       const cleanupHandler = () => {
-        hbHandle.stop();
-        this.connectionManager.removeHeartbeat(sessionId);
-        this.cleanupConnection(sessionId, connId);
+        releaseSlotOnly('客户端连接已结束');
       };
 
       socket.on('close', () => {
@@ -295,9 +300,29 @@ export class NativeWebSocketProxyService {
         }
       });
     } catch (error: unknown) {
+      // 参数不合法是客户端的问题：回 400 并带上原因，不要混成 500
+      if (error instanceof ZodError) {
+        const reason = formatZodIssues(error);
+        logger.warn(`已有会话代理：连接参数无效: ${reason}`, cid);
+        rejectUpgrade(socket, 400, reason);
+        return;
+      }
       logger.error(`已有会话代理失败:`, { ...cid, error: (error as Error).message });
       rejectUpgrade(socket, 500);
     }
+  }
+
+  /**
+   * 只释放连接计数，不结算会话：「连接已结束」和「释放连接计数」是两件事。socket 关闭才是前者；
+   * 心跳超时只是客户端有一阵子没发数据，socket 并没有关（它可能只是连着看），所以只释放计数、
+   * 不能记成连接已结束——会话交给机器端按自己的空闲 / 断开超时处理。
+   * sessionId 路径和 apiKey 路径共用（apiKey 路径以前在心跳超时时就结算会话并关浏览器，
+   * 静默 60 秒的客户端会被杀掉，issue #101）。
+   */
+  private releaseSlotOnly(sessionId: string, connId: string, reason: string): void {
+    if (!this.connectionManager.has(sessionId)) return;
+    this.connectionManager.remove(sessionId);
+    logger.info(`${reason}，释放连接计数，会话交给机器端超时管理`, { connectionId: connId, sessionId });
   }
 
   private async handleNewSessionProxy(
@@ -319,7 +344,7 @@ export class NativeWebSocketProxyService {
       const safeParams = { ...validatedParams, apiKey: '***REDACTED***' };
       logger.info(`WebSocket连接参数: ${JSON.stringify(safeParams)}`, cid());
 
-      const user = await UserModel.findByApiKey(validatedParams.apiKey as string);
+      const user = await UserModel.findByApiKey(validatedParams.apiKey);
       if (!user) {
         logger.error('无效的API密钥', cid());
         rejectUpgrade(socket, 401);
@@ -378,10 +403,15 @@ export class NativeWebSocketProxyService {
 
       const hbHandle = startHeartbeat(socket, sessionId, () => {
         if (!sessionId) return;
-        this.cleanupConnection(sessionId, connId);
+        this.releaseSlotOnly(
+          sessionId,
+          connId,
+          `客户端 ${WS_HEARTBEAT_TIMEOUT_MS / 1000} 秒没有发来数据（socket 未关闭）`
+        );
       });
       this.connectionManager.setHeartbeat(sessionId, hbHandle);
 
+      // socket 真正关闭才结算会话（和心跳超时区分开，见 releaseSlotOnly）
       const cleanupHandler = () => {
         if (!sessionId) return;
         hbHandle.stop();
@@ -409,7 +439,24 @@ export class NativeWebSocketProxyService {
 
       logger.info(`WebSocket代理转发已设置`, cid());
     } catch (error: unknown) {
+      // 参数不合法是客户端的问题：回 400 并带上原因，不要混成 500
+      if (error instanceof ZodError) {
+        const reason = formatZodIssues(error);
+        logger.warn(`WebSocket连接参数无效: ${reason}`, cid());
+        if (sessionId) {
+          this.cleanupConnection(sessionId, connId);
+        }
+        rejectUpgrade(socket, 400, reason);
+        return;
+      }
       logger.error('处理WebSocket连接失败:', { ...cid(), error: (error as Error).message });
+
+      // 所有机器满员 / 都过载是暂时不可用：回 503 + Retry-After（issue #100），不混成 500
+      const retryAfterMs = getCapacityRetryAfterMs(error);
+      if (retryAfterMs !== null && !sessionId) {
+        rejectUpgrade(socket, 503, (error as Error).message, { 'Retry-After': toRetryAfterSeconds(retryAfterMs) });
+        return;
+      }
 
       if (sessionId) {
         this.cleanupConnection(sessionId, connId);
@@ -447,13 +494,6 @@ export class NativeWebSocketProxyService {
       }
     } catch (error: unknown) {
       logger.error(`清理会话资源失败:`, { ...cid, error: (error as Error).message });
-    }
-  }
-
-  shutdown(): void {
-    if (this.heartbeatInterval) {
-      clearInterval(this.heartbeatInterval);
-      this.heartbeatInterval = null;
     }
   }
 

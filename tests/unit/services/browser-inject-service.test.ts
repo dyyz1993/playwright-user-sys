@@ -7,7 +7,8 @@
  * - 类型推断正确性（编译时验证）
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
+import type { InjectFileOptions } from '../../../src/machine/services/browser-inject.service.js';
 
 function extractOriginalName(filePath: string): string {
   const basename = filePath.split('/').pop() || '';
@@ -41,8 +42,10 @@ describe('BrowserInjectService - 类型安全编译验证', () => {
   });
 
   it('UNIT-INJECT-TYPE-002: InjectFileOptions 接口可用', async () => {
-    const mod = await import('../../../src/machine/services/browser-inject.service.js');
-    const opts: mod.InjectFileOptions = {
+    // 类型在文件顶部用 import type 引入（动态 import 的返回值不能当命名空间用）；
+    // 这里仍然加载一次模块，确认被测模块能正常导入
+    await import('../../../src/machine/services/browser-inject.service.js');
+    const opts: InjectFileOptions = {
       sessionId: 'test',
       filePath: '/tmp/test.txt',
       selector: '#input',

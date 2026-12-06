@@ -1,11 +1,30 @@
+import fs from 'fs';
 import os from 'os';
-import { exec } from 'child_process';
+import { exec, execFileSync } from 'child_process';
 import { promisify } from 'util';
 import { logger } from '@shared/utils/logger.js';
+import { machineEnv } from '../config.js';
 
 let lastCpuInfo: { idle: number; total: number } | null = null;
 
+/**
+ * CPU 使用率 = max(容器自身 CPU%, 宿主机全局 CPU%)。
+ * - 容器自身：cgroup v2 的 cpu.stat 差值（同一宿主机上的多个容器读 os.cpus() 拿到的都是宿主机全局的数，
+ *   分不出谁出事），反映"自己的会话把它压满"
+ * - 宿主机全局：os.cpus() 差值，反映"被同机其它负载饿死"
+ * cgroup 文件读不到（裸机、macOS、Windows）或首次采样没有差值时，与旧实现完全一致。
+ */
 export function getCpuUsage(): number {
+  const hostUsage = getHostCpuUsage();
+  const containerUsage = sampleContainerCpuUsage();
+  if (containerUsage === null) {
+    return hostUsage;
+  }
+  return Math.max(hostUsage, containerUsage);
+}
+
+// 宿主机全局 CPU 使用率（os.cpus() 两次采样的差值）
+function getHostCpuUsage(): number {
   try {
     const cpus = os.cpus();
 
@@ -51,12 +70,408 @@ export function getCpuUsage(): number {
   }
 }
 
+// ============================================================
+// cgroup v2：容器自身用量
+// ============================================================
+
+const CGROUP_CPU_STAT_PATH = '/sys/fs/cgroup/cpu.stat';
+const CGROUP_CPU_MAX_PATH = '/sys/fs/cgroup/cpu.max';
+const CGROUP_MEMORY_CURRENT_PATH = '/sys/fs/cgroup/memory.current';
+const CGROUP_MEMORY_MAX_PATH = '/sys/fs/cgroup/memory.max';
+const CGROUP_MEMORY_STAT_PATH = '/sys/fs/cgroup/memory.stat';
+
+/** 一次 CPU 采样：采样时刻 + cgroup 累计 CPU 时间（微秒） */
+export interface CpuUsageSample {
+  atMs: number;
+  usageUs: number;
+}
+
+// 解析 cgroup v2 cpu.stat，返回累计 CPU 时间 usage_usec；缺字段或非数值返回 null
+export function parseCpuStat(text: string): number | null {
+  const match = /^usage_usec\s+(\d+)\s*$/m.exec(text);
+  if (!match) {
+    return null;
+  }
+  const usageUs = parseInt(match[1], 10);
+  return Number.isFinite(usageUs) ? usageUs : null;
+}
+
+// 解析 cgroup v2 cpu.max（"quota period" 或 "max period"），返回容器可用核数：
+// 有配额时 = quota / period；max 或格式不对时用宿主机核数
+export function parseCpuMax(text: string, hostCores: number): number {
+  const parts = text.trim().split(/\s+/);
+  if (parts.length < 2) {
+    return hostCores;
+  }
+  const quota = parseInt(parts[0], 10);
+  const period = parseInt(parts[1], 10);
+  if (parts[0] === 'max' || !Number.isFinite(quota) || !Number.isFinite(period) || quota <= 0 || period <= 0) {
+    return hostCores;
+  }
+  return quota / period;
+}
+
+// 解析 cgroup v2 memory.max：有限上限返回字节数；"max" 或非数值返回 null
+export function parseMemoryLimit(text: string): number | null {
+  const value = text.trim();
+  if (value === 'max') {
+    return null;
+  }
+  const limit = parseInt(value, 10);
+  if (!Number.isFinite(limit) || limit <= 0) {
+    return null;
+  }
+  return limit;
+}
+
+// 解析 cgroup v2 memory.current，返回字节数；非数值返回 null
+export function parseMemoryCurrent(text: string): number | null {
+  const current = parseInt(text.trim(), 10);
+  if (!Number.isFinite(current) || current < 0) {
+    return null;
+  }
+  return current;
+}
+
+// 从 cgroup v2 memory.stat 里取某个字段的字节数；缺字段或非数值返回 null
+export function parseMemoryStatField(text: string, field: string): number | null {
+  const pattern = new RegExp(`^${field}\\s+(\\d+)\\s*$`, 'm');
+  const match = pattern.exec(text);
+  if (!match) {
+    return null;
+  }
+  const value = parseInt(match[1], 10);
+  return Number.isFinite(value) ? value : null;
+}
+
+// 容器内存使用率 = 工作集 / 上限 × 100，工作集 = memory.current − inactive_file
+// （inactive_file 是可回收的文件缓存，不算真实占用；没有这个字段就直接用 memory.current）
+export function computeContainerMemoryUsage(
+  currentBytes: number,
+  limitBytes: number,
+  inactiveFileBytes: number | null
+): number | null {
+  if (!Number.isFinite(limitBytes) || limitBytes <= 0 || !Number.isFinite(currentBytes)) {
+    return null;
+  }
+  const workingSet = Math.max(currentBytes - (inactiveFileBytes ?? 0), 0);
+  return clampPercentage((workingSet / limitBytes) * 100);
+}
+
+// 容器 CPU% = ΔusageUs / (ΔatMs × 1000 × capacityCores) × 100，夹在 [0, 100]；
+// 采样间隔或差值无效、核数非正时返回 null
+export function computeContainerCpuUsage(
+  prev: CpuUsageSample,
+  curr: CpuUsageSample,
+  capacityCores: number
+): number | null {
+  const deltaMs = curr.atMs - prev.atMs;
+  const deltaUs = curr.usageUs - prev.usageUs;
+  if (deltaMs <= 0 || !Number.isFinite(deltaUs) || deltaUs < 0 || !(capacityCores > 0)) {
+    return null;
+  }
+  return clampPercentage((deltaUs / (deltaMs * 1000 * capacityCores)) * 100);
+}
+
+// 容器 CPU 采样与 cpu.max 缓存
+let lastCpuSample: CpuUsageSample | null = null;
+let capacityCoresCache: number | null = null;
+
+// 仅供测试重置缓存（宿主机和容器的 CPU 采样、cpu.max 缓存）
+export function resetCpuUsageCache(): void {
+  lastCpuInfo = null;
+  lastCpuSample = null;
+  capacityCoresCache = null;
+}
+
+// 读 cgroup 文件，返回去掉首尾空白的内容；读不到返回 null
+function readCgroupFile(path: string): string | null {
+  try {
+    return fs.readFileSync(path, 'utf8');
+  } catch (error: unknown) {
+    logger.debug(`读取 cgroup 文件失败 (${path}):`, error);
+    return null;
+  }
+}
+
+// 读容器可用核数：来自 cpu.max，内容很少变，读到一次就缓存
+function getContainerCapacityCores(): number {
+  if (capacityCoresCache !== null) {
+    return capacityCoresCache;
+  }
+  const text = readCgroupFile(CGROUP_CPU_MAX_PATH);
+  if (text === null) {
+    return os.cpus().length;
+  }
+  capacityCoresCache = parseCpuMax(text, os.cpus().length);
+  return capacityCoresCache;
+}
+
+// 采样容器 CPU：Linux 上读 cpu.stat 并与上一次采样求差；非 Linux / 读不到 / 首次采样返回 null
+function sampleContainerCpuUsage(): number | null {
+  if (os.platform() !== 'linux') {
+    return null;
+  }
+  try {
+    const statText = readCgroupFile(CGROUP_CPU_STAT_PATH);
+    if (statText === null) {
+      return null;
+    }
+    const usageUs = parseCpuStat(statText);
+    if (usageUs === null) {
+      return null;
+    }
+    const now = Date.now();
+    const prev = lastCpuSample;
+    lastCpuSample = { atMs: now, usageUs };
+    if (!prev) {
+      return null;
+    }
+    return computeContainerCpuUsage(prev, lastCpuSample, getContainerCapacityCores());
+  } catch (error: unknown) {
+    logger.debug('采样容器 CPU 使用率失败，忽略:', error);
+    return null;
+  }
+}
+
+// 容器内存使用率：Linux 上 memory.max 是有限数值时按 (memory.current − inactive_file) / memory.max；
+// 其它情况返回 null，由调用方走 /proc/meminfo
+function getContainerMemoryUsage(): number | null {
+  if (os.platform() !== 'linux') {
+    return null;
+  }
+  try {
+    const limitText = readCgroupFile(CGROUP_MEMORY_MAX_PATH);
+    if (limitText === null) {
+      return null;
+    }
+    const limitBytes = parseMemoryLimit(limitText);
+    if (limitBytes === null) {
+      return null;
+    }
+    const currentText = readCgroupFile(CGROUP_MEMORY_CURRENT_PATH);
+    const currentBytes = currentText === null ? null : parseMemoryCurrent(currentText);
+    if (currentBytes === null) {
+      return null;
+    }
+    const statText = readCgroupFile(CGROUP_MEMORY_STAT_PATH);
+    const inactiveFileBytes = statText === null ? null : parseMemoryStatField(statText, 'inactive_file');
+    return computeContainerMemoryUsage(currentBytes, limitBytes, inactiveFileBytes);
+  } catch (error: unknown) {
+    logger.debug('读取容器内存用量失败，忽略:', error);
+    return null;
+  }
+}
+
+// 内存压力指标缓存有效期（毫秒）。vm_stat / sysctl 要起子进程，不必每次调用都取
+export const MEMORY_USAGE_CACHE_TTL_MS = 20 * 1000;
+
+export interface SwapUsage {
+  /** swap 总量（字节） */
+  totalBytes: number;
+  /** swap 已用（字节） */
+  usedBytes: number;
+}
+
+export interface MemoryPressureInput {
+  /** 内存使用率（0~100），解析失败时为 null */
+  ramUsagePercent: number | null;
+  /** swap 用量，解析失败或没有 swap 时为 null */
+  swap: SwapUsage | null;
+}
+
+// 解析 /proc/meminfo，返回内存使用率（0~100）；缺少 MemTotal / MemAvailable 时返回 null
+export function parseLinuxMeminfo(text: string): number | null {
+  let memTotal = 0;
+  let memAvailable = Number.NaN;
+  for (const line of text.split('\n')) {
+    const match = /^(MemTotal|MemAvailable):\s+(\d+)/.exec(line);
+    if (!match) continue;
+    const value = parseInt(match[2], 10);
+    if (match[1] === 'MemTotal') {
+      memTotal = value;
+    } else {
+      memAvailable = value;
+    }
+  }
+  if (memTotal <= 0 || !Number.isFinite(memAvailable)) {
+    return null;
+  }
+  return (1 - memAvailable / memTotal) * 100;
+}
+
+// 解析 /proc/swaps（跳过表头，单位 KB）；没有 swap 或总容量为 0 时返回 null
+export function parseLinuxSwaps(text: string): SwapUsage | null {
+  let totalBytes = 0;
+  let usedBytes = 0;
+  for (const line of text.split('\n')) {
+    const parts = line.trim().split(/\s+/);
+    // 每行: Filename Type Size Used Priority
+    if (parts.length < 4 || parts[0] === 'Filename') continue;
+    const size = parseInt(parts[2], 10);
+    const used = parseInt(parts[3], 10);
+    if (!Number.isFinite(size) || !Number.isFinite(used) || size <= 0) continue;
+    totalBytes += size * 1024;
+    usedBytes += used * 1024;
+  }
+  if (totalBytes <= 0) {
+    return null;
+  }
+  return { totalBytes, usedBytes };
+}
+
+// 解析 macOS `vm_stat` 输出，返回可用字节数（free + inactive + speculative）；缺字段时返回 null
+export function parseVmStat(text: string): { availableBytes: number; pageSize: number } | null {
+  const pageSizeMatch = /page size of (\d+) bytes/.exec(text);
+  if (!pageSizeMatch) {
+    return null;
+  }
+  const pageSize = parseInt(pageSizeMatch[1], 10);
+  let availablePages = 0;
+  let found = 0;
+  for (const name of ['free', 'inactive', 'speculative']) {
+    const match = new RegExp(`Pages ${name}:\\s+(\\d+)`).exec(text);
+    if (!match) continue;
+    availablePages += parseInt(match[1], 10);
+    found += 1;
+  }
+  if (found === 0 || !pageSize) {
+    return null;
+  }
+  return { availableBytes: availablePages * pageSize, pageSize };
+}
+
+// 解析 macOS `sysctl -n vm.swapusage` 输出，形如:
+// total = 4096.00M  used = 2732.00M  free = 1364.00M  (encrypted)
+export function parseSwapusage(text: string): SwapUsage | null {
+  const totalMatch = /total\s*=\s*([\d.]+)([KMG])?/i.exec(text);
+  const usedMatch = /used\s*=\s*([\d.]+)([KMG])?/i.exec(text);
+  if (!totalMatch || !usedMatch) {
+    return null;
+  }
+  const unitBytes: Record<string, number> = { K: 1024, M: 1024 ** 2, G: 1024 ** 3 };
+  const toBytes = (value: string, unit?: string): number => {
+    const num = parseFloat(value);
+    return num * (unit ? unitBytes[unit.toUpperCase()] || 1 : 1);
+  };
+  const totalBytes = toBytes(totalMatch[1], totalMatch[2]);
+  const usedBytes = toBytes(usedMatch[1], usedMatch[2]);
+  if (!Number.isFinite(totalBytes) || !Number.isFinite(usedBytes) || totalBytes <= 0) {
+    return null;
+  }
+  return { totalBytes, usedBytes };
+}
+
+// 内存压力 = max(内存使用率, swap 使用率)，四舍五入到两位小数并夹在 [0, 100]。
+// swap 不可用就只用内存使用率；内存使用率不可用返回 null（由调用方兜底）
+export function computeMemoryUsage(input: MemoryPressureInput): number | null {
+  const { ramUsagePercent, swap } = input;
+  if (ramUsagePercent === null && swap === null) {
+    return null;
+  }
+
+  let pressure = 0;
+  if (ramUsagePercent !== null) {
+    pressure = Math.max(pressure, ramUsagePercent);
+  }
+  if (swap && swap.totalBytes > 0) {
+    pressure = Math.max(pressure, (swap.usedBytes / swap.totalBytes) * 100);
+  }
+
+  return clampPercentage(pressure);
+}
+
+// 四舍五入到两位小数并夹在 [0, 100]
+function clampPercentage(value: number): number {
+  return Math.round(Math.min(Math.max(value, 0), 100) * 100) / 100;
+}
+
+let memoryUsageCache: { value: number; expiresAt: number } | null = null;
+
+// 内存压力百分比 = max(内存使用率, swap 使用率)。
+// 内存使用率按"可用内存"算（Linux 用 MemAvailable，macOS 用 free + inactive + speculative），
+// 比 (total - freemem) 更接近机器真实的紧张程度；swap 用量高说明内存已经不够用了。
+// 取数失败时回退到 (1 - os.freemem()/os.totalmem()) * 100。
 export function getMemoryUsage(): number {
-  return ((os.totalmem() - os.freemem()) / os.totalmem()) * 100;
+  const now = Date.now();
+  if (memoryUsageCache && memoryUsageCache.expiresAt > now) {
+    return memoryUsageCache.value;
+  }
+
+  const value = clampPercentage(measureMemoryUsage());
+  memoryUsageCache = { value, expiresAt: now + MEMORY_USAGE_CACHE_TTL_MS };
+  return value;
+}
+
+// 仅供测试重置缓存
+export function resetMemoryUsageCache(): void {
+  memoryUsageCache = null;
+}
+
+function measureMemoryUsage(): number {
+  try {
+    const platform = os.platform();
+    let ramUsagePercent: number | null = null;
+    let swap: SwapUsage | null = null;
+
+    if (platform === 'linux') {
+      // 容器内（cgroup v2）优先读自己的用量：同一宿主机上的容器读 /proc/meminfo 看到的都是宿主机全局的数
+      ramUsagePercent = getContainerMemoryUsage();
+      if (ramUsagePercent === null) {
+        ramUsagePercent = parseLinuxMeminfo(fs.readFileSync('/proc/meminfo', 'utf8'));
+      }
+    } else if (platform === 'darwin') {
+      const totalMemBytes = os.totalmem();
+      const vmStat = parseVmStat(execFileSync('vm_stat', { encoding: 'utf8' }));
+      if (vmStat && totalMemBytes > 0) {
+        ramUsagePercent = (1 - vmStat.availableBytes / totalMemBytes) * 100;
+      }
+    } else {
+      return fallbackMemoryUsage();
+    }
+
+    // 内存部分取不到就无法判断内存压力，直接回退到现有公式
+    if (ramUsagePercent === null) {
+      return fallbackMemoryUsage();
+    }
+
+    try {
+      swap = readSwapUsage(platform);
+    } catch (swapError: unknown) {
+      // swap 取不到就只用内存使用率
+      logger.debug('读取 swap 用量失败，忽略 swap:', swapError);
+    }
+
+    // 走到这里 ramUsagePercent 一定有值，computeMemoryUsage 不会返回 null
+    const value = computeMemoryUsage({ ramUsagePercent, swap });
+    return value === null ? fallbackMemoryUsage() : value;
+  } catch (error: unknown) {
+    logger.error('获取内存压力失败，使用默认内存使用率:', error);
+    return fallbackMemoryUsage();
+  }
+}
+
+// 读取 swap 用量；平台不支持或解析失败时返回 null
+function readSwapUsage(platform: NodeJS.Platform): SwapUsage | null {
+  if (platform === 'linux') {
+    return parseLinuxSwaps(fs.readFileSync('/proc/swaps', 'utf8'));
+  }
+  if (platform === 'darwin') {
+    return parseSwapusage(execFileSync('sysctl', ['-n', 'vm.swapusage'], { encoding: 'utf8' }));
+  }
+  return null;
+}
+
+function fallbackMemoryUsage(): number {
+  const total = os.totalmem();
+  if (total <= 0) {
+    return 0;
+  }
+  return ((total - os.freemem()) / total) * 100;
 }
 
 export function getLocalIpAddress(): string {
-  const envIp = process.env.MACHINE_IP;
+  const envIp = machineEnv.MACHINE_IP;
   if (envIp) {
     return envIp;
   }

@@ -1,17 +1,23 @@
 import { MachineModel } from '../models/machine.model.js';
-import { SessionModel, Session } from '../models/session/index.js';
-import { UserModel } from '../models/user.model.js';
-import { SessionStatus, WebhookEventType } from '@shared/types/index.js';
-import { createWebhookEvent } from '../utils/webhook.js';
 import { logger } from '@shared/utils/logger.js';
 import { connectionManager } from './machine-grpc/index.js';
+import { handleMachineOfflineSessions } from './machine-offline.service.js';
 import { memoryStore } from './memory-store.service.js';
 
 // 机器离线超时时间（毫秒）
 const MACHINE_OFFLINE_TIMEOUT = 30000; // 30秒，减少超时时间以更快检测离线机器
 
+// 每隔多少次定时器触发执行一次 forceCheckAllMachines
+const FORCE_CHECK_INTERVAL_TICKS = 10;
+let forceCheckTickCount = 0;
+
 /**
  * 检查机器状态
+ *
+ * 这里的「机器是否活着」读的是内存里的 last_heartbeat（machine.last_heartbeat），不依赖数据库：
+ * 心跳时刻在收到心跳消息时就写内存（ConnectionMessageHandler.handleHeartbeat 开头的
+ * memoryStore.touchMachineHeartbeat），早于查库 / 落库。所以即使数据库断连、
+ * Knex 拿连接卡住，只要机器的流还通、心跳还在发，这里就不会把它判成心跳超时。
  */
 export async function checkMachineStatus(): Promise<void> {
   try {
@@ -48,8 +54,8 @@ export async function checkMachineStatus(): Promise<void> {
             // 同时在数据库中标记机器为离线（作为备份）
             await MachineModel.update(machine.machine_id, { status: 'offline' });
 
-            // 处理该机器上的所有活跃会话
-            await handleOfflineMachineSessions(machine.machine_id);
+            // 统一走离线会话结算（只结算 created / connected，按差额扣点、发 webhook）
+            await handleMachineOfflineSessions(machine.machine_id, '机器离线：心跳超时');
           }
         }
       } catch (error: unknown) {
@@ -61,126 +67,6 @@ export async function checkMachineStatus(): Promise<void> {
     memoryStore.cleanupOldSessions();
   } catch (error: unknown) {
     logger.error('检查机器状态时出错:', error);
-  }
-}
-
-/**
- * 处理离线机器上的会话
- */
-async function handleOfflineMachineSessions(machineId: string): Promise<void> {
-  try {
-    // 从内存中获取该机器上的活跃会话
-    const allSessions = memoryStore.getAllSessions();
-    const activeSessions = allSessions.filter(
-      (s) => s.machine_id === machineId && (s.status === SessionStatus.CREATED || s.status === SessionStatus.CONNECTED)
-    );
-
-    // 如果内存中没有数据，则从数据库获取
-    let dbSessions: Session[] = [];
-    if (activeSessions.length === 0) {
-      dbSessions = await SessionModel.findByMachineId(machineId, {
-        status: [SessionStatus.CREATED, SessionStatus.CONNECTED],
-      });
-    }
-
-    // 合并会话数据
-    const sessions = activeSessions.length > 0 ? activeSessions : dbSessions;
-
-    logger.debug(`处理机器 ${machineId} 上的 ${sessions.length} 个活跃会话`);
-
-    for (const session of sessions) {
-      try {
-        const sessionId = session.id;
-
-        // 计算会话持续时间
-        const now = new Date();
-        const startTime = new Date(session.start_time ?? 0);
-        const duration = Math.floor((now.getTime() - startTime.getTime()) / 1000);
-
-        // 在内存中更新会话状态
-        memoryStore.updateSessionStatus({
-          ...session,
-          status: SessionStatus.ERROR,
-          last_activity: now,
-        } as Parameters<typeof memoryStore.updateSessionStatus>[0]);
-
-        // 同时在数据库中标记会话为错误状态
-        await SessionModel.markError(sessionId, duration);
-        logger.debug(`标记会话为错误状态 (sessionId: ${sessionId}, machineId: ${machineId})`);
-
-        // 扣除用户点数（每分钟1点）
-        // 即使会话只运行了几秒钟，也至少消耗 1 点
-        const minutes = duration > 0 ? Math.max(1, Math.ceil(duration / 60)) : 0;
-        const userId = typeof session.user_id === 'number' ? session.user_id : parseInt(session.user_id as string, 10);
-
-        try {
-          await UserModel.deductCredits(userId, minutes);
-          logger.debug(`已扣除用户 ${userId} 的点数: ${minutes} 点 (sessionId: ${sessionId})`);
-        } catch (error: unknown) {
-          logger.error(`扣除点数失败 (sessionId: ${sessionId}):`, error);
-        }
-
-        // 触发 Webhook 事件
-        await createWebhookEvent(userId, WebhookEventType.SESSION_ERROR, {
-          session_id: sessionId,
-          error: '机器离线',
-          error_at: now,
-          duration,
-        });
-
-        // 减少机器的实例计数
-        await MachineModel.decrementInstanceCount(machineId);
-      } catch (error: unknown) {
-        logger.error(`处理会话 ${session.id} 时出错:`, error);
-      }
-    }
-  } catch (error: unknown) {
-    logger.error(`处理机器 ${machineId} 上的会话时出错:`, error);
-  }
-}
-
-/**
- * 使用新方法处理离线机器上的会话
- * 将离线机器上的所有活跃会话标记为错误状态
- */
-async function handleOfflineMachineSessionsV2(machineId: string): Promise<void> {
-  try {
-    // 获取该机器上的所有活跃会话
-    const activeSessions = await SessionModel.findActiveSessionsByMachineId(machineId);
-    logger.debug(`机器 ${machineId} 上有 ${activeSessions.length} 个活跃会话需要处理`);
-
-    // 将所有活跃会话标记为错误状态
-    for (const session of activeSessions) {
-      // 计算会话持续时间
-      const now = new Date();
-      const startTime = session.start_time ? new Date(session.start_time) : new Date(session.created_at);
-      const duration = Math.floor((now.getTime() - startTime.getTime()) / 1000);
-
-      // 计算消耗的点数（每分钟1点）
-      // 即使会话只运行了几秒钟，也至少消耗 1 点
-      const creditsUsed = duration > 0 ? Math.max(1, Math.ceil(duration / 60)) : 0;
-
-      await SessionModel.update(session.id, {
-        status: SessionStatus.ERROR,
-        end_time: new Date(),
-        duration,
-        credits_used: creditsUsed,
-        error_message: '机器意外离线',
-      });
-
-      logger.debug(`会话 ${session.id} 已标记为错误状态`);
-
-      // 同时更新内存中的会话状态
-      const memorySession = memoryStore.getSession(session.id);
-      if (memorySession) {
-        memorySession.status = SessionStatus.ERROR;
-        memoryStore.updateSessionStatus(memorySession);
-      }
-    }
-
-    logger.debug(`机器 ${machineId} 上的所有会话已处理完成`);
-  } catch (error: unknown) {
-    logger.error(`处理离线机器会话失败 (${machineId}):`, error);
   }
 }
 
@@ -201,14 +87,20 @@ export async function forceCheckAllMachines(): Promise<void> {
     // 将不在连接列表中的"在线"机器标记为离线
     let updatedCount = 0;
     for (const machine of onlineMachines.items) {
-      if (!connectedMachineIds.includes(machine.id)) {
+      if (connectedMachineIds.includes(machine.id)) {
+        continue;
+      }
+      // 逐台隔离：一台机器处理出错不能中断其余机器的离线结算
+      try {
         logger.warn(`机器 ${machine.id} 标记为在线但实际未连接，正在更新状态`);
         await MachineModel.update(machine.id, { status: 'offline' });
         memoryStore.markMachineOffline(machine.id);
 
-        // 处理该机器上的会话
-        await handleOfflineMachineSessionsV2(machine.id);
+        // 统一走离线会话结算
+        await handleMachineOfflineSessions(machine.id, '机器离线：连接不存在');
         updatedCount++;
+      } catch (machineError: unknown) {
+        logger.error(`强制检查时处理机器 ${machine.id} 失败:`, machineError);
       }
     }
 
@@ -239,6 +131,7 @@ export async function cleanupOldMachines(daysThreshold: number = 30): Promise<vo
  * 启动机器监控服务
  */
 export async function startMachineMonitor(intervalMs: number = 30000): Promise<NodeJS.Timeout> {
+  forceCheckTickCount = 0;
   logger.debug(`启动机器监控服务，检查间隔: ${intervalMs}ms`);
 
   // 首先从数据库加载初始数据到内存
@@ -275,14 +168,16 @@ export async function startMachineMonitor(intervalMs: number = 30000): Promise<N
       logger.error('定期机器状态检查失败:', error);
     });
 
-    // 每5分钟执行一次强制检查
-    const now = new Date();
-    if (now.getMinutes() % 5 === 0 && now.getSeconds() < 10) {
-      forceCheckAllMachines().catch((error) => {
+    // 每 FORCE_CHECK_INTERVAL_TICKS 次检查执行一次强制检查（默认 30 秒周期下即每 5 分钟）。
+    // 按 tick 计数而不是看墙上时钟：30 秒周期的定时器几乎命中不了「分钟数是 5 的倍数且秒数 < 10」的窗口。
+    forceCheckTickCount = (forceCheckTickCount + 1) % FORCE_CHECK_INTERVAL_TICKS;
+    if (forceCheckTickCount === 0) {
+      forceCheckAllMachines().catch((error: unknown) => {
         logger.error('强制机器状态检查失败:', error);
       });
     }
 
+    const now = new Date();
     // 每天凌晨执行一次清理
     if (now.getHours() === 0 && now.getMinutes() === 0 && now.getSeconds() < 10) {
       cleanupOldMachines().catch((error) => {

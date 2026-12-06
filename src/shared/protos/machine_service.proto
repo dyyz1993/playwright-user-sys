@@ -27,6 +27,11 @@ service MachineService {
 
   // 注入机器上已有文件到浏览器
   rpc InjectFile(InjectFileRequest) returns (FileInjectResponse);
+
+  // 提前回收空闲会话（资源紧张时由 manager 调用）。
+  // 哪些会话算空闲、先回收哪个都由 machine 决定：只有「已连接、且客户端连续 min_idle_ms 没有发来任何数据消息」的
+  // 会话才是候选，空闲最久的先回收。manager 只能收紧阈值（machine 自己还有下限），不能指定具体会话
+  rpc ReclaimIdleSessions(ReclaimIdleSessionsRequest) returns (ReclaimIdleSessionsResponse);
 }
 
 // 注册请求
@@ -65,11 +70,18 @@ message MachineMessage {
 }
 
 // 管理端发送给机器的消息
+// 这里的 oneof 就是 manager → machine 线上能传的全部命令。TS 类型（src/shared/types/grpc.ts）是手写的，
+// 里面还有 shutdown / error 两个字段，它们是有意不放进来的，不是遗漏，请别顺手补上：
+// - shutdown：manager 的"删除机器"接口会发这条命令。不补，删除就只是断开连接、删数据库记录；
+//   补上之后，删除在线机器会变成关掉 machine 上的所有会话并让进程退出——这是管理员接口的行为变更，要单独决定
+// - error：machine 侧没有对应的处理分支，传过去也只会多一条"未知消息"的日志
+// 不在 oneof 里的字段经 proto 序列化后是 0 字节，machine 收到的是空对象，不会有任何报错。
 message ManagerMessage {
   oneof message {
     HeartbeatRequest heartbeat_request = 1;
     CloseBrowserCommand close_browser = 2;
     RestartCommand restart = 3;
+    RequestScreenshotCommand request_screenshot = 4;
   }
 }
 
@@ -80,6 +92,7 @@ message Heartbeat {
   double memory_usage = 3;
   int32 active_sessions = 4;
   double disk_usage = 5;  // 磁盘使用率百分比 (0-100)
+  repeated string active_session_ids = 6;  // 机器上当前存活的会话 ID 列表（管理端据此对账，旧机器端不发送该字段）
 }
 
 // 心跳请求
@@ -165,6 +178,19 @@ message SessionStatusUpdate {
   string status = 2;
   string error = 3;
   int32 duration = 4;
+  string reason = 5;  // 结束原因。目前只有 status=closed 且是 machine 主动回收时才带：idle_timeout（空闲超时）/ resource_pressure（资源紧张提前回收）
+}
+
+// 提前回收空闲会话的请求
+message ReclaimIdleSessionsRequest {
+  int64 min_idle_ms = 1;  // 至少空闲这么久（毫秒）的会话才算候选；实际生效值取 max(这个值, machine 配置的下限)
+  int32 max_count = 2;    // 最多回收几个（1~100）
+}
+
+// 提前回收空闲会话的响应
+message ReclaimIdleSessionsResponse {
+  repeated string reclaimed_session_ids = 1;  // 实际回收掉的会话；每个还会另外通过 Connect 流上报 closed + reason=resource_pressure
+  int32 skipped = 2;                          // 已选中、但执行前客户端又有了活动等原因而没有回收的数量
 }
 
 // 会话截图更新
@@ -175,6 +201,11 @@ message SessionScreenshot {
 
 // 关闭浏览器命令
 message CloseBrowserCommand {
+  string session_id = 1;
+}
+
+// 实时截图命令：machine 截图后通过 MachineMessage.session_screenshot 回报
+message RequestScreenshotCommand {
   string session_id = 1;
 }
 

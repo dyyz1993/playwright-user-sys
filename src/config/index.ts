@@ -20,7 +20,7 @@ export const config = {
             database: env.DB_NAME,
           }
         : {
-            filename: process.env.DB_FILENAME || './data/playwright-user-sys.sqlite',
+            filename: env.DB_FILENAME,
           },
     useNullAsDefault: true,
   },
@@ -31,12 +31,13 @@ export const config = {
   },
 
   session: {
-    timeout: process.env.SESSION_TIMEOUT ? parseInt(process.env.SESSION_TIMEOUT) : 60,
+    timeout: env.SESSION_TIMEOUT,
     maxPerUser: env.MAX_SESSIONS_PER_USER,
   },
 
   logging: {
-    level: process.env.LOG_LEVEL || 'info',
+    // 有测试只 mock env 对象的一部分，这里不依赖 env.js 的其它导出
+    level: env.LOG_LEVEL ?? 'info',
     prettyPrint: !env.IS_PROD,
   },
 };

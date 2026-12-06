@@ -53,6 +53,7 @@ import fs from 'fs/promises';
 import http from 'http';
 import { URL } from 'url';
 import { browserService } from '../../src/machine/browser.service.js';
+import { sessionFocusEmitter } from '../../src/machine/utils.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -415,6 +416,37 @@ describe('浏览器指纹隔离测试 (TIER-101 ~ TIER-120)', () => {
     return { browser, sessionId: sessionData.data.id, sessionData: sessionData.data };
   }
 
+  /**
+   * 创建一个综合指纹与 `exclude` 里的每一个都不同的实例（撞车就再抽，最多 maxAttempts 次）。
+   *
+   * 每个实例的指纹由 fingerprint-generator 独立抽取，但类型池很小（浏览器 × 版本 × 系统，十来种），
+   * 而 fingerprint-injector 不按实例加 canvas / WebGL / 音频噪声——抽到同一类型的两个实例指纹完全相同，
+   * 大约每十对会撞一次。所以"两个实例指纹不同"只是大概率成立：这里把撞车当成"再抽一个"。
+   * 用例要验证的是"实例之间各自独立抽取，不是所有实例共用同一份指纹"——真共用了，抽满 maxAttempts 次仍然全一样。
+   *
+   * 返回的实例由调用方负责关闭 Tab、断开连接。
+   */
+  async function createInstanceWithDistinctFingerprint(exclude: ReadonlySet<string>, maxAttempts = 5) {
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const instance = await createSessionAndConnect();
+      let tab: Awaited<ReturnType<typeof instance.browser.newPage>>;
+      try {
+        tab = await instance.browser.newPage();
+        const fp = await getFingerprint(tab);
+        if (!exclude.has(fp.hash) || attempt === maxAttempts) {
+          return { ...instance, tab, fp };
+        }
+        console.log(`   第 ${attempt} 个实例抽到了与已有实例相同的指纹类型（${fp.hash}），再抽一个`);
+      } catch (error) {
+        await instance.browser.disconnect().catch(() => undefined);
+        throw error;
+      }
+      await tab.close().catch(() => undefined);
+      await instance.browser.disconnect().catch(() => undefined);
+    }
+    throw new Error('createInstanceWithDistinctFingerprint: 不应执行到这里');
+  }
+
   // ========================================
   // TIER-101 ~ TIER-110: 同一实例指纹一致性
   // ========================================
@@ -627,11 +659,15 @@ describe('浏览器指纹隔离测试 (TIER-101 ~ TIER-120)', () => {
         const fp1 = await getFingerprint(tab1);
         const fp2 = await getFingerprint(tab2);
 
+        // 两个 Tab 都超时的话会拿到同一个兜底哈希，"相等"就成了空话：先确认两边都真的测到了音频数据
+        expect(fp1.audio.data).toBeDefined();
+        expect(fp2.audio.data).toBeDefined();
+
         // AudioContext 指纹应该相同
         expect(fp1.audio.hash).toBe(fp2.audio.hash);
         expect(fp1.audio.sampleRate).toBe(fp2.audio.sampleRate);
         console.log(`   AudioContext 指纹: ${fp1.audio.hash}`);
-        console.log(`   Sample Rate: ${fp1.audio.sampleRate} Hz`);
+        console.log(`   Sample Rate: ${fp1.audio.sampleRate} Hz, sum: ${fp1.audio.data} / ${fp2.audio.data}`);
         console.log('   ✅ AudioContext 指纹相同');
 
         console.log('✅ TIER-104 测试通过');
@@ -753,21 +789,18 @@ describe('浏览器指纹隔离测试 (TIER-101 ~ TIER-120)', () => {
       try {
         console.log('\n[指纹测试] 创建不同实例并比较指纹...');
 
-        // 创建两个不同的实例
+        // 创建两个不同的实例；第二个撞上第一个的指纹类型时会再抽（见 createInstanceWithDistinctFingerprint）
         const r1 = await createSessionAndConnect();
         browser1 = r1.browser;
         const sessionId1 = r1.sessionId;
-        const r2 = await createSessionAndConnect();
+        const tab1 = await browser1.newPage();
+        const fp1 = await getFingerprint(tab1);
+
+        const r2 = await createInstanceWithDistinctFingerprint(new Set([fp1.hash]));
         browser2 = r2.browser;
         const sessionId2 = r2.sessionId;
-
-        // 在每个实例中打开 Tab
-        const tab1 = await browser1.newPage();
-        const tab2 = await browser2.newPage();
-
-        // 获取指纹
-        const fp1 = await getFingerprint(tab1);
-        const fp2 = await getFingerprint(tab2);
+        const tab2 = r2.tab;
+        const fp2 = r2.fp;
 
         console.log(`   实例 1 指纹: ${fp1.hash} (session: ${sessionId1})`);
         console.log(`   实例 2 指纹: ${fp2.hash} (session: ${sessionId2})`);
@@ -838,18 +871,18 @@ describe('浏览器指纹隔离测试 (TIER-101 ~ TIER-120)', () => {
       let browser1;
       let browser2;
       try {
+        // 第二个实例撞上第一个的指纹类型时会再抽（见 createInstanceWithDistinctFingerprint）
         const r1 = await createSessionAndConnect();
         browser1 = r1.browser;
-        const r2 = await createSessionAndConnect();
-        browser2 = r2.browser;
-
         const tab1 = await browser1.newPage();
-        const tab2 = await browser2.newPage();
-
         const fp1 = await getFingerprint(tab1);
-        const fp2 = await getFingerprint(tab2);
 
-        // WebGL 指纹可能相同（同一 GPU），但综合哈希应该不同
+        const r2 = await createInstanceWithDistinctFingerprint(new Set([fp1.hash]));
+        browser2 = r2.browser;
+        const tab2 = r2.tab;
+        const fp2 = r2.fp;
+
+        // WebGL 指纹可能相同（同一 GPU，或者两个实例抽到了带同一张显卡的指纹类型），但综合哈希应该不同
         console.log(`   实例 1 WebGL 指纹: ${fp1.webgl.hash}`);
         console.log(`   实例 2 WebGL 指纹: ${fp2.webgl.hash}`);
         console.log(`   Renderer: ${fp1.webgl.renderer}`);
@@ -954,23 +987,24 @@ describe('浏览器指纹隔离测试 (TIER-101 ~ TIER-120)', () => {
       try {
         console.log('\n[指纹测试] 创建 3 个实例并比较指纹...');
 
+        // 后两个实例撞上已有实例的指纹类型时会再抽（见 createInstanceWithDistinctFingerprint）
         const r1 = await createSessionAndConnect();
         browser1 = r1.browser;
         const id1 = r1.sessionId;
-        const r2 = await createSessionAndConnect();
+        const tab1 = await browser1.newPage();
+        const fp1 = await getFingerprint(tab1);
+
+        const r2 = await createInstanceWithDistinctFingerprint(new Set([fp1.hash]));
         browser2 = r2.browser;
         const id2 = r2.sessionId;
-        const r3 = await createSessionAndConnect();
+        const tab2 = r2.tab;
+        const fp2 = r2.fp;
+
+        const r3 = await createInstanceWithDistinctFingerprint(new Set([fp1.hash, fp2.hash]));
         browser3 = r3.browser;
         const id3 = r3.sessionId;
-
-        const tab1 = await browser1.newPage();
-        const tab2 = await browser2.newPage();
-        const tab3 = await browser3.newPage();
-
-        const fp1 = await getFingerprint(tab1);
-        const fp2 = await getFingerprint(tab2);
-        const fp3 = await getFingerprint(tab3);
+        const tab3 = r3.tab;
+        const fp3 = r3.fp;
 
         console.log(`   实例 1 指纹: ${fp1.hash}`);
         console.log(`   实例 2 指纹: ${fp2.hash}`);
@@ -996,6 +1030,84 @@ describe('浏览器指纹隔离测试 (TIER-101 ~ TIER-120)', () => {
         if (browser1) await browser1.disconnect();
         if (browser2) await browser2.disconnect();
         if (browser3) await browser3.disconnect();
+      }
+    });
+  });
+
+  // ========================================
+  // 新 Tab 初始化脚本注册时机（TIER-101 根因回归）
+  // ========================================
+
+  describe('新 Tab 初始化脚本注册时机（首个文档不得丢脚本）', () => {
+    /**
+     * 背景：新 Tab 的页面辅助脚本（deviceMemory=8、webdriver、剪贴板与文件选择拦截、鼠标光标、焦点桥…）
+     * 过去由 targetcreated 处理器经 puppeteer Page 逐条串行注册。客户端 newPage() 一返回就导航时，
+     * 这批注册晚于导航开始，首个文档拿不到它们——TIER-101 的首个 Tab 因此与其它 Tab 指纹不一致，
+     * 首个页面的远端光标与焦点桥也失效。现在整组脚本在"目标附加"时注册完才放行页面。
+     *
+     * 这里走与生产相同的链路：manager 建会话 → 客户端经 ws 代理连接 → newPage() → 立刻导航。
+     */
+    it('REGRESSION-INIT: newPage() 后立刻 goto，首个文档必须带全部页面脚本', { timeout: 60000 }, async () => {
+      let browser: import('puppeteer-core').Browser | undefined;
+      let offFocus: (() => void) | undefined;
+      try {
+        const { browser: b, sessionId } = await createSessionAndConnect();
+        browser = b;
+        console.log('\n[初始化脚本] newPage() 后立刻导航...');
+
+        // 与生产里最常见的用法一致：newPage() 一返回就导航，中间不做任何等待
+        const tab = await browser.newPage();
+        await tab.goto(testPageUrl, { waitUntil: 'domcontentloaded', timeout: 10000 });
+        await tab.waitForFunction(() => (window as any).fingerprintReady === true, { timeout: 20000, polling: 100 });
+
+        // 直接读"首个文档"的状态：不能再次 goto，重新导航会把脚本补上，掩盖问题
+        const bridgeName = `_focusHandler_${sessionId.replace(/\W/g, '_')}`;
+        const firstDocument = await tab.evaluate((bridge: string) => {
+          // deviceMemory=8 是在实例上定义的自有属性，无论脚本先后都会赢；它缺失说明那条脚本没进这个文档
+          const w = window as any;
+          return {
+            ownDeviceMemory: Object.prototype.hasOwnProperty.call(navigator, 'deviceMemory'),
+            deviceMemory: (navigator as any).deviceMemory,
+            remoteCursor: Boolean(document.getElementById('remote-cursor-pointer')),
+            focusBridge: typeof w[bridge],
+            hash: w.fingerprintHash,
+          };
+        }, bridgeName);
+        console.log('   首个文档:', firstDocument);
+
+        expect(firstDocument.ownDeviceMemory).toBe(true);
+        expect(firstDocument.deviceMemory).toBe(8);
+        expect(firstDocument.remoteCursor).toBe(true);
+        expect(firstDocument.focusBridge).toBe('function');
+
+        // 焦点桥：页面 focusin → binding → Node 侧 rawFocusEvent（远端输入聚焦同步依赖它）
+        const focusArrived = new Promise<void>((resolve) => {
+          const handler = () => resolve();
+          sessionFocusEmitter.once(`rawFocusEvent:${sessionId}`, handler);
+          offFocus = () => sessionFocusEmitter.off(`rawFocusEvent:${sessionId}`, handler);
+        });
+        await tab.evaluate(() => {
+          const input = document.createElement('input');
+          input.id = 'focus-bridge-probe';
+          document.body.appendChild(input);
+          input.focus();
+        });
+        await Promise.race([
+          focusArrived,
+          new Promise((_resolve, reject) => setTimeout(() => reject(new Error('焦点桥事件未到达 Node 侧')), 5000)),
+        ]);
+
+        // 与"正常节奏"打开的 Tab 指纹一致（TIER-101 的原始断言）
+        const tab2 = await browser.newPage();
+        const fp2 = await getFingerprint(tab2);
+        expect(firstDocument.hash).toBe(fp2.hash);
+
+        console.log('✅ REGRESSION-INIT 测试通过');
+        await tab.close();
+        await tab2.close();
+      } finally {
+        if (offFocus) offFocus();
+        if (browser) await browser.disconnect();
       }
     });
   });

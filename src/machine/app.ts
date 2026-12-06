@@ -9,13 +9,11 @@ import { fileService } from './services/file.service.js';
 
 // 机器端状态枚举
 export enum MachineState {
-  /* eslint-disable no-unused-vars */
   STARTING = 'starting',
   RUNNING = 'running',
   RECONNECTING = 'reconnecting',
   SHUTTING_DOWN = 'shutting_down',
   STOPPED = 'stopped',
-  /* eslint-enable no-unused-vars */
 }
 
 /**
@@ -28,6 +26,9 @@ export class MachineServer {
 
   // 重连定时器
   private reconnectTimer: NodeJS.Timeout | null = null;
+
+  // 是否有一轮重连正在执行（async-retry 还没结束）
+  private reconnectInProgress = false;
 
   // 冷却定时器
   private cooldownTimer: NodeJS.Timeout | null = null;
@@ -69,6 +70,11 @@ export class MachineServer {
     // 创建独立的 gRPC 客户端实例（使用此实例的配置）
     // 注意：GrpcClient 现在需要传入配置参数
     this.grpcClient = new GrpcClient(this.config);
+
+    // 与管理端的流断开时 GrpcClient 会 emit('error')。EventEmitter 的 error 事件没有监听器会直接变成
+    // 未捕获异常，而 server.ts 的进程级兜底注册得更早、会先 exit(1)：机器端一退，上面所有会话的
+    // 浏览器都被带走（issue #86）。所以在这里接住，直接走重连。
+    this.grpcClient.on('error', (error: Error) => this.handleGrpcConnectionLoss(error));
   }
 
   /**
@@ -121,6 +127,20 @@ export class MachineServer {
         }
       } catch (cleanupError: unknown) {
         logger.warn('启动时清理临时文件失败:', cleanupError);
+      }
+
+      // 清理上次进程（kill -9 / OOM / 崩溃）遗留的浏览器进程：按 pid 登记表逐个核对后结束
+      try {
+        const { cleanupOrphanBrowsers } = await import('./browser-pid-registry.js');
+        const { killed, skipped, removed } = await cleanupOrphanBrowsers();
+        const cleaned = killed + skipped + removed;
+        if (cleaned > 0) {
+          logger.info(
+            `启动时清理了 ${cleaned} 个上次进程遗留的浏览器 (结束进程: ${killed}, 跳过: ${skipped}, 仅清登记: ${removed})`
+          );
+        }
+      } catch (orphanError: unknown) {
+        logger.warn('启动时清理遗留浏览器进程失败:', orphanError);
       }
 
       // 注册机器（使用此实例的 gRPC 客户端）
@@ -301,100 +321,13 @@ export class MachineServer {
     logger.error('未捕获的异常:', error);
 
     // 如果机器端正在停止或已停止，不处理连接错误
-    if (this.state === MachineState.SHUTTING_DOWN || this.state === MachineState.STOPPED) {
+    if (this.isStoppedOrStopping()) {
       logger.warn(`机器端当前状态为 ${this.state}，忽略连接错误`);
       return;
     }
 
-    // 检查是否是 gRPC 连接错误
-    const isGrpcConnectionError =
-      error.message &&
-      (error.message.includes('UNAVAILABLE: Connection dropped') ||
-        error.message.includes('UNAVAILABLE: No connection established') ||
-        error.message.includes('ECONNREFUSED') ||
-        error.message.includes('UNAVAILABLE'));
-
-    if (isGrpcConnectionError) {
-      logger.warn('检测到 gRPC 连接错误，将尝试重新连接而不是停止服务');
-
-      // 设置状态为重连中
-      this.setState(MachineState.RECONNECTING);
-
-      // 清除现有的重连定时器
-      if (this.reconnectTimer) {
-        clearTimeout(this.reconnectTimer);
-        this.reconnectTimer = null;
-      }
-
-      // 如果在冷却期，不立即重连
-      if (this.inCooldown) {
-        logger.warn('当前处于重连冷却期，等待冷却期结束后自动重试');
-        return;
-      }
-
-      // 使用 async-retry 库进行重试
-      this.reconnectTimer = setTimeout(async () => {
-        try {
-          // 再次检查状态，确保没有在停止中
-          if (this.state === MachineState.SHUTTING_DOWN || this.state === MachineState.STOPPED) {
-            logger.warn('机器端正在停止或已停止，取消重连');
-            return;
-          }
-
-          await retry(
-            async (bail: (_error: Error) => void, attemptNumber: number) => {
-              try {
-                // 再次检查状态
-                if (this.state === MachineState.SHUTTING_DOWN || this.state === MachineState.STOPPED) {
-                  logger.warn('机器端正在停止或已停止，取消重连');
-                  bail(new Error('取消重连'));
-                  return;
-                }
-
-                logger.info(`执行第 ${attemptNumber} 次重连尝试...`);
-                await this.grpcClient.connect();
-                logger.info('重新连接成功');
-
-                // 重连成功，设置状态为运行中
-                this.setState(MachineState.RUNNING);
-              } catch (err: unknown) {
-                logger.error(`第 ${attemptNumber} 次重连失败:`, err);
-                throw err; // 抛出错误，触发重试
-              }
-            },
-            {
-              retries: 10, // 最大重试次数
-              factor: 2, // 指数退避因子
-              minTimeout: 1000, // 最小重试间隔（毫秒）
-              maxTimeout: 60000, // 最大重试间隔（毫秒）
-              randomize: true, // 添加随机性，避免集体重试
-              onRetry: (err: Error, attempt: number) => {
-                logger.warn(`重连失败，将进行第 ${attempt} 次重试:`, err);
-              },
-            }
-          ).catch((retryError: Error) => {
-            logger.error('重连失败，已达到最大重试次数:', retryError);
-
-            // 进入冷却期
-            this.inCooldown = true;
-            logger.warn(`进入重连冷却期，${this.COOLDOWN_PERIOD / 1000} 秒后将再次尝试`);
-
-            // 设置冷却定时器
-            this.cooldownTimer = setTimeout(() => {
-              logger.info('冷却期结束，将再次尝试重连');
-              this.inCooldown = false;
-
-              // 冷却期结束后再次尝试重连
-              setImmediate(() => this.handleUncaughtException(error));
-            }, this.COOLDOWN_PERIOD);
-          });
-        } catch (outerError: unknown) {
-          logger.error('重连过程中发生外部错误:', outerError);
-        } finally {
-          this.reconnectTimer = null;
-        }
-      }, 1000); // 等待 1 秒后开始重连
-
+    if (this.isGrpcConnectionError(error)) {
+      this.handleGrpcConnectionLoss(error);
       return; // 不停止服务，不退出进程
     }
 
@@ -405,6 +338,115 @@ export class MachineServer {
         logger.error('Error during graceful stop:', err);
         process.exit(1);
       });
+  }
+
+  private isStoppedOrStopping(): boolean {
+    return this.state === MachineState.SHUTTING_DOWN || this.state === MachineState.STOPPED;
+  }
+
+  /** 是否是管理端连接层面的错误（流断开、管理端不可达） */
+  private isGrpcConnectionError(error: Error): boolean {
+    const message = error.message ?? '';
+    return (
+      message.includes('UNAVAILABLE: Connection dropped') ||
+      message.includes('UNAVAILABLE: No connection established') ||
+      message.includes('ECONNREFUSED') ||
+      message.includes('UNAVAILABLE')
+    );
+  }
+
+  /**
+   * 与管理端的连接断了：安排重连，不停止服务，也不退出进程。
+   * 机器上的浏览器都是本进程的子进程，进程一退它们全部消失。
+   */
+  private handleGrpcConnectionLoss(error: Error) {
+    logger.warn('检测到 gRPC 连接错误，将尝试重新连接而不是停止服务');
+
+    if (this.isStoppedOrStopping()) {
+      logger.warn(`机器端当前状态为 ${this.state}，忽略连接错误`);
+      return;
+    }
+
+    // 设置状态为重连中
+    this.setState(MachineState.RECONNECTING);
+
+    // 断线期间心跳看门狗每 30 秒会再触发一次。已有重连在排队或进行中就不重复安排：
+    // 两路重连会互相取消对方刚建好的流
+    if (this.reconnectTimer || this.reconnectInProgress) {
+      logger.debug('已有重连在排队或进行中，忽略重复的断线通知');
+      return;
+    }
+
+    // 如果在冷却期，不立即重连
+    if (this.inCooldown) {
+      logger.warn('当前处于重连冷却期，等待冷却期结束后自动重试');
+      return;
+    }
+
+    // 使用 async-retry 库进行重试
+    this.reconnectTimer = setTimeout(async () => {
+      this.reconnectInProgress = true;
+      try {
+        // 再次检查状态，确保没有在停止中
+        if (this.isStoppedOrStopping()) {
+          logger.warn('机器端正在停止或已停止，取消重连');
+          return;
+        }
+
+        await retry(
+          async (bail: (_error: Error) => void, attemptNumber: number) => {
+            try {
+              // 再次检查状态
+              if (this.isStoppedOrStopping()) {
+                logger.warn('机器端正在停止或已停止，取消重连');
+                bail(new Error('取消重连'));
+                return;
+              }
+
+              logger.info(`执行第 ${attemptNumber} 次重连尝试...`);
+              await this.grpcClient.connect();
+              logger.info('重新连接成功');
+
+              // 重连成功，设置状态为运行中
+              this.setState(MachineState.RUNNING);
+            } catch (err: unknown) {
+              logger.error(`第 ${attemptNumber} 次重连失败:`, err);
+              throw err; // 抛出错误，触发重试
+            }
+          },
+          {
+            retries: 10, // 最大重试次数
+            factor: 2, // 指数退避因子
+            minTimeout: 1000, // 最小重试间隔（毫秒）
+            maxTimeout: 60000, // 最大重试间隔（毫秒）
+            randomize: true, // 添加随机性，避免集体重试
+            onRetry: (err: Error, attempt: number) => {
+              logger.warn(`重连失败，将进行第 ${attempt} 次重试:`, err);
+            },
+          }
+        ).catch((retryError: Error) => {
+          logger.error('重连失败，已达到最大重试次数:', retryError);
+
+          // 进入冷却期
+          this.inCooldown = true;
+          logger.warn(`进入重连冷却期，${this.COOLDOWN_PERIOD / 1000} 秒后将再次尝试`);
+
+          // 设置冷却定时器
+          this.cooldownTimer = setTimeout(() => {
+            logger.info('冷却期结束，将再次尝试重连');
+            this.inCooldown = false;
+
+            // 冷却期结束后再次尝试重连
+            setImmediate(() => this.handleGrpcConnectionLoss(error));
+          }, this.COOLDOWN_PERIOD);
+        });
+      } catch (outerError: unknown) {
+        logger.error('重连过程中发生外部错误:', outerError);
+      } finally {
+        this.reconnectTimer = null;
+        this.reconnectInProgress = false;
+      }
+    }, 1000); // 等待 1 秒后开始重连
   }
 
   /**

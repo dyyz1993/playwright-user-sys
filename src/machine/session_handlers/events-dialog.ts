@@ -2,6 +2,7 @@ import type { WebSocket } from 'ws';
 import { logger } from '@shared/utils/logger.js';
 import { activeEventConnections } from './events-types.js';
 import { sendNotification, sendResponse } from './events-helpers.js';
+import type { DialogRespondMessage } from '../schemas/ws-events.schema.js';
 
 interface PendingRemoteDialog {
   id: string;
@@ -66,7 +67,7 @@ export function hasPendingRemoteDialog(sessionId: string): boolean {
 export async function handleDialogRespond(
   ws: WebSocket,
   _sessionId: string,
-  data: { dialogId?: string; action?: string; promptText?: string },
+  data: DialogRespondMessage,
   requestType: string,
   requestId?: string | number
 ): Promise<void> {

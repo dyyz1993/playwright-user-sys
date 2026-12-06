@@ -2,6 +2,15 @@ import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { zodToJsonSchema } from 'zod-to-json-schema';
 import { z } from 'zod';
 import { errorResponseSchema } from '../../schemas/index.js';
+import { zodToRequestSchema } from '../../schemas/route-schema.js';
+import {
+  storageStatsQueryInputSchema,
+  storageStatsQuerySchema,
+  storageCleanupInputSchema,
+  storageCleanupBodySchema,
+  storageCleanupAllInputSchema,
+  storageCleanupAllBodySchema,
+} from '../../schemas/admin-api.schema.js';
 import { createAuthenticate } from './authenticate.js';
 import { tryCatchWrapper } from '../../utils/try-catch-wrapper.js';
 import * as AdminStorageService from '../../services/admin-storage.service.js';
@@ -14,17 +23,7 @@ export async function adminApiStorageRoutes(fastify: FastifyInstance): Promise<v
     {
       onRequest: [authenticate],
       schema: {
-        querystring: {
-          type: 'object',
-          properties: {
-            userId: { type: 'number' },
-            page: { type: 'number', default: 1 },
-            limit: { type: 'number', default: 20 },
-            search: { type: 'string' },
-            sortBy: { type: 'string', enum: ['totalSize', 'username', 'sessionsSize', 'sharedSize'] },
-            sortOrder: { type: 'string', enum: ['asc', 'desc'] },
-          },
-        },
+        querystring: zodToRequestSchema(storageStatsQueryInputSchema),
         response: {
           200: zodToJsonSchema(
             z.object({
@@ -55,14 +54,7 @@ export async function adminApiStorageRoutes(fastify: FastifyInstance): Promise<v
       },
     },
     tryCatchWrapper(async (request: FastifyRequest, reply: FastifyReply) => {
-      const query = request.query as {
-        userId?: number;
-        page?: number;
-        limit?: number;
-        search?: string;
-        sortBy?: 'totalSize' | 'username' | 'sessionsSize' | 'sharedSize';
-        sortOrder?: 'asc' | 'desc';
-      };
+      const query = storageStatsQuerySchema.parse(request.query);
 
       const result = await AdminStorageService.getStorageStats(query);
 
@@ -78,14 +70,7 @@ export async function adminApiStorageRoutes(fastify: FastifyInstance): Promise<v
     {
       onRequest: [authenticate],
       schema: {
-        body: {
-          type: 'object',
-          properties: {
-            userIds: { type: 'array', items: { type: 'number' } },
-            type: { type: 'string', enum: ['sessions', 'shared', 'all'] },
-          },
-          required: ['userIds', 'type'],
-        },
+        body: zodToRequestSchema(storageCleanupInputSchema),
         response: {
           200: zodToJsonSchema(
             z.object({
@@ -112,20 +97,9 @@ export async function adminApiStorageRoutes(fastify: FastifyInstance): Promise<v
     },
     tryCatchWrapper(async (request: FastifyRequest, reply: FastifyReply) => {
       const adminId = request.user?.id;
-      const body = request.body as {
-        userIds: number[];
-        type: 'sessions' | 'shared' | 'all';
-      };
+      const { userIds, type } = storageCleanupBodySchema.parse(request.body);
 
-      if (!body.userIds || !Array.isArray(body.userIds) || body.userIds.length === 0) {
-        return reply.status(400).send({ success: false, error: '请提供要清理的用户 ID 列表' });
-      }
-
-      if (!['sessions', 'shared', 'all'].includes(body.type)) {
-        return reply.status(400).send({ success: false, error: '无效的清理类型' });
-      }
-
-      const result = await AdminStorageService.cleanupUserData(body.userIds, body.type, adminId || 0);
+      const result = await AdminStorageService.cleanupUserData(userIds, type, adminId || 0);
 
       return reply.send({
         success: true,
@@ -139,12 +113,7 @@ export async function adminApiStorageRoutes(fastify: FastifyInstance): Promise<v
     {
       onRequest: [authenticate],
       schema: {
-        body: {
-          type: 'object',
-          properties: {
-            days: { type: 'number' },
-          },
-        },
+        body: zodToRequestSchema(storageCleanupAllInputSchema),
         response: {
           200: zodToJsonSchema(
             z.object({
@@ -164,9 +133,9 @@ export async function adminApiStorageRoutes(fastify: FastifyInstance): Promise<v
     },
     tryCatchWrapper(async (request: FastifyRequest, reply: FastifyReply) => {
       const adminId = request.user?.id;
-      const body = request.body as { days?: number };
+      const { days } = storageCleanupAllBodySchema.parse(request.body);
 
-      const result = await AdminStorageService.cleanupAllOldData(body.days, adminId || 0);
+      const result = await AdminStorageService.cleanupAllOldData(days, adminId || 0);
 
       return reply.send({
         success: true,

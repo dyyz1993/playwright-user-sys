@@ -20,6 +20,29 @@ const positiveIntSchema = z.coerce.number().int().positive();
 /** 非空字符串 */
 const nonEmptyString = z.string().trim().min(1);
 
+/**
+ * 浏览器 profile 根目录（USER_DATA_DIR）。只能是绝对路径：相对路径按进程工作目录解析，
+ * 而这个变量存在的意义就是让 profile 不跟着工作目录走。
+ */
+const userDataDirSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .refine((value) => path.isAbsolute(value), '必须是绝对路径（例如 /var/lib/machine/user-data）')
+  .refine(isSafeUserDataRoot, '不能是根目录 / 或用户主目录：请指定一个专门存放浏览器 profile 的目录');
+
+/**
+ * USER_DATA_DIR 的最小合理性检查。
+ *
+ * 关闭会话和启动时的遗留清理，会对根目录下面由 userId / sessionId 推导出来的目录做递归删除
+ * （resolvePathInsideRoots 负责挡住「根目录之外」的路径）。根目录本身如果配成 / 或用户主目录，
+ * 一次错误推导就够删掉整盘 / 整个主目录里的东西，所以在加载配置时直接拒绝启动。
+ */
+function isSafeUserDataRoot(value: string): boolean {
+  const resolved = path.resolve(value);
+  return resolved !== path.parse(resolved).root && resolved !== path.resolve(os.homedir());
+}
+
 /** `host:port`，例：manager:50051；只支持 IPv4 / 域名，不支持 IPv6 字面量 */
 const hostPortSchema = z
   .string()
@@ -76,8 +99,16 @@ export const machineEnvSchema = z.object({
   SESSION_IDLE_RECLAIM_MIN_MS: positiveIntSchema.default(300_000),
 
   // ---- 身份与连接 ----
-  /** 数据目录, 默认 <cwd>/data */
+  /**
+   * 数据目录, 默认 <cwd>/data。管 storageState 等临时目录、pid 登记表、截图目录和上传临时目录；
+   * 浏览器 profile 根目录归 USER_DATA_DIR 管（不配时是 <cwd>/data/user-data，不跟 DATA_DIR 走）
+   */
   DATA_DIR: unsetIfBlank(nonEmptyString.default(path.join(process.cwd(), 'data'))),
+  /**
+   * 浏览器 profile 根目录, 可选, 必须是绝对路径。不配置时是 <cwd>/data/user-data（逐字节不变，
+   * 现有部署升级后路径不能动）。裸机按版本分目录部署时工作目录每换一次就找不到以前的 profile，必须配它
+   */
+  USER_DATA_DIR: unsetIfBlank(userDataDirSchema.optional()),
   /** 机器唯一标识, 缺省每次加载配置时生成一个 uuid */
   MACHINE_ID: unsetIfBlank(nonEmptyString.optional()),
   /** 机器显示名称, 默认取主机名 */

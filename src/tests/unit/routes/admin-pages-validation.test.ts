@@ -59,6 +59,8 @@ vi.mock('../../../services/auth.service.js', () => ({ webLogin: mockWebLogin }))
 const GOOD_UUID = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
 const flashes: Array<{ type: string; message: string }> = [];
 const rendered: Array<Record<string, unknown>> = [];
+// 认证钩子不在被测范围内：直接当作已登录的用户。默认是管理员，用例可以切成普通用户
+let currentRole = 'admin';
 
 async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({ logger: false, ajv: ajvOptions });
@@ -67,12 +69,11 @@ async function buildApp(): Promise<FastifyInstance> {
   await app.register(formbody);
   // 登录成功要写 token cookie，与生产一样注册 cookie
   await app.register(cookie);
-  // 认证钩子不在被测范围内：直接当作已登录的管理员
   app.decorate('verifyJWT', async () => {});
   app.decorateRequest('user', undefined as unknown as Record<string, unknown>);
   app.decorateRequest('flash', undefined as unknown as (..._args: never[]) => void);
   app.addHook('onRequest', async (request) => {
-    request.user = { id: 1, role: 'admin', username: 'root' };
+    request.user = { id: 1, role: currentRole, username: 'root' };
     request.flash = (type: string, message: string) => {
       flashes.push({ type, message });
     };
@@ -184,6 +185,7 @@ describe('admin 页面路由 - 路由级（app.inject）', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    currentRole = 'admin';
     flashes.length = 0;
     rendered.length = 0;
     pageControllers.getUsersPageData.mockResolvedValue({ users: [] });
@@ -318,6 +320,30 @@ describe('admin 页面路由 - 路由级（app.inject）', () => {
       });
       const credits = await app.inject({ method: 'GET', url: '/admin/credits/history?page=2' });
       expect(credits.statusCode).toBe(200);
+      expect(pageControllers.getCreditsHistoryPageData).toHaveBeenCalledWith({ page: '2' });
+    });
+  });
+
+  describe('GET /admin/credits/history 的管理员校验', () => {
+    it('已知坏样本：已登录但不是管理员（role=user）→ 302 到 /admin，不查全员积分流水', async () => {
+      currentRole = 'user';
+
+      const res = await app.inject({ method: 'GET', url: '/admin/credits/history' });
+
+      expect(res.statusCode).toBe(302);
+      expect(res.headers.location).toBe('/admin');
+      expect(rendered).toHaveLength(0);
+      expect(pageControllers.getCreditsHistoryPageData).not.toHaveBeenCalled();
+    });
+
+    it('管理员 → 200，积分流水交给 controller', async () => {
+      currentRole = 'admin';
+
+      const res = await app.inject({ method: 'GET', url: '/admin/credits/history?page=2' });
+
+      expect(res.statusCode).toBe(200);
+      expect(res.headers['content-type']).toContain('text/html');
+      expect(pageControllers.getCreditsHistoryPageData).toHaveBeenCalledTimes(1);
       expect(pageControllers.getCreditsHistoryPageData).toHaveBeenCalledWith({ page: '2' });
     });
   });

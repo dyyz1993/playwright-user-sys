@@ -1419,11 +1419,23 @@ class BrowserViewer {
     var self = this;
     var img = this.img;
 
+    // 换帧时 img.src 被换成新图，从换 src 到新图解码完成之间 naturalWidth/naturalHeight 是 0；
+    // 这段时间里点击若直接乘这两个值，坐标会被算成 (0,0) 落到远程页面左上角（负载越高解码越慢越容易撞上）。
+    // 所以记住最近一帧解码完成时的尺寸，natural 尺寸为 0 的间隙用它兜底；首帧未到时没有旧值，维持原行为。
+    var lastNaturalWidth = 0;
+    var lastNaturalHeight = 0;
+    img.addEventListener('load', function () {
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        lastNaturalWidth = img.naturalWidth;
+        lastNaturalHeight = img.naturalHeight;
+      }
+    });
+
     function getCoords(e) {
       var vpr = self._viewport.getBoundingClientRect();
       return {
-        x: Math.round((e.clientX - vpr.left) / vpr.width * self.img.naturalWidth),
-        y: Math.round((e.clientY - vpr.top) / vpr.height * self.img.naturalHeight)
+        x: Math.round((e.clientX - vpr.left) / vpr.width * (self.img.naturalWidth || lastNaturalWidth)),
+        y: Math.round((e.clientY - vpr.top) / vpr.height * (self.img.naturalHeight || lastNaturalHeight))
       };
     }
 
@@ -1432,8 +1444,8 @@ class BrowserViewer {
       var vpW = vp ? vp.offsetWidth : 1;
       var vpH = vp ? vp.offsetHeight : 1;
       return {
-        x: Math.round((self._cursorX / vpW) * self.img.naturalWidth),
-        y: Math.round((self._cursorY / vpH) * self.img.naturalHeight)
+        x: Math.round((self._cursorX / vpW) * (self.img.naturalWidth || lastNaturalWidth)),
+        y: Math.round((self._cursorY / vpH) * (self.img.naturalHeight || lastNaturalHeight))
       };
     }
 

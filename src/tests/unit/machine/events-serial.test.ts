@@ -122,8 +122,9 @@ afterEach(() => {
   for (const ws of activeEventConnections.keys()) {
     clearInterval(activeEventConnections.get(ws)?._clipboardPollInterval);
     activeEventConnections.delete(ws);
-    eventProcessing.stepTimeoutMs = 45_000;
   }
+  // 无条件复位：写在循环里时，没有活动连接的用例（断连类）不会执行到，45 秒上限会漏进下一个用例
+  eventProcessing.stepTimeoutMs = 45_000;
 });
 
 describe('/events 连接上的消息按到达顺序串行处理', () => {

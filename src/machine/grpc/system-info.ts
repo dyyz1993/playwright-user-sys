@@ -6,25 +6,50 @@ import { logger } from '@shared/utils/logger.js';
 import { machineEnv } from '../config.js';
 
 let lastCpuInfo: { idle: number; total: number } | null = null;
+/** 上一次算出的宿主机 CPU（两次采样落在同一毫秒、算不出差值时原样返回） */
+let lastHostCpuUsage: number | null = null;
 
 /**
- * CPU 使用率 = max(容器自身 CPU%, 宿主机全局 CPU%)。
- * - 容器自身：cgroup v2 的 cpu.stat 差值（同一宿主机上的多个容器读 os.cpus() 拿到的都是宿主机全局的数，
- *   分不出谁出事），反映"自己的会话把它压满"
- * - 宿主机全局：os.cpus() 差值，反映"被同机其它负载饿死"
- * cgroup 文件读不到（裸机、macOS、Windows）或首次采样没有差值时，与旧实现完全一致。
+ * CPU 读数口径（MACHINE_CPU_USAGE_BASIS）：
+ * - own（默认）：只看机器自己的 CPU。容器内（cgroup v2 可读）用容器自身的 CPU%；裸机没有 cgroup 就是宿主机全局
+ *   （裸机上宿主机的负载本来就是它自己的）。和别的负载共用宿主机时，别人的负载不会让这台机器被判过载（issue #119）
+ * - host：只用宿主机全局 CPU
+ * - max：max(容器自身, 宿主机全局)，2026-12 之前的旧行为
  */
-export function getCpuUsage(): number {
-  const hostUsage = getHostCpuUsage();
-  const containerUsage = sampleContainerCpuUsage();
-  if (containerUsage === null) {
-    return hostUsage;
-  }
-  return Math.max(hostUsage, containerUsage);
+export type CpuUsageBasis = 'own' | 'host' | 'max';
+
+const CPU_USAGE_BASES: readonly CpuUsageBasis[] = ['own', 'host', 'max'];
+
+/** 读 MACHINE_CPU_USAGE_BASIS；没配 / 配了不认识的值按 own（启动时已由 schema 校验过，这里只是兜底） */
+export function getCpuUsageBasis(): CpuUsageBasis {
+  const raw = machineEnv.MACHINE_CPU_USAGE_BASIS;
+  return CPU_USAGE_BASES.includes(raw as CpuUsageBasis) ? (raw as CpuUsageBasis) : 'own';
 }
 
-// 宿主机全局 CPU 使用率（os.cpus() 两次采样的差值）
-function getHostCpuUsage(): number {
+/**
+ * 一次采样同时给出两个口径，心跳里分别上报：
+ * - cpu：过载判定用的读数，口径由 MACHINE_CPU_USAGE_BASIS 决定
+ * - hostCpu：宿主机全局 CPU（管理端只用来在实例数相同的机器之间降权，不参与过载判定）
+ * 宿主机两次采样必须在同一个函数里取：os.cpus() 差值只有一份状态，分开各取一次第二次的差值是 0
+ */
+export function getCpuUsages(): { cpu: number; hostCpu: number } {
+  const hostCpu = getHostCpuUsage();
+  const basis = getCpuUsageBasis();
+  if (basis === 'host') {
+    return { cpu: hostCpu, hostCpu };
+  }
+  const containerUsage = sampleContainerCpuUsage();
+  const cpu = containerUsage === null ? hostCpu : basis === 'max' ? Math.max(hostCpu, containerUsage) : containerUsage;
+  return { cpu, hostCpu };
+}
+
+/** 过载判定用的 CPU 使用率（口径见 CpuUsageBasis） */
+export function getCpuUsage(): number {
+  return getCpuUsages().cpu;
+}
+
+/** 宿主机全局 CPU 使用率（os.cpus() 两次采样的差值） */
+export function getHostCpuUsage(): number {
   try {
     const cpus = os.cpus();
 
@@ -52,11 +77,15 @@ function getHostCpuUsage(): number {
     const idleDiff = idle - lastCpuInfo.idle;
     const totalDiff = total - lastCpuInfo.total;
 
+    // 两次采样之间 CPU 计数没有变化（同一毫秒内又取了一次）：保留上一个采样点，返回上次的结果
+    if (totalDiff <= 0) {
+      return lastHostCpuUsage ?? 0;
+    }
     lastCpuInfo = { idle, total };
 
-    const cpuUsage = totalDiff > 0 ? 100 - (idleDiff / totalDiff) * 100 : 0;
-
-    return Math.min(Math.max(cpuUsage, 0), 100);
+    const cpuUsage = 100 - (idleDiff / totalDiff) * 100;
+    lastHostCpuUsage = Math.min(Math.max(cpuUsage, 0), 100);
+    return lastHostCpuUsage;
   } catch (error: unknown) {
     logger.error('计算CPU使用率失败:', error);
     try {
@@ -180,8 +209,10 @@ let capacityCoresCache: number | null = null;
 // 仅供测试重置缓存（宿主机和容器的 CPU 采样、cpu.max 缓存）
 export function resetCpuUsageCache(): void {
   lastCpuInfo = null;
+  lastHostCpuUsage = null;
   lastCpuSample = null;
   capacityCoresCache = null;
+  waitingForFirstContainerDelta = true;
 }
 
 // 读 cgroup 文件，返回去掉首尾空白的内容；读不到返回 null
@@ -207,8 +238,8 @@ function getContainerCapacityCores(): number {
   return capacityCoresCache;
 }
 
-// 采样容器 CPU：Linux 上读 cpu.stat 并与上一次采样求差；非 Linux / 读不到 / 首次采样返回 null
-function sampleContainerCpuUsage(): number | null {
+/** 读一次 cgroup cpu.stat 的累计 CPU 时间；非 Linux / 读不到 / 没有该字段返回 null */
+function readCpuUsageSample(): CpuUsageSample | null {
   if (os.platform() !== 'linux') {
     return null;
   }
@@ -221,18 +252,72 @@ function sampleContainerCpuUsage(): number | null {
     if (usageUs === null) {
       return null;
     }
-    const now = Date.now();
-    const prev = lastCpuSample;
-    lastCpuSample = { atMs: now, usageUs };
-    if (!prev) {
+    return { atMs: Date.now(), usageUs };
+  } catch (error: unknown) {
+    logger.debug('读取容器 CPU 用量失败，忽略:', error);
+    return null;
+  }
+}
+
+/** 进程启动时还没有可用基线的话，首次读数阻塞这么久补一次差值（整个进程只发生一次） */
+export const FIRST_CPU_SAMPLE_INTERVAL_MS = 200;
+
+// 同步等待（Atomics.wait）。只在首次读数补差值时用一次：心跳是同步构造的，等不了异步
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+// 进程启动时先采一次容器 CPU 做基线：own 口径下第一份心跳就必须是容器自身的读数，
+// 不能因为没有差值回退成宿主机全局值（会把宿主机上别人的负载带进来）
+function primeContainerCpuBaseline(): void {
+  if (lastCpuSample === null) {
+    lastCpuSample = readCpuUsageSample();
+  }
+}
+
+// 还没算出过一次有效的容器 CPU 差值。为 true 时基线不可用会同步等一小段补采，之后不再等
+let waitingForFirstContainerDelta = true;
+
+/**
+ * 采样容器 CPU：Linux 上读 cpu.stat 并与上一次采样求差；非 Linux / 读不到返回 null。
+ * 启动时的基线不可用（没读到 / 离第一次调用太近，没有差值）时，首次调用同步等一小段再采一次
+ */
+function sampleContainerCpuUsage(): number | null {
+  if (os.platform() !== 'linux') {
+    return null;
+  }
+  try {
+    let baseline = lastCpuSample;
+    let curr = readCpuUsageSample();
+    if (curr === null) {
       return null;
     }
-    return computeContainerCpuUsage(prev, lastCpuSample, getContainerCapacityCores());
+
+    let usage = baseline === null ? null : computeContainerCpuUsage(baseline, curr, getContainerCapacityCores());
+    if (usage === null && waitingForFirstContainerDelta) {
+      // 以现在这次采样为基线，等一小段再采一次
+      baseline = curr;
+      sleepSync(FIRST_CPU_SAMPLE_INTERVAL_MS);
+      curr = readCpuUsageSample();
+      if (curr === null) {
+        return null;
+      }
+      usage = computeContainerCpuUsage(baseline, curr, getContainerCapacityCores());
+    }
+    // 不管算不算得出来都记下这次采样：差值无效（比如容器重启后计数回退）时下一次以它为基线，不会一直无效
+    lastCpuSample = curr;
+    if (usage === null) {
+      return null;
+    }
+    waitingForFirstContainerDelta = false;
+    return usage;
   } catch (error: unknown) {
     logger.debug('采样容器 CPU 使用率失败，忽略:', error);
     return null;
   }
 }
+
+primeContainerCpuBaseline();
 
 // 容器内存使用率：Linux 上 memory.max 是有限数值时按 (memory.current − inactive_file) / memory.max；
 // 其它情况返回 null，由调用方走 /proc/meminfo

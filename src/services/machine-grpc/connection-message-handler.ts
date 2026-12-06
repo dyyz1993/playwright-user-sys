@@ -62,13 +62,24 @@ export class ConnectionMessageHandler {
      * 阈值判断自己出错时为 undefined，汇总日志里如实写 unknown，不冒充 false
      */
     let overload: { overloaded: boolean; reason: string } | undefined;
+    /**
+     * 宿主机全局 CPU（%）。只用来在实例数相同的机器之间降权，不参与过载判定。
+     * proto 里是 double，旧机器端没发时线上是 0：按未知（undefined）处理，不降权、日志里不打
+     */
+    let hostCpuUsage: number | undefined;
     try {
       logger.debug(`收到心跳 (${machineId}): ${JSON.stringify(heartbeat)}`);
 
       // 先把心跳写进内存，再去碰数据库：数据库断连 / 拿连接卡住时，
       // 内存里的 last_heartbeat 也必须是新的，否则 checkMachineStatus 会把活着的机器误判为离线
       const { memoryStore } = await import('../memory-store.service.js');
-      memoryStore.touchMachineHeartbeat(machineId, heartbeat);
+      hostCpuUsage = heartbeat.host_cpu_usage && heartbeat.host_cpu_usage > 0 ? heartbeat.host_cpu_usage : undefined;
+      const metrics = { ...heartbeat };
+      delete metrics.host_cpu_usage;
+      memoryStore.touchMachineHeartbeat(
+        machineId,
+        hostCpuUsage === undefined ? metrics : { ...metrics, host_cpu_usage: hostCpuUsage }
+      );
 
       const machine = await MachineModel.findById(machineId);
 
@@ -94,6 +105,7 @@ export class ConnectionMessageHandler {
           proxy_port: machine.proxyPort || 8080,
           cpu_usage: heartbeat.cpu_usage,
           memory_usage: heartbeat.memory_usage,
+          ...(hostCpuUsage === undefined ? {} : { host_cpu_usage: hostCpuUsage }),
           disk_space: heartbeat.disk_usage || 0,
           active_sessions: heartbeat.active_sessions,
           max_sessions: machine.maxInstances,
@@ -168,6 +180,7 @@ export class ConnectionMessageHandler {
         maxSessions,
         overloaded: overload?.overloaded ?? 'unknown',
         overloadReason: overload?.reason,
+        hostCpuUsage,
         maxIdleMs: idleValues.length > 0 ? Math.max(...idleValues) : undefined,
       });
     } catch (error: unknown) {

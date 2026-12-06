@@ -385,6 +385,55 @@ describe('ConnectionMessageHandler.handleHeartbeat 末尾输出汇总日志', ()
     expect(summaryLines()[0]).toContain('过载 unknown, 最久空闲 812s');
   });
 
+  describe('宿主机全局 CPU（issue #119）：只降权、进内存态、进汇总日志，不参与过载判定', () => {
+    it('CS-17: 心跳带 host_cpu_usage：写进内存态，汇总日志带上；自身不忙就不算过载', async () => {
+      const { memoryStore } = await import('../../../services/memory-store.service.js');
+      const handler = new ConnectionMessageHandler({} as never);
+
+      await handler.handle('m-1', { heartbeat: heartbeat({ host_cpu_usage: 97 }) });
+
+      expect(vi.mocked(memoryStore.touchMachineHeartbeat)).toHaveBeenCalledWith(
+        'm-1',
+        expect.objectContaining({ cpu_usage: 10, memory_usage: 20, host_cpu_usage: 97 })
+      );
+      expect(vi.mocked(memoryStore.updateMachineStatus)).toHaveBeenCalledWith(
+        expect.objectContaining({ machine_id: 'm-1', cpu_usage: 10, memory_usage: 20, host_cpu_usage: 97 })
+      );
+      expect(summaryLines()[0]).toBe(
+        '容量心跳 (node-a, 会话 2/10, 过载 false, 宿主机 CPU 97%, 最久空闲 812s, 回收请求 累计 0/实际回收 0, 过载心跳 0, 全部过载回退 0/拒绝 0)'
+      );
+      expect(getCapacityCounters('m-1').overloadHeartbeats).toBe(0);
+      expect(mockLogger.error).not.toHaveBeenCalled();
+    });
+
+    it('CS-18: 旧机器端（没发 host_cpu_usage，线上是默认值 0）：按未知处理，不写内存态、日志里不打', async () => {
+      const { memoryStore } = await import('../../../services/memory-store.service.js');
+      const handler = new ConnectionMessageHandler({} as never);
+
+      await handler.handle('m-1', { heartbeat: heartbeat({ host_cpu_usage: 0 }) });
+      await handler.handle('m-1', { heartbeat: heartbeat() });
+
+      for (const call of vi.mocked(memoryStore.touchMachineHeartbeat).mock.calls) {
+        expect(call[1]).not.toHaveProperty('host_cpu_usage');
+      }
+      for (const call of vi.mocked(memoryStore.updateMachineStatus).mock.calls) {
+        expect(call[0]).not.toHaveProperty('host_cpu_usage');
+      }
+      expect(summaryLines()).toHaveLength(2);
+      for (const line of summaryLines()) {
+        expect(line).not.toContain('宿主机 CPU');
+      }
+    });
+
+    it('CS-19: 自身过载时照样判过载，即使宿主机很空闲', async () => {
+      const handler = new ConnectionMessageHandler({} as never);
+
+      await handler.handle('m-1', { heartbeat: heartbeat({ cpu_usage: 96, memory_usage: 40, host_cpu_usage: 3 }) });
+
+      expect(summaryLines()[0]).toContain('过载 true (cpu 96%), 宿主机 CPU 3%');
+    });
+  });
+
   it('CS-15: 库里查不到机器时，并发槽上限退回内存态，没有内存态就用上报值', async () => {
     const { memoryStore } = await import('../../../services/memory-store.service.js');
     mockMachineFindById.mockResolvedValue(null);

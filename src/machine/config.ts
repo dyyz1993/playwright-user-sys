@@ -115,6 +115,12 @@ export const machineEnvSchema = z.object({
   MACHINE_NAME: unsetIfBlank(nonEmptyString.optional()),
   /** 管理端 gRPC 地址, 格式 host:port, 默认 localhost:50051 */
   MANAGER_HOST: unsetIfBlank(hostPortSchema.default('localhost:50051')),
+  /**
+   * 心跳里 CPU 使用率的口径（#119）：own = 只看机器自己的 CPU（容器内用 cgroup 自身的 CPU%，裸机就是宿主机全局），
+   * 默认；host = 只用宿主机全局；max = max(自身, 宿主机全局)，2026-12 之前的旧行为。
+   * 和别的负载共用宿主机时用默认的 own，否则别人的负载会让这台机器被判过载
+   */
+  MACHINE_CPU_USAGE_BASIS: unsetIfBlank(z.enum(['own', 'host', 'max']).default('own')),
   /** Chrome 可执行文件路径, 缺省按平台取默认值 */
   CHROME_PATH: unsetIfBlank(nonEmptyString.optional()),
   /** 机器对外 IP（或域名）, 缺省自动探测第一块非回环 IPv4 网卡 */

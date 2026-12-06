@@ -316,6 +316,13 @@ export class MachineModel {
         }
       }
 
+      // 宿主机全局 CPU 只用来降权（issue #119）：实例数相同时宿主机 CPU 低的先选，未知的（旧机器端不报）按 0 不降权。
+      // Array.prototype.sort 是稳定的，上面 SQL 的 id 次序保留作最后的兜底，结果确定
+      const hostCpuOf = await this.getHostCpuUsageLookup();
+      healthy = [...healthy].sort(
+        (a, b) => a.instance_count - b.instance_count || (hostCpuOf(a.id) ?? 0) - (hostCpuOf(b.id) ?? 0)
+      );
+
       // 按负载过滤：指标过期的机器按未知处理，不算过载
       const overloaded: Array<{ id: string; reason: string }> = [];
       const candidates = healthy.filter((machine) => {
@@ -360,7 +367,11 @@ export class MachineModel {
       }
 
       const machine = candidates[0];
-      logger.info(`选择机器: ${machine.id}, 当前实例数: ${machine.instance_count}/${machine.max_instances}`);
+      const hostCpu = hostCpuOf(machine.id);
+      logger.info(
+        `选择机器: ${machine.id}, 当前实例数: ${machine.instance_count}/${machine.max_instances}` +
+          `${hostCpu === undefined ? '' : `, 宿主机 CPU ${hostCpu}%`}`
+      );
 
       return mapMachineRow(machine);
     } catch (error: unknown) {
@@ -390,6 +401,20 @@ export class MachineModel {
       .orderBy('id', 'asc')
       .select('id');
     return machines.map((machine) => machine.id);
+  }
+
+  /**
+   * 取「机器 id → 宿主机全局 CPU」的查表函数。宿主机 CPU 只在内存态（心跳写入），不查库、不落表；
+   * 内存态取不到时返回「全部未知」，不影响分配
+   */
+  private static async getHostCpuUsageLookup(): Promise<(machineId: string) => number | undefined> {
+    try {
+      const { memoryStore } = await import('../services/memory-store.service.js');
+      return (machineId: string) => memoryStore.getMachine(machineId)?.host_cpu_usage;
+    } catch (error: unknown) {
+      logger.warn('读取机器的宿主机 CPU 失败，按未知处理:', error);
+      return () => undefined;
+    }
   }
 
   // 判断机器是否过载，返回过载原因（未过载或指标未知时返回空字符串）

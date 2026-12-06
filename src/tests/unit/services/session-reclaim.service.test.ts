@@ -294,6 +294,22 @@ describe('session-reclaim.service', () => {
       expect(mockReclaimIdleSessions).toHaveBeenCalledTimes(1);
     });
 
+    it('SH-08: 机器自身不忙、只是宿主机全局 CPU 很高（host_cpu_usage）：不算过载，不回收（issue #119）', async () => {
+      mockReclaim([]);
+      const busyHost = { cpu_usage: 10, memory_usage: 20, host_cpu_usage: 99 };
+
+      for (let i = 0; i < 4; i += 1) {
+        const result = await mod.handleHeartbeatOverload('machine-1', busyHost);
+        expect(result).toEqual({ overloaded: false, reason: '' });
+      }
+
+      expect(mockReclaimIdleSessions).not.toHaveBeenCalled();
+      const { getCapacityCounters, resetCapacityStats } = await import('../../../services/capacity-stats.service.js');
+      resetCapacityStats();
+      await mod.handleHeartbeatOverload('machine-1', busyHost);
+      expect(getCapacityCounters('machine-1').overloadHeartbeats).toBe(0);
+    });
+
     it('SH-04: 多台机器各自计数，互不影响', async () => {
       mockReclaim([]);
 

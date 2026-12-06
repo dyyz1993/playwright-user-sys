@@ -63,8 +63,13 @@ class MemoryStoreService extends EventEmitter {
     if (status.grpc_port !== undefined) logFields.push(`grpc_port=${status.grpc_port}`);
     if (status.cpu_usage !== undefined) logFields.push(`cpu_usage=${status.cpu_usage}`);
     if (status.memory_usage !== undefined) logFields.push(`memory_usage=${status.memory_usage}`);
+    if (status.host_cpu_usage !== undefined) logFields.push(`host_cpu_usage=${status.host_cpu_usage}`);
     logger.info(`[MemoryStore] updateMachineStatus: ${logFields.join(', ')}`);
 
+    // 心跳先走 touchMachineHeartbeat 再到这里，整条重建时要把宿主机 CPU 带过去（它不查库，只存在内存里）
+    if (status.host_cpu_usage === undefined && existingStatus?.host_cpu_usage !== undefined) {
+      status = { ...status, host_cpu_usage: existingStatus.host_cpu_usage };
+    }
     const newStatus = this.machineStore.createFromStatus(status);
 
     logger.info(
@@ -88,7 +93,13 @@ class MemoryStoreService extends EventEmitter {
    */
   touchMachineHeartbeat(
     machineId: string,
-    metrics: { cpu_usage?: number; memory_usage?: number; disk_usage?: number; active_sessions?: number }
+    metrics: {
+      cpu_usage?: number;
+      memory_usage?: number;
+      disk_usage?: number;
+      active_sessions?: number;
+      host_cpu_usage?: number;
+    }
   ): boolean {
     const status = this.machineStore.get(machineId);
     if (!status) {
@@ -98,6 +109,7 @@ class MemoryStoreService extends EventEmitter {
     status.last_heartbeat = new Date();
     if (metrics.cpu_usage !== undefined) status.cpu_usage = metrics.cpu_usage;
     if (metrics.memory_usage !== undefined) status.memory_usage = metrics.memory_usage;
+    if (metrics.host_cpu_usage !== undefined) status.host_cpu_usage = metrics.host_cpu_usage;
     if (metrics.disk_usage !== undefined) status.disk_space = metrics.disk_usage;
     if (metrics.active_sessions !== undefined) status.active_sessions = metrics.active_sessions;
 

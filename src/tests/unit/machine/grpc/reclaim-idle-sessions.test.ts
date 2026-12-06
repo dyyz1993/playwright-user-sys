@@ -31,6 +31,7 @@ vi.mock('../../../../machine/config.js', () => ({
 vi.mock('../../../../machine/health.service.js', () => ({ setGrpcConnected: vi.fn() }));
 vi.mock('../../../../machine/grpc/system-info.js', () => ({
   getCpuUsage: vi.fn().mockReturnValue(10),
+  getCpuUsages: vi.fn().mockReturnValue({ cpu: 10, hostCpu: 10 }),
   getMemoryUsage: vi.fn().mockReturnValue(20),
   getDiskUsage: vi.fn().mockResolvedValue(30),
 }));

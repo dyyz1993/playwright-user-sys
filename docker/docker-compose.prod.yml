@@ -113,6 +113,9 @@ services:
       - DISCONNECTION_TIMEOUT=${DISCONNECTION_TIMEOUT:-600000}
       # 提前回收空闲会话（资源紧张时）的最小空闲时长（毫秒），是管理端那个值的下限
       - SESSION_IDLE_RECLAIM_MIN_MS=${SESSION_IDLE_RECLAIM_MIN_MS:-300000}
+      # 心跳里 CPU 使用率的口径：own = 只看机器自己的 CPU（和别的负载共用宿主机时用这个，默认）；
+      # host = 只用宿主机全局；max = max(自身, 宿主机全局)（2026-12 之前的旧行为）
+      - MACHINE_CPU_USAGE_BASIS=${MACHINE_CPU_USAGE_BASIS:-own}
       - HEARTBEAT_INTERVAL=${HEARTBEAT_INTERVAL}
       - CHROME_BIN=/opt/google/chrome/chromium
       - CHROME_PATH=/opt/google/chrome/chromium
@@ -172,6 +175,9 @@ services:
       - DISCONNECTION_TIMEOUT=${DISCONNECTION_TIMEOUT:-600000}
       # 提前回收空闲会话（资源紧张时）的最小空闲时长（毫秒），是管理端那个值的下限
       - SESSION_IDLE_RECLAIM_MIN_MS=${SESSION_IDLE_RECLAIM_MIN_MS:-300000}
+      # 心跳里 CPU 使用率的口径：own = 只看机器自己的 CPU（和别的负载共用宿主机时用这个，默认）；
+      # host = 只用宿主机全局；max = max(自身, 宿主机全局)（2026-12 之前的旧行为）
+      - MACHINE_CPU_USAGE_BASIS=${MACHINE_CPU_USAGE_BASIS:-own}
       - HEARTBEAT_INTERVAL=${HEARTBEAT_INTERVAL}
       - CHROME_BIN=/opt/google/chrome/chromium
       - CHROME_PATH=/opt/google/chrome/chromium

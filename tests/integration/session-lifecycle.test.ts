@@ -20,9 +20,16 @@
  * INT-LIFECYCLE-016: 机器离线时的会话结算（issue #69）
  * INT-LIFECYCLE-017: 创建后从未接入的会话超时结算
  * INT-LIFECYCLE-018: 机器上报 closed + reason（空闲被回收）按过期结算，带原因且只结算一次
+ *
+ * 会话已结束后再连 WebSocket（issue #108）——下面第二个 describe，起真实的管理端 + 机器端：
+ * INT-LIFECYCLE-019: 释放后的会话经管理端重连 → 握手拿到 410 + 约定的头（保活期内机器端回，过了保活期管理端回）
+ * INT-LIFECYCLE-020: 释放后的会话直连机器端代理 → 握手拿到 410（session_not_found）
+ * INT-LIFECYCLE-021: 保活期内的 disconnected 重连仍然成功（101）
  */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import WebSocket from 'ws';
+import type { IncomingMessage } from 'http';
 
 describe('会话生命周期集成测试', () => {
   let testUser: any;
@@ -694,4 +701,273 @@ describe('会话生命周期集成测试', () => {
         .update({ webhook_url: originalWebhookUrl ?? null });
     }
   });
+});
+
+interface WsAttempt {
+  status: number;
+  headers: IncomingMessage['headers'];
+  body: string;
+  ws?: WebSocket;
+}
+
+/**
+ * 发一次 WebSocket 升级请求。成功返回 101 和打开的连接；被拒时把 HTTP 响应读回来
+ * （`unexpected-response` 就是「服务端没有回 101」）。
+ */
+function attemptWs(url: string, timeoutMs = 10_000): Promise<WsAttempt> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url);
+    let settled = false;
+    ws.on('open', () => {
+      settled = true;
+      resolve({ status: 101, headers: {}, body: '', ws });
+    });
+    ws.on('unexpected-response', (_request, response) => {
+      settled = true;
+      const chunks: Buffer[] = [];
+      response.on('data', (chunk: Buffer) => chunks.push(chunk));
+      response.on('end', () => {
+        resolve({
+          status: response.statusCode ?? 0,
+          headers: response.headers,
+          body: Buffer.concat(chunks).toString('utf-8'),
+        });
+      });
+      response.on('error', reject);
+    });
+    ws.on('error', (error: Error) => {
+      if (!settled) reject(error);
+    });
+    setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        ws.terminate();
+        reject(new Error(`连接 ${url.replace(/apiKey=[^&]*/, 'apiKey=***')} 超过 ${timeoutMs}ms 没有结果`));
+      }
+    }, timeoutMs).unref();
+  });
+}
+
+function closeWs(ws: WebSocket | undefined): Promise<void> {
+  return new Promise((resolve) => {
+    if (!ws) return resolve();
+    ws.once('close', () => resolve());
+    ws.close();
+    setTimeout(() => ws.terminate(), 2000).unref();
+  });
+}
+
+async function waitFor<T>(label: string, probe: () => Promise<T | null | undefined>, timeoutMs = 15_000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await probe();
+    if (value !== null && value !== undefined && value !== false) return value as T;
+    if (Date.now() > deadline) throw new Error(`等待「${label}」超时（${timeoutMs}ms）`);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+
+describe('会话已结束后再连 WebSocket：握手阶段拿到 410（issue #108）', () => {
+  // 用上面那个 describe 已经建好结构的测试库（同一个连接）：initDatabase(dbName) 只对 MySQL 切库，
+  // 而且已有连接时直接复用，独立库在这里对不上管理端实际用的那个库
+  let db: any;
+  let machineId: string;
+  let testUserId: number;
+  let managerApp: {
+    listen: (opts: object) => Promise<unknown>;
+    close: () => Promise<unknown>;
+    inject: (opts: object) => any;
+  };
+  let managerHttpPort: number;
+  let machine: { server: { start: () => Promise<void>; stop: () => Promise<void> }; proxyPort: number };
+  let apiKey: string;
+  let previousKeepalive: string | undefined;
+
+  async function createSession(): Promise<{ id: string; directUrl: string }> {
+    // 机器注册后还要等第一次心跳被管理端处理完才算「已连接」，期间建会话会回 503（最多等 15 秒）
+    const response = await waitFor(
+      '建会话成功',
+      async () => {
+        const result = await managerApp.inject({
+          method: 'POST',
+          url: '/api/sessions',
+          headers: { 'x-api-key': apiKey },
+          payload: { userAgent: 'lifecycle-410-test' },
+        });
+        return result.statusCode === 201 ? result : null;
+      },
+      15000
+    );
+    expect(response.statusCode, response.body).toBe(201);
+    return response.json().data;
+  }
+
+  async function releaseSession(sessionId: string): Promise<void> {
+    const response = await managerApp.inject({
+      method: 'POST',
+      url: `/api/sessions/${sessionId}/release`,
+      headers: { 'x-api-key': apiKey },
+    });
+    expect([200, 409], `释放失败: ${response.statusCode} ${response.body}`).toContain(response.statusCode);
+  }
+
+  const sessionRow = (sessionId: string) => db('sessions').where({ id: sessionId }).first();
+
+  beforeAll(async () => {
+    // 管理端据此判断 disconnected 是否已过保活期；读不到时它一律转发（另有单测）
+    previousKeepalive = process.env.DISCONNECTION_TIMEOUT;
+    process.env.DISCONNECTION_TIMEOUT = '600000';
+
+    const { createTestUser: createLifecycleTestUser } = await import('../helpers/factories.js');
+    const { initDatabase } = await import('../../src/config/database.js');
+    // 和上面那个 describe 走同一条建表路径（applySchema，幂等）；单独跑这一段（-t 过滤）时也要有结构
+    const { runMigrations } = await import('../../src/models/migrations.js');
+    const { buildManager } = await import('../../src/manager/app.js');
+    const { MachineServer } = await import('../../src/machine/app.js');
+    const { startGrpcServer } = await import('../../src/services/machine-grpc/index.js');
+    const { getFreePort } = await import('../helpers/ports.js');
+
+    db = await initDatabase();
+    await runMigrations();
+
+    const user = await createLifecycleTestUser({ credits: 10000 });
+    testUserId = user.id;
+    apiKey = user.api_key;
+
+    const managerGrpcPort = await getFreePort();
+    managerHttpPort = await getFreePort();
+    const proxyPort = await getFreePort();
+    machineId = `test-machine-410-${Date.now()}`;
+
+    startGrpcServer(managerGrpcPort);
+    managerApp = await buildManager();
+    await managerApp.listen({ port: managerHttpPort, host: '127.0.0.1' });
+
+    machine = {
+      server: new MachineServer({
+        machineId,
+        machineName: 'lifecycle-410 测试机器',
+        managerHost: `127.0.0.1:${managerGrpcPort}`,
+        grpcPort: await getFreePort(),
+        proxyPort,
+        maxSessions: 5,
+        sessionTimeout: 300000,
+        chromePath:
+          process.env.CHROME_PATH ||
+          (process.platform === 'darwin'
+            ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+            : process.platform === 'linux'
+              ? '/usr/bin/google-chrome-stable'
+              : 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'),
+        heartbeatInterval: 30000,
+        // 客户端断开后浏览器保留 60 秒：INT-LIFECYCLE-021 要在这个窗口里重连
+        disconnectionTimeout: 60000,
+        activityReportInterval: 3000,
+        sessionActivityTimeout: 0,
+        dataDir: '/tmp/playwright-lifecycle-410-data',
+        tempDir: '/tmp/playwright-lifecycle-410-temp',
+      }),
+      proxyPort,
+    };
+    await machine.server.start();
+
+    await waitFor('机器上线', async () => {
+      const row = await db('machines').where({ id: machineId }).first();
+      return row?.status === 'online' ? row : null;
+    });
+  }, 180000);
+
+  afterAll(async () => {
+    if (previousKeepalive === undefined) {
+      delete process.env.DISCONNECTION_TIMEOUT;
+    } else {
+      process.env.DISCONNECTION_TIMEOUT = previousKeepalive;
+    }
+    if (machine) await machine.server.stop();
+    if (managerApp) await managerApp.close();
+    if (db) {
+      await db('sessions').where({ user_id: testUserId }).del();
+      await db('machines').where({ id: machineId }).del();
+      await db('users').where({ id: testUserId }).del();
+    }
+  }, 60000);
+
+  it('INT-LIFECYCLE-019: 释放后的会话经管理端重连 → 410：保活期内是机器端的 session_not_found，过了保活期是管理端的 session_ended', async () => {
+    const created = await createSession();
+    expect(created.id).toBeTruthy();
+    await releaseSession(created.id);
+
+    // 释放 = 结算成 disconnected（end_time 是刚才）：管理端看它还在保活期内，照旧转发，
+    // 机器端已经关掉浏览器 → 回 410，管理端原样传给客户端
+    const connectUrl = `ws://127.0.0.1:${managerHttpPort}/ws/connect?sessionId=${created.id}&apiKey=${apiKey}`;
+    const soonAfterRelease = await attemptWs(connectUrl);
+    expect(soonAfterRelease.status).toBe(410);
+    expect(soonAfterRelease.headers['x-session-ended']).toBe('session_not_found');
+    expect(JSON.parse(soonAfterRelease.body)).toMatchObject({
+      error: 'session_not_found',
+      sessionId: created.id,
+    });
+
+    // 结算时间拨到保活期之前：这次管理端自己就能判定已结束，不再转发
+    await db('sessions')
+      .where({ id: created.id })
+      .update({ end_time: new Date(Date.now() - 20 * 60 * 1000) });
+    const pastKeepalive = await attemptWs(connectUrl);
+    expect(pastKeepalive.status).toBe(410);
+    expect(pastKeepalive.headers['x-session-ended']).toBe('session_ended');
+    expect(pastKeepalive.headers['x-session-status']).toBe('disconnected');
+    expect(JSON.parse(pastKeepalive.body)).toMatchObject({
+      error: 'session_ended',
+      status: 'disconnected',
+      sessionId: created.id,
+    });
+    expect(JSON.parse(pastKeepalive.body).message).toBeTruthy();
+  }, 60000);
+
+  it('INT-LIFECYCLE-020: 释放后的会话直连机器端代理 → 410，X-Session-Ended: session_not_found', async () => {
+    const created = await createSession();
+    await releaseSession(created.id);
+
+    // 释放是异步传到机器端的：等它真的不认识这个会话（最多 15 秒），拿最后一次的响应来断言
+    let last: WsAttempt = { status: 0, headers: {}, body: '' };
+    await waitFor(
+      '机器端拒绝重连',
+      async () => {
+        last = await attemptWs(`ws://127.0.0.1:${machine.proxyPort}/devtools/browser/x?sessionId=${created.id}`);
+        return last.status === 410 ? last : null;
+      },
+      15000
+    ).catch(() => undefined);
+
+    expect(last.status).toBe(410);
+    expect(last.headers['x-session-ended']).toBe('session_not_found');
+    expect(JSON.parse(last.body)).toMatchObject({ error: 'session_not_found', sessionId: created.id });
+    expect(JSON.parse(last.body).message).toBe('会话不存在或已结束，请重新创建会话');
+  }, 60000);
+
+  it('INT-LIFECYCLE-021: disconnected 不是终态——保活期内用同一个会话重连仍然拿到 101', async () => {
+    const created = await createSession();
+    const connectUrl = `ws://127.0.0.1:${managerHttpPort}/ws/connect?sessionId=${created.id}&apiKey=${apiKey}`;
+
+    const first = await attemptWs(connectUrl);
+    expect(first.status).toBe(101);
+    await closeWs(first.ws);
+
+    // 等管理端把会话标成 disconnected（机器端断开后上报）
+    const disconnected = await waitFor('会话变成 disconnected', async () => {
+      const row = await sessionRow(created.id);
+      return row?.status === 'disconnected' ? row : null;
+    });
+    // 结算写的是 end_time（disconnected_at 一直是空的）
+    expect(disconnected.end_time).toBeTruthy();
+
+    // 管理端配了保活期（600 秒），这个会话还在保活期内：必须照旧转发，不能 410
+    const second = await attemptWs(connectUrl);
+    expect(second.status).toBe(101);
+    await closeWs(second.ws);
+
+    await releaseSession(created.id);
+    const ended = await attemptWs(connectUrl);
+    expect(ended.status).toBe(410);
+  }, 90000);
 });

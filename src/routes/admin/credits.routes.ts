@@ -3,6 +3,7 @@ import { adminCreditsPageQuerySchema } from '../../schemas/admin-pages.schema.js
 import { redirectInvalidInput } from './invalid-input.js';
 import { getCreditsHistoryPageData } from '../../controllers/admin/credits-page.controller.js';
 import { getSafeErrorMessage } from '../../utils/response.js';
+import { requireAdmin } from './require-admin.js';
 
 export default async function adminCreditsPageRoutes(fastify: FastifyInstance): Promise<void> {
   fastify.get(
@@ -10,6 +11,9 @@ export default async function adminCreditsPageRoutes(fastify: FastifyInstance): 
     { onRequest: [fastify.verifyJWT] },
     async (request: FastifyRequest, reply: FastifyReply) => {
       try {
+        // 这里查的是全员积分流水，只有管理员能看
+        if (!requireAdmin(request, reply)) return reply.redirect('/admin');
+
         const query = adminCreditsPageQuerySchema.parse(request.query);
         const data = await getCreditsHistoryPageData(query);
 

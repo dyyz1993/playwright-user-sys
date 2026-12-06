@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import Fastify, { FastifyInstance } from 'fastify';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { ajvOptions } from '../../../plugins/ajv-options.js';
 import errorHandlerPlugin from '../../../plugins/error-handler.plugin.js';
 import { clientIpSchema, demoSessionBodySchema, demoSessionIdParamSchema } from '../../../schemas/demo.schema.js';
@@ -164,6 +166,23 @@ describe('demo.routes - 路由级（app.inject）', () => {
 
       expect(res.statusCode).toBe(500);
       expect(res.headers['retry-after']).toBeUndefined();
+    });
+  });
+
+  describe('GET /demo', () => {
+    it('页面真实渲染：200 + text/html（模板文件找不到时这里是 500）', async () => {
+      const res = await app.inject({ method: 'GET', url: '/demo' });
+
+      expect(res.statusCode).toBe(200);
+      expect(res.headers['content-type']).toContain('text/html');
+      expect(res.body).toContain('远程浏览器体验');
+    });
+
+    it('模板目录交给 resolveViewsDir 按运行时布局解析（单测跑在源码布局上，会掩盖按 dist 算错路径的问题）', () => {
+      const routeSource = readFileSync(join(process.cwd(), 'src', 'routes', 'demo.routes.ts'), 'utf-8');
+
+      expect(routeSource).toContain('resolveViewsDir(');
+      expect(routeSource).not.toContain("path.join(__dirname, '..', 'views')");
     });
   });
 });

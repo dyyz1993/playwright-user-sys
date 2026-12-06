@@ -226,11 +226,22 @@ export default fp(async function (fastify: FastifyInstance) {
     decorateReply: false, // 避免与其他静态文件插件冲突
   });
 
-  // 注册 browser-viewer 静态文件插件
-  await fastify.register(staticFiles, {
-    root: path.join(rootDir, 'public/browser-viewer'),
-    prefix: '/browser-viewer/',
-    decorateReply: false,
+  // 注册 browser-viewer 静态文件插件。
+  // /demo 桌面端把 /browser-viewer/index.html 放在同源 iframe 里显示，而 helmet 给所有响应加的是
+  // X-Frame-Options: DENY，两个头自相矛盾。现在（Chromium 实测）还能显示，是因为 CSP 里 helmet 默认带的
+  // frame-ancestors 'self' 优先级更高；CSP 一变 iframe 就会被拦。所以只把这一组路径改成 SAMEORIGIN，
+  // 让两个头说同一件事，不再依赖那条优先级规则。它单独放进一个子作用域，钩子只影响这里注册的路由。
+  // helmet 是在 onRequest 钩子里写响应头的（@fastify/helmet 13.0.2），onSend 一定排在它后面。
+  await fastify.register(async function browserViewerStatic(scope: FastifyInstance): Promise<void> {
+    scope.addHook('onSend', (_request, reply, payload, done) => {
+      reply.header('x-frame-options', 'SAMEORIGIN');
+      done(null, payload);
+    });
+    await scope.register(staticFiles, {
+      root: path.join(rootDir, 'public/browser-viewer'),
+      prefix: '/browser-viewer/',
+      decorateReply: false,
+    });
   });
 
   await fastify.register(staticFiles, {

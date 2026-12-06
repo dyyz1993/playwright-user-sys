@@ -10,8 +10,12 @@ import adminMachineApiRoutes from './admin-machine-api.routes.js';
 import fileRoutes from './file.routes.js';
 import demoRoutes from './demo.routes.js';
 import cdpRoutes from './cdp.routes.js';
+import { createAuthenticate } from './admin-api/authenticate.js';
 
 export default async function routes(fastify: FastifyInstance) {
+  // 管理员接口的认证钩子（verifyJWT + 角色校验），与 admin-api 下的接口共用同一个
+  const authenticate = createAuthenticate(fastify);
+
   // 注册所有路由
   fastify.register(authRoutes, { prefix: '/api/auth' });
   fastify.register(userRoutes, { prefix: '/api/users' });
@@ -70,8 +74,8 @@ export default async function routes(fastify: FastifyInstance) {
     });
   });
 
-  // Metrics 端点（需要管理员认证）
-  fastify.get('/api/health/metrics', { onRequest: [fastify.verifyJWT] }, async () => {
+  // Metrics 端点：报的是系统指标，只有管理员能读
+  fastify.get('/api/health/metrics', { onRequest: [authenticate] }, async () => {
     const { getMetrics } = await import('../services/health.service.js');
 
     let wsConnectionCount = 0;

@@ -2,7 +2,6 @@ import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vite
 import { db, initDatabase } from '../../../config/database.js';
 import { clearAllTables } from '../../helpers/database.js';
 import { WebhookEventModel } from '../../../models/webhook-event.model.js';
-import { runMigrations } from '../../../models/migrations.js';
 import {
   deliverPendingWebhooks,
   startWebhookDelivery,
@@ -94,12 +93,6 @@ describe('WebhookDeliveryService', () => {
 
   beforeAll(async () => {
     await initDatabase();
-    // 单测库由 migrations/ 下的 knex 迁移建表，那版 webhook_events 没有 user_id / delivered / attempts / last_attempt / error；
-    // 这里对齐成运行时的结构（src/models/migrations.ts，管理端启动时走的就是它）
-    if (!(await db.schema.hasColumn('webhook_events', 'attempts'))) {
-      await db.schema.dropTable('webhook_events');
-      await runMigrations();
-    }
   });
 
   beforeEach(async () => {

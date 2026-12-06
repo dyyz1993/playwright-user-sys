@@ -22,6 +22,11 @@ vi.mock('@shared/utils/logger.js', () => ({
   },
 }));
 
+// 宿主机全局 CPU 只在内存态（心跳写入）；这里由各用例按需指定，默认全部未知
+vi.mock('../../../services/memory-store.service.js', () => ({
+  memoryStore: { getMachine: vi.fn() },
+}));
+
 // 心跳追踪器：默认每台机器都是"刚刚"收到心跳（即 NOW），个别用例按需覆盖
 vi.mock('../../../services/machine-heartbeat-tracker.service.js', () => ({
   getLastHeartbeatAt: vi.fn(),

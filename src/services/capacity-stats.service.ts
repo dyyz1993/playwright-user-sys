@@ -85,6 +85,11 @@ export interface CapacityHeartbeatSummary {
   overloaded: boolean | 'unknown';
   /** 过载原因（如 `cpu 96%`），没过载时不带 */
   overloadReason?: string;
+  /**
+   * 宿主机全局 CPU 使用率（%）。只用来在实例数相同的机器之间降权，不参与过载判定；
+   * 旧机器端不报（或报 0 = 未知），此时为 undefined，日志里不打
+   */
+  hostCpuUsage?: number;
   /** 本心跳里最久没有客户端活动的会话空闲了多少毫秒；没有已接入的会话时为 undefined */
   maxIdleMs?: number;
 }
@@ -98,7 +103,8 @@ export function logCapacityHeartbeat(summary: CapacityHeartbeatSummary): string 
   const idleText = summary.maxIdleMs === undefined ? '-' : `${Math.floor(summary.maxIdleMs / 1000)}s`;
   const line =
     `容量心跳 (${summary.machineName || summary.machineId}, 会话 ${summary.activeSessions}/${summary.maxSessions}, ` +
-    `过载 ${summary.overloaded}${summary.overloadReason ? ` (${summary.overloadReason})` : ''}, 最久空闲 ${idleText}, ` +
+    `过载 ${summary.overloaded}${summary.overloadReason ? ` (${summary.overloadReason})` : ''}` +
+    `${summary.hostCpuUsage === undefined ? '' : `, 宿主机 CPU ${summary.hostCpuUsage}%`}, 最久空闲 ${idleText}, ` +
     `回收请求 累计 ${counters.reclaimRequests}/实际回收 ${counters.reclaimReclaimed}, ` +
     `过载心跳 ${counters.overloadHeartbeats}, 全部过载回退 ${counters.overloadFallbacks}/拒绝 ${counters.overloadRejects})`;
   logger.info(line);

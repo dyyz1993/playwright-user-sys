@@ -192,6 +192,8 @@ export interface MachineStatus {
   proxy_port: number;
   cpu_usage: number;
   memory_usage: number;
+  /** 宿主机全局 CPU（%），只用来降权；没上报时不带 */
+  host_cpu_usage?: number;
   disk_space: number;
   active_sessions: number;
   max_sessions: number;

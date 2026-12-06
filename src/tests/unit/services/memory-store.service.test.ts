@@ -460,4 +460,43 @@ describe('MemoryStoreService', () => {
     const machine = service.getMachine('machine-001');
     expect(machine!.active_sessions).toBe(2);
   });
+  describe('宿主机全局 CPU（host_cpu_usage，issue #119）', () => {
+    const machineData = {
+      machine_id: 'machine-001',
+      name: 'test-host',
+      ip: '192.168.1.1',
+      grpc_port: 50051,
+      proxy_port: 8080,
+      cpu_usage: 50,
+      memory_usage: 60,
+      disk_space: 100,
+      active_sessions: 2,
+      max_sessions: 10,
+      last_heartbeat: new Date(),
+    };
+
+    it('心跳带来的 host_cpu_usage 写进内存态', () => {
+      service.updateMachineStatus(machineData);
+      service.touchMachineHeartbeat('machine-001', { cpu_usage: 12.5, host_cpu_usage: 97 });
+
+      expect(service.getMachine('machine-001')?.host_cpu_usage).toBe(97);
+    });
+
+    it('updateMachineStatus 整条重建时带上 host_cpu_usage；不带时保留内存里已有的值（它不查库）', () => {
+      service.updateMachineStatus({ ...machineData, host_cpu_usage: 97 });
+      expect(service.getMachine('machine-001')?.host_cpu_usage).toBe(97);
+
+      // 心跳先 touch 再 updateMachineStatus：重建后不能丢
+      service.touchMachineHeartbeat('machine-001', { host_cpu_usage: 40 });
+      service.updateMachineStatus({ ...machineData, cpu_usage: 51 });
+      expect(service.getMachine('machine-001')?.host_cpu_usage).toBe(40);
+      expect(service.getMachine('machine-001')?.cpu_usage).toBe(51);
+    });
+
+    it('没有 host_cpu_usage 的机器（旧机器端）不带这个字段', () => {
+      service.updateMachineStatus(machineData);
+
+      expect(service.getMachine('machine-001')).not.toHaveProperty('host_cpu_usage');
+    });
+  });
 });

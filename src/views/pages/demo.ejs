@@ -680,7 +680,13 @@ dz.addEventListener('drop',function(e){e.preventDefault();dz.classList.remove('d
 
     window.addEventListener('beforeunload', () => {
       if (sessionId) {
-        navigator.sendBeacon('/api/demo/session', JSON.stringify({ sessionId }));
+        // 关页面要释放会话（DELETE）。sendBeacon 只能发 POST，而 POST /api/demo/session 是创建会话，所以用 fetch keepalive
+        fetch('/api/demo/session', {
+          method: 'DELETE',
+          keepalive: true,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId })
+        }).catch(() => {});
       }
       cleanup();
     });

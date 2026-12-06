@@ -59,7 +59,7 @@ permission:
 | 机器端开发 | `src/machine/app.ts`, `src/machine/config.ts`, `src/shared/protos/machine_service.proto` |
 | SDK 开发 | `src/sdk/client.ts`, `src/sdk/session.ts`, `src/sdk/types.ts` |
 | 测试编写 | `.claude/skills/test-three-tier-architecture/SKILL.md` 或 `.claude/skills/run-ui-tests/SKILL.md` |
-| 数据库变更 | `migrations/`, `src/models/migrations.ts`, `knexfile.js` |
+| 数据库变更 | `src/models/migrations.ts`, `src/shared/types/tables.ts` |
 | 部署配置 | `docker-compose.yml`, `ecosystem.config.js`, `deploy/` |
 
 ---
@@ -202,7 +202,7 @@ pnpm lint                   # ESLint
 pnpm format:check           # Prettier
 
 # 数据库
-pnpm migrate                # 运行迁移
+# 没有迁移命令：管理端启动时 runMigrations() 自动建表、建索引（src/models/migrations.ts）
 
 # 工具
 pnpm create-test-user       # 创建测试用户
@@ -378,7 +378,7 @@ Client SDK ←→ Manager WS Proxy ←→ Machine Proxy Service ←→ Browser
 - 开发环境：SQLite (`better-sqlite3`)
 - 生产环境：MySQL 8 (`mysql2`)
 - 运行时选择：通过 `DB_TYPE` 环境变量
-- 迁移双写：`migrations/`（CLI）+ `src/models/migrations.ts`（编程式）
+- 建表唯一来源：`src/models/migrations.ts`（管理端启动时 `runMigrations()`；测试库走同一个文件里的 `applySchema()`）
 
 ---
 
@@ -416,10 +416,9 @@ Client SDK ←→ Manager WS Proxy ←→ Machine Proxy Service ←→ Browser
 ### 场景：数据库 schema 变更
 
 ```
-1. 创建迁移文件 → migrations/YYYYMMDDHHMMSS_xxx.js
-2. 更新编程式迁移 → src/models/migrations.ts
-3. 更新类型 → src/shared/types/tables.ts
-4. 更新 model → src/models/xxx.model.ts
+1. 改建表定义 → src/models/migrations.ts（已有库不会自动补列：表不存在才建，需要时用 hasColumn 判断后补列）
+2. 更新类型 → src/shared/types/tables.ts
+3. 更新 model → src/models/xxx.model.ts
 ```
 
 ---

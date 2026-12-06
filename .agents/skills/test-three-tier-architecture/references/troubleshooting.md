@@ -258,50 +258,43 @@ CREATE DATABASE IF NOT EXISTS playwright_test_user_sys
 CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
 ```
 
-2. **Create tables using migration script:**
-```bash
-# Run the table creation script
-NODE_ENV=test DB_TYPE=mysql DB_NAME=playwright_test_user_sys npx tsx scripts/create-test-tables.ts
-```
+2. **Tables are created by the test run itself.** The global setup (`src/tests/globalSetup.ts`) builds the
+   schema through `applySchema()` in `src/models/migrations.ts`, the same path the manager uses on startup,
+   so there is no separate migration command (#104). Just run the tests once.
 
-3. **Or use the migration command:**
-```bash
-pnpm migrate
-```
-
-4. **Verify tables exist:**
+3. **Verify tables exist:**
 ```bash
 MYSQL_PWD="your_password" mysql -h 127.0.0.1 -uroot -e "
 USE playwright_test_user_sys;
 SHOW TABLES;"
 ```
 
-Expected output:
+Expected output (7 tables; the order may differ):
 ```
-+---------------------------+
-| Tables_in_playwright_test |
-+---------------------------+
-| users                     |
-| machines                  |
-| sessions                  |
-| credit_history            |
-| operation_logs            |
-+---------------------------+
++------------------------------------+
+| Tables_in_playwright_test_user_sys |
++------------------------------------+
+| credit_history                     |
+| machines                           |
+| operation_logs                     |
+| request_logs                       |
+| sessions                           |
+| users                              |
+| webhook_events                     |
++------------------------------------+
 ```
 
-5. **Create tables programmatically in beforeAll:**
+4. **Create the schema programmatically in beforeAll** (only when a test needs its own database; pass the
+   connection so the tables go into that database — it builds tables and indexes through the same code the manager runs on startup):
 ```typescript
 beforeAll(async () => {
   // 1. Create database
   await adminDb.raw(`DROP DATABASE IF EXISTS ${dbName}`);
   await adminDb.raw(`CREATE DATABASE ${dbName} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
 
-  // 2. Initialize database connection
-  await initDatabase();
-
-  // 3. Create tables
-  const { createTables } = await import('../src/models/migrations.js');
-  await createTables();
+  // 2. Create tables and indexes on a connection to that database
+  const { applySchema } = await import('../src/models/migrations.js');
+  await applySchema(db);
 });
 ```
 

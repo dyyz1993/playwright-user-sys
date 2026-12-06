@@ -1472,15 +1472,9 @@ class BrowserViewer {
 
     img.addEventListener('click', function (e) {
       if (_isMobile) return;
-      // 如果 mousedown 后有 mousemove（拖拽选中文本），不发送 click，避免清除选中状态
-      if (_pcMouseMoved) {
-        _pcMouseMoved = false;
-        return;
-      }
+      // 不再补发 click：上面的 mousedown / mouseup 在远端已经产生过一次点击，再发一次就是双击
+      _pcMouseMoved = false;
       e.preventDefault();
-      var c = getCoords(e);
-      c.button = e.button;
-      self.send({ type: 'event', event: { type: 'click', data: c } });
     });
 
     img.addEventListener('wheel', function (e) {
@@ -1496,6 +1490,8 @@ class BrowserViewer {
     });
 
     document.addEventListener('keydown', function (e) {
+      // 焦点在隐藏输入框里时，可打印字符由它的 input 监听同步（keydown + keyup），这里不再转发，否则远端每个字符出现两次
+      if (e.target === self.hiddenInput && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) return;
       self.send({ type: 'event', event: { type: 'keydown', data: { 
         key: e.key, 
         code: e.code,

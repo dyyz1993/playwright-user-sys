@@ -157,10 +157,16 @@ export async function handleEventsConnection(ws: WebSocket, sessionId: string): 
     browserService.on('configUpdated', connectionInfo.listeners.configUpdateListener);
     logger.info(`Attached browserService 'configUpdated' listener for ${sessionId}`);
 
+    // 消息按到达顺序串行处理：按下 / 抬起 / 点击、上传的分片、粘贴前后依赖这个顺序
+    let processingChain: Promise<void> = Promise.resolve();
     ws.on('message', (message: RawData) => {
       browserService.updateSessionActivity(sessionId);
       browserService.updateActivity(sessionId); // 空闲巡检看的是 connection.lastActivity（#99）
-      handleIncomingEventMessage(ws, message);
+      processingChain = processingChain
+        .then(() => handleIncomingEventMessage(ws, message))
+        .catch((error: unknown) => {
+          logger.error(`Event processing chain failed for session ${sessionId}:`, error);
+        });
     });
 
     ws.on('close', (code, reason) => {
@@ -238,7 +244,15 @@ export async function handleIncomingEventMessage(ws: WebSocket, message: RawData
         );
         return;
       }
-      handleMouseEvents(mapRawEventType(eventType), isRecord(hotData) ? hotData : {}, page, ws, sessionId, requestType);
+      // 必须等处理函数返回：下面的下一条消息（比如 mouseup）排在它后面
+      await handleMouseEvents(
+        mapRawEventType(eventType),
+        isRecord(hotData) ? hotData : {},
+        page,
+        ws,
+        sessionId,
+        requestType
+      );
       return;
     }
 
@@ -313,7 +327,7 @@ export async function handleIncomingEventMessage(ws: WebSocket, message: RawData
             );
             return;
           }
-          handleMouseEvents(mappedType, isRecord(innerData) ? innerData : {}, page, ws, sessionId, requestType);
+          await handleMouseEvents(mappedType, isRecord(innerData) ? innerData : {}, page, ws, sessionId, requestType);
           return;
         }
 
@@ -324,7 +338,7 @@ export async function handleIncomingEventMessage(ws: WebSocket, message: RawData
             sendInvalidResponse(ws, requestType);
             return;
           }
-          handleMouseEvents(mappedType, parsed, page, ws, sessionId, requestType);
+          await handleMouseEvents(mappedType, parsed, page, ws, sessionId, requestType);
           return;
         }
 

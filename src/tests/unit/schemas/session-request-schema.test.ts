@@ -1,7 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
 import { zodToJsonSchema } from 'zod-to-json-schema';
-import { createSessionRequestInputSchema, createSessionRequestSchema } from '../../../schemas/session.schema.js';
+import {
+  createSessionRequestInputSchema,
+  createSessionRequestSchema,
+  isInjectableMachineFilePath,
+} from '../../../schemas/session.schema.js';
 import { zodToRequestSchema, zodToResponseSchema } from '../../../schemas/route-schema.js';
 
 /**
@@ -173,4 +177,30 @@ describe('createSessionRequestSchema —— 路由 JSON Schema 的形态', () =>
     };
     expect(Object.keys(request).sort()).toEqual(['browserArgs', 'proxyBypass', 'timezone']);
   });
+});
+
+/**
+ * 注入接口的 machineFilePath 形态检查（issue #106）。
+ * machine 的上传目录跟随 DATA_DIR 之后，DATA_DIR 在工作目录之外时返回的是绝对路径，以前只认 `data/temp` 前缀会把它拒掉。
+ */
+describe('isInjectableMachineFilePath', () => {
+  it('工作目录内的相对路径 data/temp/...：放行（改造前的唯一合法形态）', () => {
+    expect(isInjectableMachineFilePath('data/temp/sess-1/a.txt')).toBe(true);
+    expect(isInjectableMachineFilePath('data/temp/sess-1/sub/a.txt')).toBe(true);
+    // 归一化之后就是 data/temp/a.txt（改造前也是先 normalize 再比）
+    expect(isInjectableMachineFilePath('./data/temp/a.txt')).toBe(true);
+  });
+
+  it('DATA_DIR 在工作目录之外时的绝对路径：放行', () => {
+    expect(isInjectableMachineFilePath('/var/lib/machine/temp/sess-1/a.txt')).toBe(true);
+    expect(isInjectableMachineFilePath('/app/data/temp/sess-1/a.txt')).toBe(true);
+  });
+
+  // 已知坏样本：路径穿越、别的相对路径
+  it.each([['../etc/passwd'], ['data/temp/../../etc/passwd'], ['data/temp-evil/a.txt'], ['etc/passwd'], ['']])(
+    '%j：拒绝',
+    (value) => {
+      expect(isInjectableMachineFilePath(value)).toBe(false);
+    }
+  );
 });

@@ -54,8 +54,7 @@
       color: #475569;
       font-size: 12px;
     }
-    #activity { position: fixed; right: 20px; bottom: 20px; width: 24px; height: 24px; border-radius: 50%; background: #2563eb; animation: keep-screencast-alive 0.5s linear infinite; }
-    @keyframes keep-screencast-alive { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+    #activity { position: fixed; right: 20px; bottom: 20px; width: 24px; height: 24px; border-radius: 50%; background: #2563eb; }
     #nativeControls {
       position: fixed;
       top: 20px;
@@ -73,6 +72,30 @@
     #nativeControls .row { display: flex; align-items: center; gap: 8px; }
     #remote-select { min-width: 180px; padding: 7px; }
     output { min-height: 0; }
+    #mouseTargets {
+      position: fixed;
+      right: 20px;
+      top: 260px;
+      z-index: 30;
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+      width: 580px;
+      padding: 10px;
+      border: 2px solid #059669;
+      border-radius: 12px;
+      background: rgba(255,255,255,.98);
+    }
+    #mouseTargets button { min-height: 36px; }
+    #scrollTarget {
+      grid-column: span 2;
+      height: 100px;
+      overflow: auto;
+      border: 1px solid #94a3b8;
+      background: #f1f5f9;
+    }
+    #scrollTarget div { height: 500px; }
+    #postScrollButton { margin-top: 320px; width: 100%; min-height: 40px; }
   </style>
 </head>
 <body>
@@ -82,6 +105,7 @@
       <label for="remote-input">Input</label>
       <input id="remote-input" value="initial">
       <output id="inputValue">input initial</output>
+      <output id="historyOutput">history waiting</output>
       <p id="findTarget">Find this NEEDLE in the remote page.</p>
     </section>
     <section>
@@ -139,9 +163,36 @@
       <input id="remote-color" type="color" value="#2563eb">
       <output id="colorOutput">color #2563eb</output>
     </div>
+    <div class="row">
+      <a id="downloadLink" href="/remote-download.txt" download="remote-download.txt">Download</a>
+      <output id="downloadOutput">download waiting</output>
+    </div>
+  </section>
+  <section id="mouseTargets" aria-label="Advanced mouse controls">
+    <button id="doubleClickTarget" type="button">Double</button>
+    <button id="contextTarget" type="button">Context</button>
+    <button id="modifierClickTarget" type="button">Modifier</button>
+    <button id="hoverTarget" type="button">Hover</button>
+    <div id="scrollTarget"><div><button id="postScrollButton" type="button">Post scroll click</button></div></div>
+    <output id="doubleLog">double waiting</output>
+    <output id="contextLog">context waiting</output>
+    <output id="modifierLog">modifier waiting</output>
+    <output id="hoverLog">hover waiting</output>
+    <output id="scrollLog">scroll 0</output>
+    <output id="postScrollLog">post scroll waiting</output>
   </section>
   <div id="activity" aria-hidden="true"></div>
   <script>
+    (function () {
+      var marker = new URLSearchParams(location.search).get('state') || 'initial';
+      var reloadCount = Number(sessionStorage.getItem('chromeFixtureReloadCount') || '0');
+      var navigationEntry = performance.getEntriesByType('navigation')[0];
+      if (navigationEntry && navigationEntry.type === 'reload') reloadCount += 1;
+      sessionStorage.setItem('chromeFixtureReloadCount', String(reloadCount));
+      document.querySelector('#historyOutput').textContent =
+        'state ' + marker + ' reload ' + reloadCount;
+    })();
+
     document.addEventListener('click', function (event) {
       document.querySelector('#clickLog').textContent =
         'global ' + Math.round(event.clientX) + ',' + Math.round(event.clientY) + ' target ' + (event.target.id || event.target.tagName);
@@ -227,6 +278,41 @@
     });
     document.querySelector('#remote-color').addEventListener('input', function (event) {
       document.querySelector('#colorOutput').textContent = 'color ' + event.target.value;
+    });
+    document.querySelector('#downloadLink').addEventListener('click', function () {
+      document.querySelector('#downloadOutput').textContent = 'download started';
+    });
+    document.querySelector('#doubleClickTarget').addEventListener('dblclick', function (event) {
+      document.querySelector('#doubleLog').textContent = 'double ' + event.detail;
+    });
+    document.querySelector('#contextTarget').addEventListener('contextmenu', function (event) {
+      event.preventDefault();
+      document.querySelector('#contextLog').textContent = 'context ' + event.button;
+    });
+    var recordModifierClick = function (event) {
+      var modifiers = [];
+      if (event.ctrlKey) modifiers.push('Control');
+      if (event.shiftKey) modifiers.push('Shift');
+      if (event.altKey) modifiers.push('Alt');
+      if (event.metaKey) modifiers.push('Meta');
+      document.querySelector('#modifierLog').textContent = 'click ' + modifiers.join('+');
+    };
+    document.querySelector('#modifierClickTarget').addEventListener('mousedown', recordModifierClick);
+    document.querySelector('#modifierClickTarget').addEventListener('click', recordModifierClick);
+    var hoverTarget = document.querySelector('#hoverTarget');
+    var markHoverInside = function () {
+      document.querySelector('#hoverLog').textContent = 'hover inside';
+    };
+    hoverTarget.addEventListener('mouseenter', markHoverInside);
+    hoverTarget.addEventListener('mousemove', markHoverInside);
+    hoverTarget.addEventListener('mouseleave', function () {
+      document.querySelector('#hoverLog').textContent = 'hover outside';
+    });
+    document.querySelector('#scrollTarget').addEventListener('scroll', function () {
+      document.querySelector('#scrollLog').textContent = 'scroll ' + this.scrollTop;
+    });
+    document.querySelector('#postScrollButton').addEventListener('click', function () {
+      document.querySelector('#postScrollLog').textContent = 'clicked after scroll';
     });
 
     var keyHistory = document.querySelector('#keyHistory');

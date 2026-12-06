@@ -26,6 +26,7 @@ import { ANTI_DETECTION_SCRIPT } from './browser-script-constants.js';
 import { injectFocusinScript, injectMouseTrackingScript } from './session_handlers/page-inject.js';
 import { observeRemoteDialog } from './session_handlers/events-dialog.js';
 import { observeRemoteFileChooser } from './session_handlers/events-form.js';
+import { removeSessionDownloads, setupSessionDownloads } from './session_handlers/events-downloads.js';
 import { applyFingerprintToPage } from './browser-utils.js';
 import { CONFIG } from './config.js';
 import { resolvePathInsideRoots, storageStateFileSchema } from './grpc/launch-request.schema.js';
@@ -164,6 +165,12 @@ export async function launchBrowser(
     // 紧跟着登记 pid（#93）：机器端被强杀后，下次启动靠它找回并清理遗留的浏览器进程。
     // 必须在任何其它 await 之前做，否则进程在登记前被杀就又留下一个没人认识的浏览器
     recordBrowserPid(sessionId, browser.process()?.pid, userDataDir);
+
+    try {
+      await setupSessionDownloads(browser, sessionId);
+    } catch (downloadError: unknown) {
+      logger.warn(`Failed to initialize download management (sessionId: ${sessionId}):`, downloadError);
+    }
 
     const primaryPage = (await browser.pages())[0];
     if (options.viewport && primaryPage) {
@@ -498,6 +505,7 @@ async function performCloseBrowser(
     } catch (cleanupError: unknown) {
       logger.warn(`清理会话临时文件失败 (${sessionId}):`, cleanupError);
     }
+    removeSessionDownloads(sessionId);
 
     removeBrowserPid(sessionId);
     // 没有原因时不要多传一个 undefined：监听方（以及现有测试）按两个参数匹配

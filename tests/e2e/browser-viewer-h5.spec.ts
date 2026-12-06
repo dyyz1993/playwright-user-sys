@@ -68,6 +68,13 @@ async function eventSocketSent(page: Page): Promise<Array<Record<string, unknown
 test.describe('browser viewer H5 controls', () => {
   let page: Page;
 
+  // 这组用例断言的是旧版 H5 viewer 的手机工具栏（#bv-mobile-bar、远程键盘按钮），
+  // 这些元素只在手机 UA / 窄视口下渲染，所以在 PC 项目（desktop-chrome）上整组跳过。
+  test.beforeEach(({ browserName }, testInfo) => {
+    expect(browserName).toBe('chromium');
+    test.skip(testInfo.project.use.hasTouch !== true, 'H5 viewer 的手机工具栏只在手机项目 mobile-chrome 上渲染');
+  });
+
   test.beforeEach(async ({ browser }, testInfo) => {
     page = await browser.newPage();
     await installFakeViewerWebSockets(page);

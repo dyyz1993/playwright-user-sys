@@ -68,8 +68,17 @@ export async function handleTabAction(
               p.target().url() === targetUrl)
         );
         if (target && pages.length > 1) {
-          await target.close();
+          const remainingPage = pages.find((candidate: Page) => candidate !== target && !candidate.isClosed());
+          if (remainingPage) await browserService.setActivePage(sessionId, remainingPage);
+          await target.close().catch((closeError: unknown) => {
+            const message = (closeError as Error).message;
+            if (!message.includes('No target with given id found')) throw closeError;
+          });
           sendResponse(ws, 'tab', { success: true }, requestId);
+          const tabs = await browserService.listBrowserTabs(sessionId);
+          safeSendWithCallback(ws, JSON.stringify({ type: 'tabList', tabs }), {}, (err) => {
+            if (err) logger.error('Failed to send tabList:', err);
+          });
         } else {
           sendResponse(ws, 'tab', { success: false, error: 'Cannot close the only tab' }, requestId);
         }
@@ -235,20 +244,46 @@ export async function handleRemoteClipboard(
       return;
     }
 
-    const selectedText = await page.evaluate((clipboardMode: string) => {
+    const selectedResult = await page.evaluate((clipboardMode: string) => {
+      let handled = false;
+      const activeElement = document.activeElement;
+      if (activeElement instanceof HTMLTextAreaElement || activeElement instanceof HTMLInputElement) {
+        let start = activeElement.selectionStart ?? 0;
+        let end = activeElement.selectionEnd ?? 0;
+        if (clipboardMode === 'cut' && end <= start) {
+          start = 0;
+          end = activeElement.value.length;
+          activeElement.setSelectionRange(start, end);
+        }
+        const text = activeElement.value.slice(start, end);
+        if (!text) return null;
+        handled = document.execCommand(clipboardMode);
+        if (!handled && clipboardMode === 'cut') {
+          activeElement.value = activeElement.value.slice(0, start) + activeElement.value.slice(end);
+          const caret = start;
+          activeElement.setSelectionRange(caret, caret);
+          activeElement.dispatchEvent(new Event('input', { bubbles: true }));
+          activeElement.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        return { text, handled };
+      }
       const selection = window.getSelection();
       const text = selection?.toString() ?? '';
       if (!text) return null;
-      if (clipboardMode === 'cut') selection?.deleteFromDocument();
-      return text;
+      handled = document.execCommand(clipboardMode);
+      if (!handled && clipboardMode === 'cut') selection?.deleteFromDocument();
+      return { text, handled };
     }, String(mode));
 
-    if (!selectedText) {
+    if (!selectedResult) {
       sendResponse(ws, requestType, { success: false, error: '远端当前没有选中内容' }, requestId);
       return;
     }
 
-    await page.evaluate(`navigator.clipboard.writeText(${JSON.stringify(selectedText)})`);
+    const selectedText = selectedResult.text;
+    if (!selectedResult.handled) {
+      await page.evaluate(`navigator.clipboard.writeText(${JSON.stringify(selectedText)})`);
+    }
 
     sendResponse(ws, requestType, { success: true, mode, text: selectedText }, requestId);
   } catch (error: unknown) {

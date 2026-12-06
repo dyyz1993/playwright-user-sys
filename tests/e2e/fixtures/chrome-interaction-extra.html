@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chrome viewer extra interaction target</title>
+  <style>
+    body { margin: 0; width: 1280px; height: 800px; overflow: hidden; font: 16px system-ui; background: #f8fafc; }
+    #freeDragPad {
+      position: fixed;
+      left: 40px;
+      top: 40px;
+      width: 420px;
+      height: 360px;
+      border: 2px dashed #94a3b8;
+      border-radius: 12px;
+      background: #eef2f7;
+      touch-action: none;
+    }
+    #freeDragItem {
+      position: absolute;
+      left: 40px;
+      top: 40px;
+      width: 80px;
+      height: 60px;
+      border-radius: 10px;
+      background: #2563eb;
+      color: #fff;
+      font-size: 12px;
+      display: grid;
+      place-items: center;
+      cursor: grab;
+      user-select: none;
+      touch-action: none;
+    }
+    output { display: block; margin-top: 6px; min-height: 24px; color: #0f172a; font-size: 15px; }
+    #freeDragLog { position: fixed; left: 40px; top: 408px; }
+    #dndSource {
+      position: fixed;
+      left: 520px;
+      top: 40px;
+      width: 200px;
+      height: 60px;
+      border-radius: 10px;
+      background: #059669;
+      color: #fff;
+      display: grid;
+      place-items: center;
+      cursor: grab;
+      user-select: none;
+    }
+    #dropZone {
+      position: fixed;
+      left: 520px;
+      top: 300px;
+      width: 260px;
+      height: 160px;
+      border: 2px dashed #059669;
+      border-radius: 12px;
+      background: #ecfdf5;
+      display: grid;
+      place-items: center;
+      color: #065f46;
+    }
+    #dropZone.over { background: #a7f3d0; }
+    #dndLog { position: fixed; left: 520px; top: 470px; }
+    #keys {
+      position: fixed;
+      left: 860px;
+      top: 40px;
+      width: 340px;
+    }
+    #enterInput { width: 340px; padding: 12px 14px; border: 2px solid #7c3aed; border-radius: 10px; font: inherit; }
+    #tabNext { margin-top: 8px; width: 340px; padding: 12px 14px; border: 0; border-radius: 10px; background: #7c3aed; color: #fff; font: inherit; }
+    #tabNext.clicked { background: #f59e0b; }
+    #keyLog, #focusLog { position: static; }
+  </style>
+</head>
+<body>
+  <section aria-label="Free drag">
+    <div id="freeDragPad"><div id="freeDragItem">Drag me</div></div>
+    <output id="freeDragLog">moved waiting</output>
+  </section>
+  <section aria-label="HTML5 drag and drop">
+    <div id="dndSource" draggable="true">HTML5 item</div>
+    <div id="dropZone">Drop here</div>
+    <output id="dndLog">dnd waiting</output>
+  </section>
+  <section id="keys" aria-label="Keyboard target">
+    <input id="enterInput" value="" autocomplete="off" />
+    <button id="tabNext" type="button">Next focusable</button>
+    <output id="keyLog">keys waiting</output>
+    <output id="focusLog">focus waiting</output>
+  </section>
+  <script>
+    (function () {
+      var pad = document.querySelector('#freeDragPad');
+      var item = document.querySelector('#freeDragItem');
+      var dragLog = document.querySelector('#freeDragLog');
+      var dragging = false;
+      var startClientX = 0;
+      var startClientY = 0;
+      var baseLeft = 0;
+      var baseTop = 0;
+      item.addEventListener('pointerdown', function (event) {
+        event.preventDefault();
+        item.setPointerCapture(event.pointerId);
+        dragging = true;
+        startClientX = event.clientX;
+        startClientY = event.clientY;
+        baseLeft = item.offsetLeft;
+        baseTop = item.offsetTop;
+      });
+      item.addEventListener('pointermove', function (event) {
+        if (!dragging) return;
+        var maxLeft = pad.clientWidth - item.offsetWidth;
+        var maxTop = pad.clientHeight - item.offsetHeight;
+        item.style.left = Math.max(0, Math.min(maxLeft, baseLeft + event.clientX - startClientX)) + 'px';
+        item.style.top = Math.max(0, Math.min(maxTop, baseTop + event.clientY - startClientY)) + 'px';
+      });
+      function releaseDrag() {
+        if (!dragging) return;
+        dragging = false;
+        var count = Number(dragLog.dataset.count || 0) + 1;
+        dragLog.dataset.count = String(count);
+        dragLog.textContent =
+          'moved ' + (item.offsetLeft - baseLeft) + ',' + (item.offsetTop - baseTop) + ' #' + count;
+      }
+      item.addEventListener('pointerup', releaseDrag);
+      item.addEventListener('pointercancel', releaseDrag);
+
+      var source = document.querySelector('#dndSource');
+      var zone = document.querySelector('#dropZone');
+      var dndLog = document.querySelector('#dndLog');
+      source.addEventListener('dragstart', function (event) {
+        event.dataTransfer.setData('text/plain', 'HTML5 item');
+        event.dataTransfer.effectAllowed = 'move';
+      });
+      zone.addEventListener('dragenter', function () { zone.classList.add('over'); });
+      zone.addEventListener('dragleave', function () { zone.classList.remove('over'); });
+      zone.addEventListener('dragover', function (event) {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+      });
+      zone.addEventListener('drop', function (event) {
+        event.preventDefault();
+        zone.classList.remove('over');
+        var count = Number(dndLog.dataset.count || 0) + 1;
+        dndLog.dataset.count = String(count);
+        dndLog.textContent = 'dropped ' + event.dataTransfer.getData('text/plain') + ' #' + count;
+      });
+      source.addEventListener('dragend', function (event) {
+        if (event.dataTransfer.dropEffect === 'none') {
+          document.querySelector('#dndSource').style.background = '#94a3b8';
+        }
+      });
+
+      var enterInput = document.querySelector('#enterInput');
+      var keyLog = document.querySelector('#keyLog');
+      enterInput.addEventListener('keydown', function (event) {
+        var modifiers = [];
+        if (event.ctrlKey) modifiers.push('Control');
+        if (event.shiftKey) modifiers.push('Shift');
+        if (event.altKey) modifiers.push('Alt');
+        if (event.metaKey) modifiers.push('Meta');
+        modifiers.push(event.key);
+        var count = Number(keyLog.dataset.count || 0) + 1;
+        keyLog.dataset.count = String(count);
+        keyLog.textContent = 'key ' + modifiers.join('+') + ' value ' + enterInput.value + ' #' + count;
+      });
+      document.querySelector('#tabNext').addEventListener('click', function () {
+        this.classList.add('clicked');
+        keyLog.textContent = 'tabNext clicked';
+      });
+      document.addEventListener('focusin', function (event) {
+        document.querySelector('#focusLog').textContent = 'focus ' + (event.target.id || event.target.tagName);
+      });
+    })();
+  </script>
+</body>
+</html>

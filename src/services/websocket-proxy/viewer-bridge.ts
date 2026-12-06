@@ -91,6 +91,24 @@ export async function handleViewerWebSocketProxy(
 
     (request as { sessionId?: string }).sessionId = sessionId;
 
+    let bridgeClosed = false;
+    const closeBridge = () => {
+      if (bridgeClosed) return;
+      bridgeClosed = true;
+      socket.destroy();
+      netSocket.destroy();
+    };
+
+    socket.on('close', () => {
+      logger.info(`Viewer WebSocket连接关闭 (path: ${pathname})`, cid);
+      closeBridge();
+    });
+
+    socket.on('error', (err: Error) => {
+      logger.error(`Viewer WebSocket连接错误:`, { ...cid, error: err.message });
+      closeBridge();
+    });
+
     const netSocket = net.connect(proxyPort, machineIp, () => {
       logger.info(`Viewer WS bridge TCP connected to ${machineIp}:${proxyPort}`, cid);
 
@@ -120,9 +138,10 @@ export async function handleViewerWebSocketProxy(
       logger.info(`Viewer WS bridge active - piping raw bytes`, cid);
 
       socket.on('data', (chunk: Buffer) => {
-        if (!netSocket.destroyed && netSocket.writable) {
-          netSocket.write(chunk);
-        }
+        if (bridgeClosed || netSocket.destroyed || !netSocket.writable) return;
+        netSocket.write(chunk, (error) => {
+          if (error) logger.warn(`Viewer WS bridge client write failed`, { ...cid, error: error.message });
+        });
       });
     }
 
@@ -146,13 +165,17 @@ export async function handleViewerWebSocketProxy(
           machineHeaderReceived = true;
 
           if (remaining.length > 0) {
-            socket.write(remaining);
+            socket.write(remaining, (error) => {
+              if (error) logger.warn(`Viewer WS bridge response write failed`, { ...cid, error: error.message });
+            });
           }
 
           startBridging();
         }
-      } else if (machineHeaderReceived && !socket.destroyed && socket.writable) {
-        socket.write(chunk);
+      } else if (machineHeaderReceived && !bridgeClosed && !socket.destroyed && socket.writable) {
+        socket.write(chunk, (error) => {
+          if (error) logger.warn(`Viewer WS bridge machine write failed`, { ...cid, error: error.message });
+        });
       }
     });
 
@@ -168,16 +191,6 @@ export async function handleViewerWebSocketProxy(
       if (!socket.destroyed && socket.writable) {
         socket.end();
       }
-    });
-
-    socket.on('close', () => {
-      logger.info(`Viewer WebSocket连接关闭 (path: ${pathname})`, cid);
-      netSocket.destroy();
-    });
-
-    socket.on('error', (err: Error) => {
-      logger.error(`Viewer WebSocket连接错误:`, { ...cid, error: err.message });
-      netSocket.destroy();
     });
   } catch (error: unknown) {
     logger.error(`Viewer WebSocket代理失败:`, { ...cid, error: (error as Error).message });

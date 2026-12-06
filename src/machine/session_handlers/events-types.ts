@@ -25,7 +25,7 @@ export interface EventConnectionInfo {
   sessionId: string;
   config: SessionConfig;
   listeners: {
-    pageCloseHandler?: () => void;
+    pageCloseHandler?: (_closedPage?: Page) => void;
     pageCrashHandler?: () => void;
     frameNavigatedHandler?: (_frame: Frame) => void;
     configUpdateListener?: (_sessionId: string, _newConfig: SessionConfig) => void;

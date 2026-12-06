@@ -10,13 +10,12 @@ import type { WebSocket } from 'ws';
 const mockBrowserService = vi.hoisted(() => ({
   getSessionPage: vi.fn(),
   getSessionConfig: vi.fn(),
+  handleConnection: vi.fn(),
   on: vi.fn(),
   off: vi.fn(),
+  listBrowserTabs: vi.fn(),
   updateSessionActivity: vi.fn(),
   updateActivity: vi.fn(),
-  // 本地线（viewer 开发）的 handleEventsConnection 在 setup / tabList 里还会调这两个
-  handleConnection: vi.fn(),
-  listBrowserTabs: vi.fn(),
 }));
 
 vi.mock('../../../machine/browser.service.js', () => ({ browserService: mockBrowserService }));
@@ -40,10 +39,6 @@ vi.mock('../../../machine/session_handlers/events-focus.js', () => ({
   handleRawFocusEvent: vi.fn(),
   mapEventType: vi.fn((type: string) => type),
   mapRawEventType: vi.fn((type: string) => type),
-}));
-
-vi.mock('@shared/utils/logger.js', () => ({
-  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
 // viewer 线的 handleIncomingEventMessage 比上游多分发这些模块，全部 mock 掉，
@@ -86,6 +81,10 @@ vi.mock('../../../machine/session_handlers/events-tab.js', () => ({
 vi.mock('../../../machine/session_handlers/page-inject.js', () => ({
   injectFocusinScript: vi.fn(),
   injectMouseTrackingScript: vi.fn(),
+}));
+
+vi.mock('@shared/utils/logger.js', () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
 import { logger } from '@shared/utils/logger.js';
@@ -171,7 +170,7 @@ afterEach(() => {
     clearInterval(conn?._activityInterval);
     activeEventConnections.delete(ws);
   }
-  // 无条件复位：写在循环里时，没有活动连接的用例（断连类）不会执行到，45 秒上限会漏进下一个用例
+  // EV-S5 把上限改小了，无条件复位，别漏给后面的用例
   eventProcessing.stepTimeoutMs = 45_000;
 });
 

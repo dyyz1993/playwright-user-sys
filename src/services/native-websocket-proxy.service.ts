@@ -80,7 +80,7 @@ export class NativeWebSocketProxyService {
         logger.info(`收到HTTP升级请求: ${redactUrl(request.url)}`);
       }
 
-      if (!validateOrigin(request.headers.origin, socket)) {
+      if (!validateOrigin(request.headers.origin, socket, request)) {
         return;
       }
 

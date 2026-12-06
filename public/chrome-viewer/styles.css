@@ -532,6 +532,7 @@ button:disabled {
 }
 
 #uploadPanel,
+#downloadPanel,
 #formControlPanel,
 #pageFindPanel {
   display: grid;
@@ -543,12 +544,14 @@ button:disabled {
 }
 
 #uploadPanel[hidden],
+#downloadPanel[hidden],
 #formControlPanel[hidden],
 #pageFindPanel[hidden] {
   display: none;
 }
 
 #uploadPanel button,
+#downloadPanel button,
 #formControlPanel select,
 #formControlPanel input,
 #pageFindPanel input,
@@ -644,5 +647,25 @@ button:disabled {
   }
   .alert {
     display: none;
+  }
+}
+
+/* 手机窄屏：工具栏一行放不下 10 个按钮加地址栏（按钮和间距固定要占 425px，而 412 宽的屏幕上
+   工具栏只有 390px），地址栏会被挤到只剩锁图标，右侧的缩放和全屏按钮溢出到屏幕外。
+   改成按钮一行、地址栏独占一行；状态栏的标签允许换行，URL 不再被截掉。 */
+@media (max-width: 560px) {
+  .toolbar {
+    flex-wrap: wrap;
+    gap: 3px;
+    padding: 0 4px 5px;
+  }
+  .omnibox {
+    order: 10;
+    flex: 1 0 100%;
+    margin: 3px 0 0;
+  }
+  .statusbar {
+    flex-wrap: wrap;
+    row-gap: 2px;
   }
 }

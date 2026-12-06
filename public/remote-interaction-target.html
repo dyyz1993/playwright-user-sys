@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chrome viewer interaction target</title>
+  <style>
+    body { margin: 0; width: 1280px; height: 800px; overflow: hidden; font: 16px system-ui; background: #f8fafc; }
+    main { padding: 28px 60px; }
+    section { margin-bottom: 28px; }
+    h1 { margin: 0 0 22px; font-size: 28px; }
+    label { display: block; margin-bottom: 8px; font-weight: 650; }
+    input, textarea, button { font: inherit; }
+    #remote-input { width: 620px; padding: 12px 14px; border: 2px solid #2563eb; border-radius: 10px; }
+    #clickTarget { width: 220px; margin-top: 16px; padding: 16px; border: 0; border-radius: 12px; background: #2563eb; color: #fff; }
+    .track { position: relative; width: 400px; height: 64px; margin-top: 10px; border-radius: 32px; background: #cbd5e1; }
+    .thumb { position: absolute; top: 8px; width: 48px; height: 48px; border-radius: 50%; background: #0f172a; cursor: grab; }
+    #dragThumb { left: 40px; }
+    #sliderThumb { left: 20px; background: #dc2626; }
+    output { display: block; margin-top: 8px; min-height: 24px; color: #0f172a; }
+    textarea { width: 620px; height: 90px; padding: 12px; border: 2px solid #059669; border-radius: 10px; }
+    .log { margin-top: 8px; padding: 10px; border-radius: 8px; background: #e2e8f0; min-height: 24px; }
+    #keyMonitor {
+      position: fixed;
+      right: 20px;
+      bottom: 56px;
+      z-index: 20;
+      width: 290px;
+      padding: 10px;
+      border: 2px solid #7c3aed;
+      border-radius: 10px;
+      background: rgba(255,255,255,.96);
+      font-size: 13px;
+    }
+    #keyMonitor h2 { margin: 0 0 7px; font-size: 15px; }
+    #keyMonitor div { margin-bottom: 4px; }
+    .wasd { display: flex; gap: 5px; margin-top: 5px; }
+    .wasd span {
+      display: grid;
+      width: 32px;
+      height: 28px;
+      place-items: center;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      background: #fff;
+      font-weight: 700;
+    }
+    .wasd span.active { background: #7c3aed; color: #fff; }
+    #keyHistory {
+      max-height: 82px;
+      margin: 6px 0 0;
+      padding-left: 18px;
+      overflow: auto;
+      color: #475569;
+      font-size: 12px;
+    }
+    #nativeControls {
+      position: fixed;
+      top: 20px;
+      right: 20px;
+      bottom: auto;
+      z-index: 30;
+      display: grid;
+      gap: 8px;
+      width: 580px;
+      padding: 12px;
+      border: 2px solid #94a3b8;
+      border-radius: 12px;
+      background: rgba(255,255,255,.98);
+    }
+    #nativeControls .row { display: flex; align-items: center; gap: 8px; }
+    #remote-select { min-width: 180px; padding: 7px; }
+    output { min-height: 0; }
+    #mouseTargets {
+      position: fixed;
+      right: 20px;
+      top: 260px;
+      z-index: 30;
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+      width: 580px;
+      padding: 10px;
+      border: 2px solid #059669;
+      border-radius: 12px;
+      background: rgba(255,255,255,.98);
+    }
+    #mouseTargets button { min-height: 36px; }
+    #scrollTarget {
+      grid-column: span 2;
+      height: 100px;
+      overflow: auto;
+      border: 1px solid #94a3b8;
+      background: #f1f5f9;
+    }
+    #scrollTarget div { height: 500px; }
+    #postScrollButton { margin-top: 320px; width: 100%; min-height: 40px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Remote interaction target</h1>
+    <section>
+      <label for="remote-input">Input</label>
+      <input id="remote-input" value="initial">
+      <output id="inputValue">input initial</output>
+      <output id="historyOutput">history waiting</output>
+      <p id="findTarget">Find this NEEDLE in the remote page.</p>
+    </section>
+    <section>
+      <button id="clickTarget" type="button">Click target</button>
+      <output id="clickLog">clicks 0</output>
+    </section>
+    <section>
+      <label>Drag</label>
+      <div id="dragTrack" class="track"><div id="dragThumb" class="thumb"></div></div>
+      <output id="dragLog">drag 40</output>
+    </section>
+    <section>
+      <label>Slider</label>
+      <div id="sliderTrack" class="track"><div id="sliderThumb" class="thumb"></div></div>
+      <output id="sliderLog">slider 20</output>
+    </section>
+    <section>
+      <label for="copyArea">Copy source</label>
+      <textarea id="copyArea">REMOTE CLIPBOARD PAYLOAD</textarea>
+      <output id="copyLog">copy waiting</output>
+    </section>
+  </main>
+  <aside id="keyMonitor">
+    <h2>Key monitor</h2>
+    <div id="lastKey">last key waiting</div>
+    <div id="comboLog">combo waiting</div>
+    <div class="wasd">
+      <span id="key-w">W</span><span id="key-a">A</span><span id="key-s">S</span><span id="key-d">D</span>
+    </div>
+    <ol id="keyHistory"></ol>
+  </aside>
+  <section id="nativeControls" aria-label="Native form controls">
+    <div class="row">
+      <button id="openFilePicker" type="button">Open upload</button>
+      <input id="remote-file" type="file" hidden>
+      <output id="uploadOutput">upload waiting</output>
+    </div>
+    <div class="row">
+      <button id="alertButton" type="button">Alert</button>
+      <button id="confirmButton" type="button">Confirm</button>
+      <button id="promptButton" type="button">Prompt</button>
+      <output id="dialogOutput">dialog waiting</output>
+    </div>
+    <div class="row">
+      <label for="remote-select">Select</label>
+      <select id="remote-select">
+        <option value="red">Red</option>
+        <option value="green">Green</option>
+        <option value="blue">Blue</option>
+      </select>
+      <output id="selectOutput">select red</output>
+    </div>
+    <div class="row">
+      <label for="remote-color">Color</label>
+      <input id="remote-color" type="color" value="#2563eb">
+      <output id="colorOutput">color #2563eb</output>
+    </div>
+    <div class="row">
+      <a id="downloadLink" href="/remote-download.txt" download="remote-download.txt">Download</a>
+      <output id="downloadOutput">download waiting</output>
+    </div>
+  </section>
+  <section id="mouseTargets" aria-label="Advanced mouse controls">
+    <button id="doubleClickTarget" type="button">Double</button>
+    <button id="contextTarget" type="button">Context</button>
+    <button id="modifierClickTarget" type="button">Modifier</button>
+    <button id="hoverTarget" type="button">Hover</button>
+    <div id="scrollTarget"><div><button id="postScrollButton" type="button">Post scroll click</button></div></div>
+    <output id="doubleLog">double waiting</output>
+    <output id="contextLog">context waiting</output>
+    <output id="modifierLog">modifier waiting</output>
+    <output id="hoverLog">hover waiting</output>
+    <output id="scrollLog">scroll 0</output>
+    <output id="postScrollLog">post scroll waiting</output>
+  </section>
+  <script>
+    (function () {
+      var marker = new URLSearchParams(location.search).get('state') || 'initial';
+      var reloadCount = Number(sessionStorage.getItem('chromeFixtureReloadCount') || '0');
+      var navigationEntry = performance.getEntriesByType('navigation')[0];
+      if (navigationEntry && navigationEntry.type === 'reload') reloadCount += 1;
+      sessionStorage.setItem('chromeFixtureReloadCount', String(reloadCount));
+      document.querySelector('#historyOutput').textContent =
+        'state ' + marker + ' reload ' + reloadCount;
+    })();
+
+    document.addEventListener('click', function (event) {
+      document.querySelector('#clickLog').textContent =
+        'global ' + Math.round(event.clientX) + ',' + Math.round(event.clientY) + ' target ' + (event.target.id || event.target.tagName);
+    }, true);
+    document.querySelector('#remote-input').addEventListener('input', function (event) {
+      document.querySelector('#inputValue').textContent = 'input ' + event.target.value;
+    });
+    document.querySelector('#clickTarget').addEventListener('click', function () {
+      var output = document.querySelector('#clickLog');
+      var count = Number(output.dataset.count || 0) + 1;
+      output.dataset.count = count;
+      output.textContent = 'clicks ' + count + ' at ' + Math.round(event.clientX) + ',' + Math.round(event.clientY);
+    });
+
+    function bindThumb(trackId, thumbId, outputId, prefix, onRelease) {
+      var track = document.querySelector(trackId);
+      var thumb = document.querySelector(thumbId);
+      var output = document.querySelector(outputId);
+      thumb.addEventListener('pointerdown', function (event) {
+        event.preventDefault();
+        thumb.setPointerCapture(event.pointerId);
+        thumb.dataset.active = 'true';
+      });
+      thumb.addEventListener('pointermove', function (event) {
+        if (thumb.dataset.active !== 'true') return;
+        var bounds = track.getBoundingClientRect();
+        var nextLeft = Math.max(0, Math.min(bounds.width - thumb.offsetWidth, event.clientX - bounds.left - thumb.offsetWidth / 2));
+        thumb.style.left = nextLeft + 'px';
+        output.textContent = prefix + ' ' + Math.round(nextLeft);
+      });
+      thumb.addEventListener('pointerup', function () {
+        if (thumb.dataset.active !== 'true') return;
+        delete thumb.dataset.active;
+        if (onRelease) onRelease(Number.parseFloat(thumb.style.left || thumb.dataset.initialLeft || '0'));
+      });
+    }
+
+    bindThumb('#dragTrack', '#dragThumb', '#dragLog', 'drag', null);
+    bindThumb('#sliderTrack', '#sliderThumb', '#sliderLog', 'slider', function (left) {
+      var value = Math.max(0, Math.min(100, Math.round((left / 352) * 100)));
+      document.querySelector('#sliderLog').textContent = 'value ' + value;
+    });
+
+    document.querySelector('#copyArea').addEventListener('copy', function () {
+      var selected = window.getSelection().toString();
+      if (selected) {
+        window.__clipboardContent = selected;
+        document.querySelector('#copyLog').textContent = 'copied ' + selected;
+      }
+    });
+    document.querySelector('#copyArea').addEventListener('focus', function () {
+      this.select();
+    });
+
+    document.querySelector('#openFilePicker').addEventListener('click', function () {
+      document.querySelector('#remote-file').click();
+    });
+    document.querySelector('#remote-file').addEventListener('change', function (event) {
+      var input = event.target;
+      var file = input.files && input.files[0];
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        document.querySelector('#uploadOutput').textContent =
+          'uploaded ' + file.name + ':' + String(reader.result || '');
+      };
+      reader.readAsText(file);
+    });
+
+    document.querySelector('#alertButton').addEventListener('click', function () {
+      alert('REMOTE ALERT');
+      document.querySelector('#dialogOutput').textContent = 'alert accepted';
+    });
+    document.querySelector('#confirmButton').addEventListener('click', function () {
+      document.querySelector('#dialogOutput').textContent = 'confirm ' + confirm('REMOTE CONFIRM?');
+    });
+    document.querySelector('#promptButton').addEventListener('click', function () {
+      document.querySelector('#dialogOutput').textContent = 'prompt ' + prompt('REMOTE PROMPT', 'default');
+    });
+
+    document.querySelector('#remote-select').addEventListener('change', function (event) {
+      document.querySelector('#selectOutput').textContent = 'select ' + event.target.value;
+    });
+    document.querySelector('#remote-color').addEventListener('input', function (event) {
+      document.querySelector('#colorOutput').textContent = 'color ' + event.target.value;
+    });
+    document.querySelector('#downloadLink').addEventListener('click', function () {
+      document.querySelector('#downloadOutput').textContent = 'download started';
+    });
+    document.querySelector('#doubleClickTarget').addEventListener('dblclick', function (event) {
+      document.querySelector('#doubleLog').textContent = 'double ' + event.detail;
+    });
+    document.querySelector('#contextTarget').addEventListener('contextmenu', function (event) {
+      event.preventDefault();
+      document.querySelector('#contextLog').textContent = 'context ' + event.button;
+    });
+    var recordModifierClick = function (event) {
+      var modifiers = [];
+      if (event.ctrlKey) modifiers.push('Control');
+      if (event.shiftKey) modifiers.push('Shift');
+      if (event.altKey) modifiers.push('Alt');
+      if (event.metaKey) modifiers.push('Meta');
+      document.querySelector('#modifierLog').textContent = 'click ' + modifiers.join('+');
+    };
+    document.querySelector('#modifierClickTarget').addEventListener('mousedown', recordModifierClick);
+    document.querySelector('#modifierClickTarget').addEventListener('click', recordModifierClick);
+    var hoverTarget = document.querySelector('#hoverTarget');
+    var markHoverInside = function () {
+      document.querySelector('#hoverLog').textContent = 'hover inside';
+    };
+    hoverTarget.addEventListener('mouseenter', markHoverInside);
+    hoverTarget.addEventListener('mousemove', markHoverInside);
+    hoverTarget.addEventListener('mouseleave', function () {
+      document.querySelector('#hoverLog').textContent = 'hover outside';
+    });
+    document.querySelector('#scrollTarget').addEventListener('scroll', function () {
+      document.querySelector('#scrollLog').textContent = 'scroll ' + this.scrollTop;
+    });
+    document.querySelector('#postScrollButton').addEventListener('click', function () {
+      document.querySelector('#postScrollLog').textContent = 'clicked after scroll';
+    });
+
+    var keyHistory = document.querySelector('#keyHistory');
+    function comboText(event) {
+      var parts = [];
+      if (event.ctrlKey) parts.push('Control');
+      if (event.shiftKey) parts.push('Shift');
+      if (event.altKey) parts.push('Alt');
+      if (event.metaKey) parts.push('Meta');
+      parts.push(event.key);
+      return parts.join('+');
+    }
+    function addKeyLog(event) {
+      var item = document.createElement('li');
+      item.textContent = event.type + ' ' + comboText(event) + ' code=' + event.code;
+      keyHistory.insertBefore(item, keyHistory.firstChild);
+      while (keyHistory.children.length > 12) keyHistory.removeChild(keyHistory.lastChild);
+    }
+    document.addEventListener('keydown', function (event) {
+      var key = event.key.toLowerCase();
+      if (['w', 'a', 's', 'd'].includes(key)) document.querySelector('#key-' + key).classList.add('active');
+      document.querySelector('#lastKey').textContent = 'last key ' + comboText(event);
+      if (event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) {
+        document.querySelector('#comboLog').textContent = 'combo ' + comboText(event);
+      }
+      addKeyLog(event);
+    });
+    document.addEventListener('keyup', function (event) {
+      var key = event.key.toLowerCase();
+      if (['w', 'a', 's', 'd'].includes(key)) document.querySelector('#key-' + key).classList.remove('active');
+      addKeyLog(event);
+    });
+  </script>
+</body>
+</html>

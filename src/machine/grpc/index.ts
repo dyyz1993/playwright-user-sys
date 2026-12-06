@@ -70,6 +70,7 @@ export class GrpcClient extends EventEmitter {
   private client!: MachineServiceClient;
   private connectionManager: ConnectionManager;
   private config: MachineConfig;
+  private reconnectTimer: NodeJS.Timeout | null = null;
 
   constructor(config: MachineConfig = CONFIG) {
     super();
@@ -79,7 +80,7 @@ export class GrpcClient extends EventEmitter {
     this.connectionManager = new ConnectionManager(
       config.machineId,
       () => this.emit('disconnected'),
-      () => this.emit('error', new Error('UNAVAILABLE'))
+      () => this.scheduleReconnect()
     );
 
     browserService.on('sessionActivity', (sessionId: string, duration: number) => {
@@ -105,6 +106,18 @@ export class GrpcClient extends EventEmitter {
 
   private initClient() {
     this.client = new proto(this.config.managerHost, grpc.credentials.createInsecure());
+  }
+
+  private scheduleReconnect(): void {
+    if (this.reconnectTimer) return;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.reconnect().catch((reconnectError: unknown) => {
+        logger.error('计划内 gRPC 重连失败:', reconnectError);
+        this.scheduleReconnect();
+      });
+    }, 1000);
+    this.reconnectTimer.unref();
   }
 
   isConnected(): boolean {

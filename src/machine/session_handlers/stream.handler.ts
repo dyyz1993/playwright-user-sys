@@ -36,6 +36,9 @@ interface StreamInfo {
   pendingFrameAckId: number | null;
   droppedFrameCount: number;
   currentFps: number;
+  recoveringFrame: boolean;
+  recoveryFailures: number;
+  lastScreenshotHash: string;
   config: StreamConfig;
   frameCount: number;
   sentBytes: number;
@@ -80,7 +83,7 @@ interface StreamClientStats {
 const activeStreams = new Map<WebSocket, StreamInfo>();
 
 function buildStreamConfig(sessionConfig: SessionConfig | null): StreamConfig {
-  const fps = sessionConfig?.fps ?? 15;
+  const fps = sessionConfig?.fps ?? 30;
   return {
     ...DEFAULT_STREAM_CONFIG,
     everyNthFrame: Math.max(1, Math.round(30 / fps)),
@@ -141,6 +144,8 @@ async function startCdpScreencast(streamInfo: StreamInfo): Promise<void> {
   const { ws, page, sessionId } = streamInfo;
 
   try {
+    const streamSocket = (ws as unknown as { _socket?: { setNoDelay(enabled: boolean): void } })._socket;
+    streamSocket?.setNoDelay(true);
     await waitForPageReady(page, sessionId);
 
     const cdpSession = await page.createCDPSession();
@@ -221,6 +226,9 @@ async function startCdpScreencast(streamInfo: StreamInfo): Promise<void> {
 
     logger.info('CDP Screencast started', { sessionId, config });
 
+    await captureAndSend(ws, page, sessionId, streamInfo.connectionId);
+    streamInfo.lastFrameTime = Date.now();
+
     if (streamInfo.starvationTimer) {
       clearInterval(streamInfo.starvationTimer);
       streamInfo.starvationTimer = null;
@@ -233,16 +241,15 @@ async function startCdpScreencast(streamInfo: StreamInfo): Promise<void> {
         return;
       }
       const elapsed = Date.now() - streamInfo.lastFrameTime;
-      if (elapsed > 3000 && streamInfo.useCdpScreencast && !hasPendingRemoteDialog(sessionId)) {
-        logger.warn(`Frame starvation for ${sessionId}: no frame for ${elapsed}ms, falling back to screenshot loop`);
-        streamInfo.useCdpScreencast = false;
-        if (streamInfo.starvationTimer) {
-          clearInterval(streamInfo.starvationTimer);
-          streamInfo.starvationTimer = null;
-        }
-        startScreenshotLoop(streamInfo);
+      if (
+        elapsed > 1000 &&
+        ws.bufferedAmount < WS_FRAME_LOW_WATERMARK &&
+        streamInfo.useCdpScreencast &&
+        !hasPendingRemoteDialog(sessionId)
+      ) {
+        void recoverMissingFrame(streamInfo);
       }
-    }, 2000);
+    }, 500);
   } catch (err: unknown) {
     logger.error('CDP Screencast start failed, falling back to screenshot loop', {
       sessionId,
@@ -293,6 +300,14 @@ async function captureAndSend(ws: WebSocket, page: Page, sessionId: string, conn
     return false;
   }
   try {
+    if (page.isClosed()) {
+      const pages = await page.browser().pages();
+      const activePage = pages.find((candidate: Page) => !candidate.isClosed());
+      if (!activePage) return false;
+      page = activePage;
+      const streamInfo = activeStreams.get(ws);
+      if (streamInfo) streamInfo.page = activePage;
+    }
     const currentConfig = browserService.getSessionConfig(sessionId);
     const viewport = page.viewport();
     let clip = currentConfig?.clip;
@@ -310,6 +325,15 @@ async function captureAndSend(ws: WebSocket, page: Page, sessionId: string, conn
       encoding: 'binary',
       clip: clip ?? undefined,
     });
+
+    const screenshotHash = crypto.createHash('sha256').update(screenshotBuffer).digest('hex');
+    const streamInfo = activeStreams.get(ws);
+    if (streamInfo && screenshotHash === streamInfo.lastScreenshotHash) {
+      return true;
+    }
+    if (streamInfo) {
+      streamInfo.lastScreenshotHash = screenshotHash;
+    }
 
     if (ws.readyState === WebSocket.OPEN) {
       safeSendWithCallback(ws, Buffer.from(screenshotBuffer), { binary: true }, (err) => {
@@ -359,8 +383,7 @@ function adaptStreamQuality(streamInfo: StreamInfo): void {
 
   const stats = streamInfo.clientStats;
   const bufferPoor = stats.bufferedBytes > 256 * 1024;
-  const renderPoor = stats.renderMs > 80;
-  const poor = stats.fps > 0 && (bufferPoor || renderPoor);
+  const poor = stats.fps > 0 && bufferPoor;
   const good = stats.fps > 0 && stats.bufferedBytes < 64 * 1024 && stats.renderMs < 40;
 
   if (!poor && !good) return;
@@ -373,7 +396,7 @@ function adaptStreamQuality(streamInfo: StreamInfo): void {
     changed = nextQuality !== streamInfo.config.quality;
     streamInfo.config.quality = nextQuality;
 
-    if ((bufferPoor || renderPoor) && streamInfo.adaptationDownStreak >= 2) {
+    if (bufferPoor && streamInfo.adaptationDownStreak >= 2) {
       const resolutions = [
         { width: 1280, height: 800 },
         { width: 1024, height: 640 },
@@ -488,10 +511,42 @@ function startScreenshotLoop(streamInfo: StreamInfo): void {
   scheduleNextCapture();
 }
 
+async function recoverMissingFrame(streamInfo: StreamInfo): Promise<void> {
+  if (streamInfo.recoveringFrame || !streamInfo.isActive || !streamInfo.useCdpScreencast) return;
+
+  streamInfo.recoveringFrame = true;
+  const recovered = await captureAndSend(streamInfo.ws, streamInfo.page, streamInfo.sessionId, streamInfo.connectionId);
+  streamInfo.recoveringFrame = false;
+  streamInfo.lastFrameTime = Date.now();
+
+  if (recovered) {
+    streamInfo.recoveryFailures = 0;
+    return;
+  }
+
+  streamInfo.recoveryFailures++;
+  if (streamInfo.recoveryFailures >= 2) {
+    logger.warn('CDP frame recovery failed repeatedly, falling back to screenshot loop', {
+      connectionId: streamInfo.connectionId,
+      sessionId: streamInfo.sessionId,
+    });
+    streamInfo.useCdpScreencast = false;
+    if (streamInfo.starvationTimer) {
+      clearInterval(streamInfo.starvationTimer);
+      streamInfo.starvationTimer = null;
+    }
+    startScreenshotLoop(streamInfo);
+  }
+}
+
 // --- 等待页面就绪 ---
 async function waitForPageReady(page: Page, _sessionId: string): Promise<void> {
+  if (page.isClosed()) return;
   try {
-    const testScreenshot = await page.screenshot({ type: 'webp', quality: 30 });
+    const testScreenshot = await Promise.race([
+      page.screenshot({ type: 'webp', quality: 30 }),
+      new Promise<Buffer>((resolve) => setTimeout(() => resolve(Buffer.alloc(0)), 1000)),
+    ]);
     if (testScreenshot.length < 1000) {
       await new Promise((r) => setTimeout(r, 1000));
     }
@@ -519,7 +574,7 @@ export async function handleStreamConnection(ws: WebSocket, sessionId: string): 
       return;
     }
 
-    const initialFps = initialConfig.fps ?? 15;
+    const initialFps = initialConfig.fps ?? 30;
     const streamConfig = buildStreamConfig(initialConfig);
     const streamInfo: StreamInfo = {
       ws,
@@ -534,6 +589,9 @@ export async function handleStreamConnection(ws: WebSocket, sessionId: string): 
       backpressureTimer: null,
       pendingFrameAckId: null,
       droppedFrameCount: 0,
+      recoveringFrame: false,
+      recoveryFailures: 0,
+      lastScreenshotHash: '',
       sentBytes: 0,
       clientStats: null,
       lastAdaptAt: 0,
@@ -566,7 +624,7 @@ export async function handleStreamConnection(ws: WebSocket, sessionId: string): 
       const currentStreamInfo = activeStreams.get(ws);
       if (!currentStreamInfo) return;
 
-      const newFps = updatedConfig.fps ?? 15;
+      const newFps = updatedConfig.fps ?? 30;
       const newStreamConfig = buildStreamConfig(updatedConfig);
       const hadClip = Boolean(currentStreamInfo.config.clip);
       const hasClip = Boolean(newStreamConfig.clip);
@@ -603,12 +661,12 @@ export async function handleStreamConnection(ws: WebSocket, sessionId: string): 
 
       logger.info(`Tab switched for stream, switching page`, cid);
 
+      currentStreamInfo.page.off('close', pageCloseHandler);
+      currentStreamInfo.page.off('crash', pageCrashHandler);
+
       if (currentStreamInfo.cdpSession) {
         await stopCdpScreencast(currentStreamInfo);
       }
-
-      currentStreamInfo.page.off('close', pageCloseHandler);
-      currentStreamInfo.page.off('crash', pageCrashHandler);
 
       currentStreamInfo.page = newPage;
       currentStreamInfo.isActive = false;
@@ -653,8 +711,29 @@ export async function handleStreamConnection(ws: WebSocket, sessionId: string): 
   }
 }
 
-function handlePageCloseOrCrash(ws: WebSocket, sessionId: string, connId: string, reason: string): void {
+async function handlePageCloseOrCrash(ws: WebSocket, sessionId: string, connId: string, reason: string): Promise<void> {
   logger.warn(`Page closed/crashed. Reason: ${reason}`, { connectionId: connId, sessionId });
+  const streamInfo = activeStreams.get(ws);
+  if (streamInfo && reason === 'browser_closed') {
+    const browser = browserService.getSessionBrowser(sessionId);
+    if (browser?.isConnected()) {
+      const pages = await browser.pages().catch(() => []);
+      const nextPage = pages.find((candidate) => !candidate.isClosed() && !candidate.url().startsWith('devtools://'));
+      if (nextPage) {
+        streamInfo.page.off('close', handlePageCloseOrCrash.bind(null, ws, sessionId, connId, reason));
+        streamInfo.page.off('crash', handlePageCloseOrCrash.bind(null, ws, sessionId, connId, reason));
+        if (streamInfo.cdpSession) await stopCdpScreencast(streamInfo);
+        streamInfo.page = nextPage;
+        streamInfo.isActive = false;
+        streamInfo.useCdpScreencast = true;
+        nextPage.once('close', () => void handlePageCloseOrCrash(ws, sessionId, connId, 'browser_closed'));
+        nextPage.once('crash', () => void handlePageCloseOrCrash(ws, sessionId, connId, 'browser_crashed'));
+        await browserService.setActivePage(sessionId, nextPage);
+        await startCdpScreencast(streamInfo);
+        return;
+      }
+    }
+  }
   sendSessionEndedMessage(ws, reason);
   cleanupStreamConnection(ws);
 }

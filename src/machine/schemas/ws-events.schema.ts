@@ -282,6 +282,19 @@ export const pageFindSchema = z.object({
 });
 export type PageFindMessage = z.infer<typeof pageFindSchema>;
 
+/** 读取远端浏览器已完成的下载的一段内容（分片拉取）。downloadId 来自 downloadUpdated 通知 */
+export const downloadContentSchema = z.object({
+  downloadId: z.string().min(1).max(256),
+  offset: z.number().int().min(0).optional(),
+  length: z
+    .number()
+    .int()
+    .min(1)
+    .max(1024 * 1024)
+    .optional(),
+});
+export type DownloadContentMessage = z.infer<typeof downloadContentSchema>;
+
 function isAllowedUrl(url: string): boolean {
   try {
     if (url === 'about:blank') return true;

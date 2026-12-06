@@ -33,6 +33,8 @@ class BrowserViewer {
     this.eventsWs = null;
     this.container = null;
     this.img = null;
+    // 最近一帧解码完的画面尺寸：换帧瞬间 img.naturalWidth/Height 是 0，坐标要靠它兜底
+    this._lastDecodedFrame = { width: 0, height: 0 };
     this.connected = false;
     this.frameCount = 0;
     this.lastBlobUrl = null;
@@ -171,6 +173,16 @@ class BrowserViewer {
     imgEl.addEventListener('dragstart', function(e) { e.preventDefault(); });
     imgEl.addEventListener('selectstart', function(e) { e.preventDefault(); });
     imgEl.addEventListener('contextmenu', function(e) { e.preventDefault(); });
+    // 每来一帧 img.src 就被换掉，换图到解码完之间 naturalWidth/naturalHeight 是 0；
+    // 在 load 里记下最近一帧解码完的尺寸，换帧瞬间的点击坐标用它兜底（getRemoteCoords）。
+    // 只记非零尺寸：load 时 naturalWidth 必然有值，防的是别处把 getter 弄成 0 后把兜底尺寸也抹掉
+    var viewer = this;
+    imgEl.addEventListener('load', function() {
+      if (imgEl.naturalWidth && imgEl.naturalHeight) {
+        viewer._lastDecodedFrame.width = imgEl.naturalWidth;
+        viewer._lastDecodedFrame.height = imgEl.naturalHeight;
+      }
+    });
     // Cursor must be inside viewport so left/top are relative to viewport = img's container
     if (this._cursorLayer) {
       this._cursorLayer.appendChild(this.cursor);
@@ -1449,8 +1461,10 @@ class BrowserViewer {
 
   _moveLocalCursorToRemote(remoteX, remoteY) {
     var imageRect = this.img.getBoundingClientRect();
-    var naturalWidth = this.img.naturalWidth || 1;
-    var naturalHeight = this.img.naturalHeight || 1;
+    // 与 getRemoteCoords 同一个兜底：换帧瞬间 naturalWidth/Height 是 0 时用上一帧尺寸。
+    // 这里只影响本地校准光标画在哪（发给远端的 remoteX/remoteY 原样透传），错了光标会闪到画面角落
+    var naturalWidth = this.img.naturalWidth || this._lastDecodedFrame.width || 1;
+    var naturalHeight = this.img.naturalHeight || this._lastDecodedFrame.height || 1;
     var scale = Math.min(imageRect.width / naturalWidth, imageRect.height / naturalHeight);
     var renderedWidth = naturalWidth * scale;
     var renderedHeight = naturalHeight * scale;
@@ -1646,22 +1660,13 @@ class BrowserViewer {
     var self = this;
     var img = this.img;
 
-    // 换帧时 img.src 被换成新图，从换 src 到新图解码完成之间 naturalWidth/naturalHeight 是 0；
-    // 这段时间里点击若直接乘这两个值，坐标会被算坏，落到远程页面左上角（负载越高解码越慢越容易撞上）。
-    // 所以记住最近一帧解码完成时的尺寸，natural 尺寸为 0 的间隙用它兜底；首帧未到时没有旧值，维持原有的 || 1 行为。
-    var lastNaturalWidth = 0;
-    var lastNaturalHeight = 0;
-    img.addEventListener('load', function () {
-      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-        lastNaturalWidth = img.naturalWidth;
-        lastNaturalHeight = img.naturalHeight;
-      }
-    });
-
     function getRemoteCoords(clientX, clientY) {
       var rect = self.img.getBoundingClientRect();
-      var naturalWidth = self.img.naturalWidth || lastNaturalWidth || 1;
-      var naturalHeight = self.img.naturalHeight || lastNaturalHeight || 1;
+      // 换帧瞬间（img.src 已换成新 blob、新图还没解码完）naturalWidth/naturalHeight 是 0，
+      // 原来直接落到 || 1，算出的坐标是 (0, 0)，点击会打到远程页面左上角。
+      // 这时用上一帧解码完的尺寸兜底：换帧不改画面宽高比，映射结果和上一帧一致
+      var naturalWidth = self.img.naturalWidth || self._lastDecodedFrame.width || 1;
+      var naturalHeight = self.img.naturalHeight || self._lastDecodedFrame.height || 1;
       var scale = Math.min(rect.width / naturalWidth, rect.height / naturalHeight);
       var renderedWidth = naturalWidth * scale;
       var renderedHeight = naturalHeight * scale;
@@ -1724,7 +1729,8 @@ class BrowserViewer {
 
     img.addEventListener('click', function (e) {
       if (_isMobile) return;
-      // 不再补发 click：上面的 mousedown / mouseup 在远端已经产生过一次点击，再发一次就是双击
+      // PC 上同一次按下已经在 mousedown / mouseup 里各发过一条，远程页面据此已经产生了一次 click；
+      // 这里再补发一条 click 会让远程按钮被点两次（实测一次点击 = clicks 2）。
       _pcMouseMoved = false;
       e.preventDefault();
     });
@@ -1755,15 +1761,20 @@ class BrowserViewer {
         }
         return;
       }
-      // 焦点在隐藏输入框里时，可打印字符由它的 input 监听同步（keydown + keyup），这里不再转发，否则远端每个字符出现两次
-      if (e.target === self.hiddenInput && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) return;
-      self.send({ type: 'event', event: { type: 'keydown', data: { 
-        key: e.key, 
-        code: e.code,
-        ctrlKey: e.ctrlKey || e.metaKey,
-        shiftKey: e.shiftKey,
-        altKey: e.altKey
-      } } });
+      // 焦点在本地的隐藏输入框里时，可打印字符由 hiddenInput 的 input 事件同步（keydown + keyup 一起发）；
+      // 这里再发一遍 keydown，远程输入框里每个字符会出现两次（实测输入 h5-typed 得到 h55--ttyyppeedd）。
+      // 带Ctrl / Meta / Alt 的组合键不经过输入框，照常转发。
+      var typedIntoHiddenInput =
+        e.target === self.hiddenInput && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey;
+      if (!typedIntoHiddenInput) {
+        self.send({ type: 'event', event: { type: 'keydown', data: { 
+          key: e.key, 
+          code: e.code,
+          ctrlKey: e.ctrlKey || e.metaKey,
+          shiftKey: e.shiftKey,
+          altKey: e.altKey
+        } } });
+      }
       if (['Tab', 'Backspace', 'F5'].includes(e.key)) e.preventDefault();
     });
 

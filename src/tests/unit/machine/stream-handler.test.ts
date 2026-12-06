@@ -25,8 +25,13 @@ class FakeCdpSession extends EventEmitter {
 class FakeWebSocket extends EventEmitter {
   public readyState = WebSocket.OPEN;
   public bufferedAmount = 0;
+  public socket = { setNoDelay: vi.fn() };
   public frames: Array<Buffer | string> = [];
   public closed = false;
+
+  get _socket() {
+    return this.socket;
+  }
 
   send(frame: Buffer | string, _options: { binary?: boolean }, callback?: (_error?: Error) => void): void {
     this.frames.push(frame);
@@ -51,6 +56,7 @@ function createPage(cdpSession: FakeCdpSession) {
 
   page.url = () => 'https://example.com';
   page.screenshot = async () => Buffer.alloc(1200);
+  page.viewport = () => ({ width: 1280, height: 800 });
   page.createCDPSession = async () => cdpSession;
   page.isClosed = () => false;
   page.browser = () => ({
@@ -88,7 +94,7 @@ describe('stream handler frame backpressure', () => {
     cdpSession.emit('Page.screencastFrame', { data: Buffer.from('frame').toString('base64'), sessionId: 77 });
 
     await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(websocket.frames).toHaveLength(1);
+    expect(websocket.frames).toHaveLength(2);
     expect(cdpSession.acks).toEqual([77]);
     websocket.close();
   });
@@ -100,7 +106,7 @@ describe('stream handler frame backpressure', () => {
     cdpSession.emit('Page.screencastFrame', { data: Buffer.from('new-frame').toString('base64'), sessionId: 88 });
 
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(websocket.frames).toHaveLength(0);
+    expect(websocket.frames).toHaveLength(1);
     expect(cdpSession.acks).toEqual([]);
 
     websocket.bufferedAmount = 0;
@@ -115,7 +121,7 @@ describe('stream handler frame backpressure', () => {
     cdpSession.emit('Page.screencastFrame', { data: Buffer.from('duplicate').toString('base64'), sessionId: 2 });
 
     await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(websocket.frames).toHaveLength(1);
+    expect(websocket.frames).toHaveLength(2);
     expect(cdpSession.acks).toContain(2);
     websocket.close();
   });
@@ -152,7 +158,7 @@ describe('stream adaptive quality', () => {
     websocket.close();
   });
 
-  it('degrades quality, resolution and frame interval from client stats', async () => {
+  it('degrades quality, resolution and frame interval only from delivery backlog', async () => {
     const { cdpSession, websocket } = await setupStream('stream-adaptive-test');
     const startCalls = cdpSession.send as unknown as import('vitest').Mock;
     startCalls.mockClear();
@@ -183,11 +189,11 @@ describe('stream adaptive quality', () => {
     websocket.close();
   });
 
-  it('restores quality after three sustained healthy reports', async () => {
+  it('restores quality after three sustained healthy backlog reports', async () => {
     const { cdpSession, websocket } = await setupStream('stream-adaptive-test');
     cdpSession.send.mockClear();
     const poorStats = { fps: 2, kbps: 40, renderMs: 120, bufferedBytes: 512 * 1024 };
-    const healthyStats = { fps: 14, kbps: 40, renderMs: 20, bufferedBytes: 32 * 1024 };
+    const healthyStats = { fps: 28, kbps: 40, renderMs: 20, bufferedBytes: 32 * 1024 };
 
     websocket.emit('message', Buffer.from(JSON.stringify({ type: 'streamStats', stats: poorStats })));
     await new Promise((resolve) => setTimeout(resolve, 10));

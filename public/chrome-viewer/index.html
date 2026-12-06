@@ -112,6 +112,11 @@
               <path d="M16 16l5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
             </svg>
           </button>
+          <button id="savePdfButton" class="round-button" type="button" title="保存为 PDF" aria-label="保存为 PDF" disabled>
+            <svg viewBox="0 0 24 24">
+              <path d="M12 3v11M8 11l4 4 4-4M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
           <form id="omniboxForm" class="omnibox">
             <svg class="lock" viewBox="0 0 24 24" aria-hidden="true">
               <rect x="5" y="10" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2" />
@@ -189,6 +194,17 @@
             <button id="uploadConfirmButton" type="button" disabled>确认注入</button>
             <button id="uploadCancelButton" type="button">取消</button>
             <div id="uploadStatus" class="hint" role="status"></div>
+          </div>
+          <div class="control-group">
+            <button id="downloadButton" type="button">下载管理</button>
+          </div>
+          <div id="downloadPanel" hidden>
+            <div class="history-header">
+              <strong>远端下载</strong>
+              <button id="downloadRefreshButton" type="button">刷新</button>
+            </div>
+            <ol id="downloadList" class="clipboard-history"></ol>
+            <div id="downloadStatus" class="hint" role="status"></div>
           </div>
           <div id="pageFindPanel" hidden>
             <label for="pageFindInput">页面内查找</label>

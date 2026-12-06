@@ -8,6 +8,19 @@ import type { NavigateMessage } from '../schemas/ws-events.schema.js';
 
 const pressedMouseButtons = new WeakMap<Page, Set<string>>();
 const pressedKeyboardKeys = new WeakMap<Page, Set<KeyInput>>();
+type RawMouseCdpSession = { send(command: string, input?: Record<string, unknown>): Promise<unknown> };
+
+const mouseCdpSessions = new WeakMap<Page, RawMouseCdpSession>();
+
+/**
+ * 接受 'left' / 'middle' / 'right'（chrome-viewer），或浏览器 MouseEvent.button 的数字 0 / 1 / 2
+ * （browser-viewer.js 直接透传 e.button）；其它情况一律当左键
+ */
+function normalizeMouseButton(button: string | number | undefined): 'left' | 'right' | 'middle' {
+  if (button === 'right' || button === 2) return 'right';
+  if (button === 'middle' || button === 1) return 'middle';
+  return 'left';
+}
 
 function markMouseButton(page: Page, button: string, pressed: boolean): void {
   let buttons = pressedMouseButtons.get(page);
@@ -33,6 +46,29 @@ async function pressKeyboardModifier(page: Page, key: KeyInput): Promise<void> {
   keys.add(key);
 }
 
+/**
+ * chrome-viewer 的 Ctrl+A / Ctrl+C / Ctrl+X 带的是 ctrlKey（viewer 的 keyPress(key, modifiers)）。
+ * 原来直接 press(key)，修饰键被丢掉，远程收到的是裸按键（Ctrl+A 变成往输入框里打了一个 a）。
+ */
+async function pressKeyWithModifiers(page: Page, key: KeyInput, data: MouseEventData): Promise<void> {
+  const held: Array<[boolean, KeyInput]> = [
+    [Boolean(data.altKey), 'Alt'],
+    [Boolean(data.ctrlKey || data.metaKey), 'Control'],
+    [Boolean(data.shiftKey), 'Shift'],
+    [Boolean(data.metaKey), 'Meta'],
+  ];
+  for (const [pressed, modifier] of held) {
+    if (pressed) await pressKeyboardModifier(page, modifier);
+  }
+  try {
+    await page.keyboard.press(key);
+  } finally {
+    for (const [pressed, modifier] of [...held].reverse()) {
+      if (pressed) await releaseKeyboardModifier(page, modifier);
+    }
+  }
+}
+
 async function releaseKeyboardModifier(page: Page, key: KeyInput): Promise<void> {
   const keys = pressedKeyboardKeys.get(page);
   if (!keys?.has(key)) return;
@@ -40,18 +76,67 @@ async function releaseKeyboardModifier(page: Page, key: KeyInput): Promise<void>
   keys.delete(key);
 }
 
-/**
- * 把消息里的修饰键标志拼成 Puppeteer 组合键（Control/Shift/Alt + 按键）。
- * 无修饰键时返回 null，由调用方决定按 down/up 还是直接 press。
- */
-function joinWithModifiers(data: MouseEventData, key: string): string | null {
-  const parts: string[] = [];
-  if (data.ctrlKey || data.metaKey) parts.push('Control');
-  if (data.shiftKey) parts.push('Shift');
-  if (data.altKey) parts.push('Alt');
-  if (parts.length === 0) return null;
-  parts.push(key);
-  return parts.join('+');
+function mouseModifierMask(data: MouseEventData): number {
+  return (
+    (data.altKey ? 1 : 0) + (data.ctrlKey || data.metaKey ? 2 : 0) + (data.metaKey ? 4 : 0) + (data.shiftKey ? 8 : 0)
+  );
+}
+
+async function dispatchPointerEdge(
+  page: Page,
+  type: 'mousePressed' | 'mouseReleased',
+  data: MouseEventData,
+  x: number,
+  y: number
+): Promise<void> {
+  const clickCount = Math.max(1, Number(data.clickCount) || 1);
+  const usesNativeMouse =
+    normalizeMouseButton(data.button) === 'left' &&
+    clickCount === 1 &&
+    !data.ctrlKey &&
+    !data.shiftKey &&
+    !data.altKey &&
+    !data.metaKey;
+  if (usesNativeMouse) {
+    if (type === 'mousePressed') {
+      await page.mouse.move(x, y, { steps: 1 });
+      await page.mouse.down({ clickCount });
+    } else {
+      await page.mouse.move(x, y, { steps: 1 });
+      await page.mouse.up({ clickCount });
+    }
+    return;
+  }
+  await dispatchRawMouseEvent(page, type, data, x, y);
+}
+
+async function rawMouseCdpSession(page: Page): Promise<RawMouseCdpSession> {
+  let cdp: RawMouseCdpSession | undefined = mouseCdpSessions.get(page);
+  if (!cdp) {
+    cdp = (await page.createCDPSession()) as unknown as RawMouseCdpSession;
+    mouseCdpSessions.set(page, cdp);
+  }
+  return cdp;
+}
+
+async function dispatchRawMouseEvent(
+  page: Page,
+  type: 'mousePressed' | 'mouseReleased',
+  data: MouseEventData,
+  x: number,
+  y: number
+): Promise<void> {
+  const cdp = await rawMouseCdpSession(page);
+  const button = normalizeMouseButton(data.button);
+  await cdp.send('Input.dispatchMouseEvent', {
+    type,
+    x,
+    y,
+    button,
+    buttons: type === 'mousePressed' ? (button === 'left' ? 1 : button === 'right' ? 2 : 4) : 0,
+    clickCount: Math.max(1, Number(data.clickCount) || 1),
+    modifiers: mouseModifierMask(data),
+  });
 }
 
 export async function handleMouseEvents(
@@ -154,10 +239,18 @@ export async function handleMouseEvents(
         }
       }
       case 'mouseWheel':
-        logger.info('mouseWheel', data);
-        await page.mouse.wheel({
-          deltaX: data.deltaX,
-          deltaY: data.deltaY,
+        logger.debug('mouseWheel', data);
+        const wheelCoords = browserService.getTransformedCoordinates(sessionId, data.x ?? 0, data.y ?? 0);
+        if (!wheelCoords) throw new Error('Cannot get transformed coordinates');
+        // 滚轮事件很密，和按下 / 抬起共用同一个 CDP session；每个事件新建一个的话只增不减
+        const wheelCdp = await rawMouseCdpSession(page);
+        await wheelCdp.send('Input.dispatchMouseEvent', {
+          type: 'mouseWheel',
+          x: wheelCoords.tx,
+          y: wheelCoords.ty,
+          deltaX: Number(data.deltaX) || 0,
+          deltaY: Number(data.deltaY) || 0,
+          modifiers: mouseModifierMask(data),
         });
         return true;
 
@@ -165,7 +258,8 @@ export async function handleMouseEvents(
         const { x = 0, y = 0 } = data;
         const coords = browserService.getTransformedCoordinates(sessionId, x, y);
         if (coords) {
-          await page.mouse.click(coords.tx, coords.ty, { button: 'right' });
+          await dispatchRawMouseEvent(page, 'mousePressed', { ...data, button: 'right' }, coords.tx, coords.ty);
+          await dispatchRawMouseEvent(page, 'mouseReleased', { ...data, button: 'right' }, coords.tx, coords.ty);
         }
         return true;
       }
@@ -193,36 +287,25 @@ export async function handleMouseEvents(
               break;
             case 'mouseDown':
               if (!coords) throw new Error(`Coordinates required for ${eventType}`);
-              await page.mouse.move(coords.tx, coords.ty, { steps: 1 });
-              if (!pressedMouseButtons.get(page)?.has('left')) {
-                try {
-                  await page.mouse.down();
-                  markMouseButton(page, 'left', true);
-                } catch (error: unknown) {
-                  if (!(error as Error).message.includes('already pressed')) throw error;
-                  markMouseButton(page, 'left', true);
-                }
+              const mouseButton = normalizeMouseButton(data.button);
+              if (!pressedMouseButtons.get(page)?.has(mouseButton)) {
+                await dispatchPointerEdge(page, 'mousePressed', data, coords.tx, coords.ty);
+                markMouseButton(page, mouseButton, true);
               }
               break;
             case 'mouseUp':
               try {
-                await page.mouse.up();
+                await dispatchPointerEdge(page, 'mouseReleased', data, coords?.tx ?? 0, coords?.ty ?? 0);
               } catch (error: unknown) {
                 if (!(error as Error).message.includes('not pressed')) throw error;
-                markMouseButton(page, 'left', false);
               } finally {
-                markMouseButton(page, 'left', false);
+                markMouseButton(page, normalizeMouseButton(data.button), false);
               }
               break;
             case 'mouseClick':
               if (!coords) throw new Error('Coordinates required for click');
-              await page.mouse
-                .click(coords.tx, coords.ty, {
-                  clickCount: data.clickCount || 1,
-                })
-                .catch((error: unknown) => {
-                  logger.error(`Failed to click for session ${sessionId}:`, error);
-                });
+              await dispatchPointerEdge(page, 'mousePressed', data, coords.tx, coords.ty);
+              await dispatchPointerEdge(page, 'mouseReleased', data, coords.tx, coords.ty);
               break;
 
             case 'keyDown':
@@ -249,10 +332,7 @@ export async function handleMouseEvents(
               }
               break;
             case 'keyPress':
-              if (data.key) {
-                const combo = joinWithModifiers(data, data.key);
-                await page.keyboard.press((combo ?? data.key) as KeyInput);
-              }
+              if (data.key) await pressKeyWithModifiers(page, data.key as KeyInput, data);
               break;
             default:
               logger.warn(`Unhandled event type in touchpad mode: ${eventType}`);

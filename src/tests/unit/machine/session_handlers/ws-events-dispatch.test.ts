@@ -35,6 +35,7 @@ const SESSION_ID = '550e8400-e29b-41d4-a716-446655440000';
 
 type PageMock = {
   isClosed: () => boolean;
+  cdpSend: ReturnType<typeof vi.fn>;
   mouse: Record<string, ReturnType<typeof vi.fn>>;
   keyboard: Record<string, ReturnType<typeof vi.fn>>;
   $: ReturnType<typeof vi.fn>;
@@ -42,8 +43,10 @@ type PageMock = {
 };
 
 function makePage(): PageMock {
+  const cdpSend = vi.fn(async () => ({}));
   return {
     isClosed: () => false,
+    cdpSend,
     mouse: {
       move: vi.fn(async () => {}),
       down: vi.fn(async () => {}),
@@ -59,6 +62,7 @@ function makePage(): PageMock {
     },
     $: vi.fn(async () => null),
     goto: vi.fn(async () => null),
+    createCDPSession: vi.fn(async () => ({ send: cdpSend })),
   };
 }
 
@@ -119,16 +123,28 @@ describe('/events 分发 - 热路径', () => {
   });
 
   it.each([
-    ['mousedown', 0, 'down'],
-    ['click', 0, 'click'],
-    ['mouseup', 2, 'up'],
-  ])('旧版 viewer 的数字 button 不会被丢：%s（button: %s）照旧走到 page.mouse.%s', async (type, button, method) => {
+    ['mousedown', 0],
+    ['click', 0],
+    ['mouseup', 2],
+  ])('旧版 viewer 的数字 button 不会被丢：%s（button: %s）照旧派发到鼠标层', async (type, button) => {
     await expect(send(ws, { type, data: { x: 10, y: 20, button } })).resolves.toBeUndefined();
-    expect(page.mouse[method]).toHaveBeenCalledTimes(1);
     expect(ws.close).not.toHaveBeenCalled();
     // 处理函数对这几类消息本来就会回一条成功响应（不是校验失败的那条）；
     // viewer 线的回包多带一个 requestId 参数（这几类消息不带 requestId，实际传的是 undefined）
     expect(mockedSendResponse).toHaveBeenCalledWith(ws, type, { success: true }, undefined);
+    // viewer 线的派发路径：左键不带修饰键的按下 / 抬起走 page.mouse；click 组合成按下 + 抬起；
+    // 非左键（这里的右键 mouseup）走原生 CDP 派发，button 原样传
+    if (type === 'mousedown') {
+      expect(page.mouse.down).toHaveBeenCalledTimes(1);
+    } else if (type === 'click') {
+      expect(page.mouse.down).toHaveBeenCalledTimes(1);
+      expect(page.mouse.up).toHaveBeenCalledTimes(1);
+    } else {
+      expect(page.cdpSend).toHaveBeenCalledWith(
+        'Input.dispatchMouseEvent',
+        expect.objectContaining({ type: 'mouseReleased', button: 'right' })
+      );
+    }
   });
 
   it('非法的数字 button（7）仍然被忽略：不触碰页面、不断连接', async () => {
@@ -148,7 +164,11 @@ describe('/events 分发 - 热路径', () => {
 
   it('mousewheel 别名照旧映射成滚轮', async () => {
     await send(ws, { type: 'mousewheel', data: { deltaX: 1, deltaY: 2 } });
-    expect(page.mouse.wheel).toHaveBeenCalledWith({ deltaX: 1, deltaY: 2 });
+    // 滚轮走原生 CDP 派发（要带上指针位置和修饰键），不再经过 page.mouse.wheel
+    expect(page.cdpSend).toHaveBeenCalledWith(
+      'Input.dispatchMouseEvent',
+      expect.objectContaining({ type: 'mouseWheel', deltaX: 1, deltaY: 2 })
+    );
   });
 });
 

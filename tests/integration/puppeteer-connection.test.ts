@@ -298,7 +298,7 @@ describe('Puppeteer 连接层集成测试', () => {
     // Config should be an object with fps property
     expect(initialConfig).toBeTruthy();
     expect(typeof initialConfig).toBe('object');
-    expect(initialConfig?.fps).toBe(15); // 默认值
+    expect(initialConfig?.fps).toBe(30); // 默认值
 
     // 更新 FPS
     const updated = browserService.updateSessionConfig(sessionId, {

@@ -20,6 +20,7 @@ import {
 import { handleDialogRespond } from './events-dialog.js';
 import { handleFileChooserSelect, handleSetFormControl } from './events-form.js';
 import { handlePageFind } from './events-page.js';
+import { handleDownloadContent, handleDownloadList, handleSavePdf } from './events-downloads.js';
 import { handleRawFocusEvent, mapEventType, mapRawEventType } from './events-focus.js';
 import { handleMouseEvents, handleNavigate, handleGoBack, handleGoForward, handleReload } from './events-mouse.js';
 import { handleTabAction, handlePaste, handleRemoteClipboard } from './events-tab.js';
@@ -48,6 +49,7 @@ import {
   fileChooserSelectSchema,
   setFormControlSchema,
   pageFindSchema,
+  downloadContentSchema,
   WS_MESSAGE_MAX_BYTES,
 } from '../schemas/ws-events.schema.js';
 import type { ClipRect } from '../schemas/ws-events.schema.js';
@@ -106,6 +108,7 @@ export async function handleEventsConnection(ws: WebSocket, sessionId: string): 
       listeners: {},
     };
     activeEventConnections.set(ws, connectionInfo);
+    closeSupersededEventConnections(ws, sessionId);
     browserService.handleConnection(sessionId);
 
     let lastClipboardContent = '';
@@ -161,7 +164,8 @@ export async function handleEventsConnection(ws: WebSocket, sessionId: string): 
     sendConfigSync(ws, currentConfig);
     sendTabList(ws, sessionId);
 
-    connectionInfo.listeners.pageCloseHandler = () => handlePageCloseOrCrash(ws, sessionId, 'browser_closed');
+    connectionInfo.listeners.pageCloseHandler = (closedPage?: Page) =>
+      handlePageCloseOrCrash(ws, sessionId, 'browser_closed', closedPage ?? page ?? undefined);
     connectionInfo.listeners.pageCrashHandler = () => handlePageCloseOrCrash(ws, sessionId, 'browser_crashed');
     connectionInfo.listeners.frameNavigatedHandler = (frame: Frame) => {
       if (page && !page.isClosed() && frame === page.mainFrame()) {
@@ -342,8 +346,11 @@ export async function handleIncomingEventMessage(ws: WebSocket, message: RawData
     requestId = toRequestId(eventData.requestId);
 
     const wrappedType = isRecord(eventData.event) ? eventData.event.type : undefined;
-    if (eventType === 'event' && wrappedType === 'mousemove') {
-      logger.debug(`Received mousemove for session ${sessionId}`);
+    const rawEventType = eventType === 'event' ? wrappedType : eventType;
+    if (rawEventType === 'mousemove' || rawEventType === 'wheel') {
+      logger.debug(`Received high-frequency input for session ${sessionId}`, {
+        type: rawEventType,
+      });
     } else {
       logger.info(`Received event from session ${sessionId}:`, eventType, data);
     }
@@ -609,6 +616,25 @@ export async function handleIncomingEventMessage(ws: WebSocket, message: RawData
         break;
       }
 
+      // ---- viewer：下载与保存 PDF ----
+      case 'downloadList':
+        await handleDownloadList(ws, sessionId, requestId);
+        break;
+
+      case 'downloadContent': {
+        const parsed = parseControlMessage(downloadContentSchema, data, sessionId, eventType);
+        if (!parsed) {
+          sendInvalidResponse(ws, requestType, requestId);
+          return;
+        }
+        await handleDownloadContent(ws, sessionId, parsed, requestId);
+        break;
+      }
+
+      case 'savePdf':
+        await handleSavePdf(ws, sessionId, page, requestId);
+        break;
+
       case 'injectFile': {
         const parsed = parseControlMessage(injectFileSchema, eventData, sessionId, eventType);
         if (!parsed) {
@@ -681,7 +707,8 @@ export async function handleIncomingEventMessage(ws: WebSocket, message: RawData
   }
 }
 
-const RAW_MOUSE_TYPES = new Set(['mousemove', 'mousedown', 'mouseup', 'click', 'wheel', 'mousewheel']);
+// 右键菜单（contextMenu）也走热路径：只校验用到的字段，失败就忽略
+const RAW_MOUSE_TYPES = new Set(['mousemove', 'mousedown', 'mouseup', 'click', 'wheel', 'mousewheel', 'contextMenu']);
 const RAW_KEY_TYPES = new Set(['keydown', 'keyup']);
 const WRAPPED_MOUSE_TYPES = new Set([
   'mousedown',
@@ -820,6 +847,7 @@ function sendTabList(ws: WebSocket, sessionId: string): void {
 function cleanupEventConnection(ws: WebSocket): void {
   const connectionInfo = activeEventConnections.get(ws);
   const sessionId = connectionInfo?.sessionId;
+  let remainingForSession = 0;
   if (connectionInfo) {
     const { page, sessionId, listeners } = connectionInfo;
     logger.info(`Cleaning up '/events' connection for session ${sessionId}`);
@@ -876,18 +904,84 @@ function cleanupEventConnection(ws: WebSocket): void {
     }
 
     activeEventConnections.delete(ws);
-    logger.info(`'/events' connection removed for session ${sessionId}. Remaining: ${activeEventConnections.size}`);
+    remainingForSession = countEventConnections(sessionId);
+    logger.info(`'/events' connection removed for session ${sessionId}. Remaining: ${remainingForSession}`);
   } else {
     logger.warn('Cleanup called for a non-tracked WebSocket connection.');
   }
   if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
     ws.close(1000, 'Event cleanup complete');
   }
-  if (sessionId) browserService.handleDisconnection(sessionId);
+  if (sessionId && remainingForSession === 0) browserService.handleDisconnection(sessionId);
 }
 
-function handlePageCloseOrCrash(ws: WebSocket, sessionId: string, reason: string): void {
+function countEventConnections(sessionId: string): number {
+  let count = 0;
+  for (const connection of activeEventConnections.values()) {
+    if (connection.sessionId === sessionId) count += 1;
+  }
+  return count;
+}
+
+function closeSupersededEventConnections(currentWs: WebSocket, sessionId: string): void {
+  for (const [oldWs, connection] of [...activeEventConnections]) {
+    if (oldWs === currentWs || connection.sessionId !== sessionId) continue;
+    logger.info(`Closing superseded '/events' connection for session ${sessionId}`);
+    // 直接交给 cleanupEventConnection：它先摘监听器、清 interval，再从登记表里拿掉。
+    // 先 delete 的话它查不到这条连接，监听器和活跃度 interval 就留下了（会话永远不空闲，回收不到）
+    cleanupEventConnection(oldWs);
+    if (oldWs.readyState === WebSocket.OPEN || oldWs.readyState === WebSocket.CONNECTING) {
+      oldWs.close(1000, 'Superseded by newer viewer');
+    }
+  }
+}
+
+async function handlePageCloseOrCrash(
+  ws: WebSocket,
+  sessionId: string,
+  reason: string,
+  closingPage?: Page | null
+): Promise<void> {
   logger.warn(`Page closed or crashed for session ${sessionId}. Reason: ${reason}. Closing '/events' socket.`);
+  const connectionInfo = activeEventConnections.get(ws);
+  const closedPage = closingPage ?? connectionInfo?.page ?? undefined;
+  if (connectionInfo && reason === 'browser_closed') {
+    const browser = browserService.getSessionBrowser(sessionId);
+    const pages = browser?.isConnected() ? await browser.pages().catch(() => [] as Page[]) : [];
+    const recoveredPage = pages.find(
+      (candidate) => !candidate.isClosed() && !candidate.url().startsWith('devtools://')
+    );
+    if (recoveredPage && !recoveredPage.isClosed()) {
+      const { listeners } = connectionInfo;
+      if (closedPage && !closedPage.isClosed()) {
+        if (listeners.pageCloseHandler) closedPage.off('close', listeners.pageCloseHandler);
+        if (listeners.pageCrashHandler) closedPage.off('crash', listeners.pageCrashHandler);
+        if (listeners.frameNavigatedHandler) closedPage.off('framenavigated', listeners.frameNavigatedHandler);
+      }
+      if (listeners.rawFocusHandler) {
+        sessionFocusEmitter.off(`rawFocusEvent:${sessionId}`, listeners.rawFocusHandler);
+      }
+
+      connectionInfo.page = recoveredPage;
+      if (listeners.pageCloseHandler) {
+        const pageCloseHandler = listeners.pageCloseHandler;
+        const pageCrashHandler = listeners.pageCrashHandler;
+        const frameNavigatedHandler = listeners.frameNavigatedHandler;
+        if (pageCrashHandler) recoveredPage.once('crash', pageCrashHandler);
+        if (frameNavigatedHandler) recoveredPage.on('framenavigated', frameNavigatedHandler);
+        if (pageCloseHandler) recoveredPage.once('close', pageCloseHandler);
+      }
+      const boundFocusHandler = handleRawFocusEvent.bind(null, recoveredPage, ws, sessionId) as () => void;
+      sessionFocusEmitter.off(`rawFocusEvent:${sessionId}`, boundFocusHandler);
+      sessionFocusEmitter.on(`rawFocusEvent:${sessionId}`, boundFocusHandler);
+      connectionInfo.listeners.rawFocusHandler = boundFocusHandler;
+
+      await injectFocusinScript(sessionId, recoveredPage);
+      sendTabList(ws, sessionId);
+      logger.info(`Recovered '/events' connection after active tab closed for session ${sessionId}`);
+      return;
+    }
+  }
   sendSessionEndedMessage(ws, reason);
   cleanupEventConnection(ws);
 }

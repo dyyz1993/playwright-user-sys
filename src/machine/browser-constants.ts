@@ -1,7 +1,7 @@
 import type { SessionConfig } from './types.js';
 
 export const DEFAULT_SESSION_CONFIG: SessionConfig = {
-  fps: 15,
+  fps: 30,
   interactionMode: 'general_navigation',
   touchMode: 'touchpad',
   remoteCursor: false,

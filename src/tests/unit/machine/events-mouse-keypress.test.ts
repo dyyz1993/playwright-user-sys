@@ -52,30 +52,47 @@ async function sendKey(eventType: string, data: Record<string, unknown>, page: P
   await handleMouseEvents(eventType, data, page, makeWs(), 'session-key', 'req-1');
 }
 
+/**
+ * 键盘调用的先后顺序，形如 ['down:Control', 'press:a', 'up:Control']。
+ * 这份单测来自上游，上游的实现是按单个组合键字符串 press('Control+a')；
+ * 本地的实现是「修饰键按下 → 主键 → 修饰键松开」。意图相同（带修饰键的 keyPress 不按成裸键），断言按本地的调用顺序写。
+ */
+function keyCalls(page: ReturnType<typeof makePage>): string[] {
+  const entries: Array<{ order: number; text: string }> = [];
+  const spies = [
+    ['down', page.keyboard.down],
+    ['press', page.keyboard.press],
+    ['up', page.keyboard.up],
+  ] as const;
+  for (const [name, spy] of spies) {
+    spy.mock.calls.forEach((call, index) => {
+      entries.push({ order: spy.mock.invocationCallOrder[index], text: `${name}:${String(call[0])}` });
+    });
+  }
+  return entries.sort((a, b) => a.order - b.order).map((entry) => entry.text);
+}
+
 describe('keyPress / keyDown 的修饰键处理', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it('KP-1: keyPress 带 ctrlKey → 按组合键 Control+a，不按裸的 a', async () => {
+  it('KP-1: keyPress 带 ctrlKey → 按住 Ctrl 的同时按 a，不按裸的 a', async () => {
     const page = makePage();
     await sendKey('keyPress', { key: 'a', ctrlKey: true }, page);
-    expect(page.keyboard.press).toHaveBeenCalledTimes(1);
-    expect(page.keyboard.press).toHaveBeenCalledWith('Control+a');
-    expect(page.keyboard.down).not.toHaveBeenCalled();
-    expect(page.keyboard.up).not.toHaveBeenCalled();
+    expect(keyCalls(page)).toEqual(['down:Control', 'press:a', 'up:Control']);
   });
 
-  it('KP-2: keyPress 带 ctrlKey+shiftKey → 按组合键 Control+Shift+a（顺序同 keyDown 的拼法）', async () => {
+  it('KP-2: keyPress 带 ctrlKey+shiftKey → 两个修饰键都按住再按 a，松开时倒序', async () => {
     const page = makePage();
     await sendKey('keyPress', { key: 'a', ctrlKey: true, shiftKey: true }, page);
-    expect(page.keyboard.press).toHaveBeenCalledWith('Control+Shift+a');
+    expect(keyCalls(page)).toEqual(['down:Control', 'down:Shift', 'press:a', 'up:Shift', 'up:Control']);
   });
 
-  it('KP-3: keyPress 带 metaKey → meta 映射成 Control，按 Control+a', async () => {
+  it('KP-3: keyPress 带 metaKey → meta 映射成 Control（本地实现会同时按住 Meta），按 a', async () => {
     const page = makePage();
     await sendKey('keyPress', { key: 'a', metaKey: true }, page);
-    expect(page.keyboard.press).toHaveBeenCalledWith('Control+a');
+    expect(keyCalls(page)).toEqual(['down:Control', 'down:Meta', 'press:a', 'up:Meta', 'up:Control']);
   });
 
   it('KP-4: keyPress 不带修饰键 → 行为不变，只按 data.key', async () => {

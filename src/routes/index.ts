@@ -26,6 +26,12 @@ export default async function routes(fastify: FastifyInstance) {
   fastify.register(adminMachineApiRoutes);
   fastify.register(demoRoutes);
 
+  fastify.get('/remote-download.txt', async (_, reply) => {
+    reply.header('content-type', 'text/plain');
+    reply.header('content-disposition', 'attachment; filename="remote-download.txt"');
+    return 'REMOTE-DOWNLOAD-PAYLOAD';
+  });
+
   // CDP 兼容端点（无前缀，路径以 /json 开头）
   fastify.register(cdpRoutes);
 

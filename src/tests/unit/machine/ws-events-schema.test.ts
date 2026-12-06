@@ -13,8 +13,6 @@ import {
   navigateMessageSchema,
   pasteMessageSchema,
   inputMessageSchema,
-  mouseDataSchema,
-  keyDataSchema,
   clipShapeSchema,
   clipShapeInputSchema,
   MAX_UPLOAD_SIZE,

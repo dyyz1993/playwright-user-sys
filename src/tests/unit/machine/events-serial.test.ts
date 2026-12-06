@@ -46,6 +46,7 @@ vi.mock('@shared/utils/logger.js', () => ({
 import { logger } from '@shared/utils/logger.js';
 import { handleMouseEvents, handleReload } from '../../../machine/session_handlers/events-mouse.js';
 import { handleEventsConnection } from '../../../machine/session_handlers/events.handler.js';
+import { eventProcessing } from '../../../machine/session_handlers/events-handler.js';
 import { activeEventConnections } from '../../../machine/session_handlers/events-types.js';
 import type { EventConnectionInfo } from '../../../machine/session_handlers/events-types.js';
 
@@ -121,6 +122,7 @@ afterEach(() => {
   for (const ws of activeEventConnections.keys()) {
     clearInterval(activeEventConnections.get(ws)?._clipboardPollInterval);
     activeEventConnections.delete(ws);
+    eventProcessing.stepTimeoutMs = 45_000;
   }
 });
 
@@ -222,5 +224,26 @@ describe('/events 连接上的消息按到达顺序串行处理', () => {
     // 后面排队的两条开始处理时不会再刷一次（刷过了）
     expect(mockBrowserService.updateSessionActivity).toHaveBeenCalledTimes(3);
     expect(mockBrowserService.updateActivity).toHaveBeenCalledTimes(3);
+  });
+
+  it('EV-S5: 某一条处理函数永远不返回 → 到了时间上限就放行，后面的消息照常处理', async () => {
+    eventProcessing.stepTimeoutMs = 50;
+    const { ws } = await openConnection();
+    const { trace, gates, handle } = makeTracer();
+    let n = 0;
+    mockedHandleReload.mockImplementation(() => handle(++n));
+
+    emitMessage(ws, { type: 'reload' });
+    emitMessage(ws, { type: 'reload' });
+
+    // 第 1 条的 deferred 一直不放行：到上限后第 2 条开始
+    await until(() => [...trace], ['#1:start', '#2:start']);
+    gates[1].resolve();
+    await until(() => [...trace], ['#1:start', '#2:start', '#2:end']);
+    await until(() => vi.mocked(logger.error).mock.calls.length, 1);
+    expect(logger.error).toHaveBeenCalledWith(
+      `Event processing chain failed for session ${SESSION_ID}:`,
+      expect.objectContaining({ message: `Event step timed out after 50ms for session ${SESSION_ID}` })
+    );
   });
 });

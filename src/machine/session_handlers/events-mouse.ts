@@ -6,6 +6,20 @@ import { sendResponse } from './events-helpers.js';
 import type { KeyInput, MouseEventData } from './events-types.js';
 import type { NavigateMessage } from '../schemas/ws-events.schema.js';
 
+/**
+ * 把消息里的修饰键标志拼成 Puppeteer 组合键（Control/Shift/Alt + 按键）。
+ * 无修饰键时返回 null，由调用方决定按 down/up 还是直接 press。
+ */
+function joinWithModifiers(data: MouseEventData, key: string): string | null {
+  const parts: string[] = [];
+  if (data.ctrlKey || data.metaKey) parts.push('Control');
+  if (data.shiftKey) parts.push('Shift');
+  if (data.altKey) parts.push('Alt');
+  if (parts.length === 0) return null;
+  parts.push(key);
+  return parts.join('+');
+}
+
 export async function handleMouseEvents(
   eventType: string,
   data: MouseEventData,
@@ -153,14 +167,9 @@ export async function handleMouseEvents(
 
             case 'keyDown':
               if (data.key) {
-                const hasModifier = data.ctrlKey || data.metaKey || data.shiftKey || data.altKey;
-                if (hasModifier) {
-                  const parts: string[] = [];
-                  if (data.ctrlKey || data.metaKey) parts.push('Control');
-                  if (data.shiftKey) parts.push('Shift');
-                  if (data.altKey) parts.push('Alt');
-                  parts.push(data.key);
-                  await page.keyboard.press(parts.join('+') as KeyInput);
+                const combo = joinWithModifiers(data, data.key);
+                if (combo) {
+                  await page.keyboard.press(combo as KeyInput);
                 } else {
                   await page.keyboard.down(data.key as KeyInput);
                 }
@@ -175,7 +184,10 @@ export async function handleMouseEvents(
               }
               break;
             case 'keyPress':
-              if (data.key) await page.keyboard.press(data.key as KeyInput);
+              if (data.key) {
+                const combo = joinWithModifiers(data, data.key);
+                await page.keyboard.press((combo ?? data.key) as KeyInput);
+              }
               break;
             default:
               logger.warn(`Unhandled event type in touchpad mode: ${eventType}`);

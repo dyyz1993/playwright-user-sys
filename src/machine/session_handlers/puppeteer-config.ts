@@ -14,7 +14,6 @@ export async function convertPuppeteerOptions(options: BrowserOptions = {}): Pro
       '--disable-responsive-ui',
       '--force-device-scale-factor=1',
       '--headless=new',
-      '--disable-setuid-sandbox',
       '--disable-blink-features=AutomationControlled',
       '--webrtc-ip-handling-policy=disable_non_proxied_udp',
       '--force-webrtc-ip-handling-policy',

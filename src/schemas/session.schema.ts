@@ -1,3 +1,4 @@
+import path from 'path';
 import { z } from 'zod';
 import { successResponseSchema, timestampSchema, paginatedResponseSchema } from './common.schema.js';
 import { browserArgsSchema } from '@shared/validation/browser-args.js';
@@ -178,6 +179,19 @@ export type SessionBase = z.infer<typeof sessionBaseSchema>;
 export type SessionDetail = z.infer<typeof sessionDetailSchema>;
 export type CreateSessionResponse = z.infer<typeof createSessionResponseSchema>;
 export type SessionListItem = z.infer<typeof sessionListItemSchema>;
+
+/**
+ * 注入接口收到的 machineFilePath 只允许两种形态（issue #106）：
+ * - 工作目录内的相对路径 `data/temp/...`：machine 的 DATA_DIR 在工作目录内时返回的；
+ * - 绝对路径：machine 的 DATA_DIR 配在工作目录之外时返回的。
+ * 这里只做形态检查，目录范围的真正校验在 machine 侧（createInjectFileRequestSchema 只放行临时目录里的路径）。
+ */
+export function isInjectableMachineFilePath(machineFilePath: string): boolean {
+  const normalizedPath = path.normalize(machineFilePath);
+  // 带上分隔符再比前缀：`data/temp-evil/x` 这种同前缀的兄弟目录不算
+  const isKnownForm = normalizedPath.startsWith(`data${path.sep}temp${path.sep}`) || path.isAbsolute(normalizedPath);
+  return !normalizedPath.includes('..') && isKnownForm;
+}
 
 export const injectFileRequestSchema = z.object({
   machineFilePath: z.string().min(1),

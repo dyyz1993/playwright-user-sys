@@ -56,4 +56,3 @@ playwright-report
 tests
 docs
 *.md
-!migrations/*.md

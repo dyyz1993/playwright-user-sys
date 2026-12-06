@@ -8,8 +8,11 @@ name: Deploy Prod
 # - registry（默认）：SSH 到宿主机 docker pull；ghcr 直连不通时自动降级试国内代理前缀
 #   （daocloud / 1ms，仅当 ghcr 包为 Public 时代理才看得见——ghcr 新包默认 Private，
 #   需在 GitHub Packages 设置里改 Public，匿名代理和直连匿名拉取才可用）
+#   下面「[registry] 拉取镜像」及其 skip_pull 路径是当前唯一验证过的部署通道，改动要格外小心
 # - artifact：从 "Docker Build & Test" 的 run 下载镜像 tar 工件，流式 docker load 进宿主机。
-#   彻底绕开 ghcr 网络/可见性问题，代价是从 GitHub 拉约 1GB 工件
+#   彻底绕开 ghcr 网络/可见性问题，代价是从 GitHub 拉约 1GB 工件。
+#   下载代理走 proxy_url（或仓库变量 ARTIFACT_PROXY_URL），用前探活；
+#   自动取 main 最新成功构建，核对 headSha 与预期提交；load 后按 revision 核对并补 compose 用的 tag
 #
 # skip_pull 仅在 source=registry 时生效（artifact 模式本身就是在装镜像）。
 
@@ -32,6 +35,14 @@ on:
         default: machine
       artifact_run_id:
         description: 'artifact 模式：Docker Build & Test 的 run id（留空=取 main 最新成功 run）'
+        type: string
+        default: ''
+      expected_sha:
+        description: 'artifact 模式：允许部署的提交（留空=main 触发时取 main HEAD；对不上直接失败）'
+        type: string
+        default: ''
+      proxy_url:
+        description: 'artifact 模式：下载工件用的代理地址（留空=仓库变量 ARTIFACT_PROXY_URL，仍为空则直连）'
         type: string
         default: ''
       skip_pull:
@@ -90,21 +101,108 @@ jobs:
             echo "PULL_OK"; exit 0
           '
 
+      - name: "[artifact] 解析构建 run（最新成功 + sha 核对）"
+        if: ${{ inputs.source == 'artifact' }}
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_RUN_ID: ${{ inputs.artifact_run_id }}
+          INPUT_EXPECTED_SHA: ${{ inputs.expected_sha }}
+          ARTIFACT_NAME: image-${{ inputs.image }}
+        run: |
+          REPO="${{ github.repository }}"
+          # 预期提交：显式传了 expected_sha 就用它；没传且从 main 触发时用 main 当前 HEAD。
+          # 这样「最新成功构建比 main HEAD 旧」会直接失败，不会悄悄部署上一个版本；
+          # 确实要部署旧构建时，把 expected_sha 填成那个构建的 sha。
+          EXPECTED="$INPUT_EXPECTED_SHA"
+          if [ -z "$EXPECTED" ] && [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            EXPECTED="${{ github.sha }}"
+          fi
+          echo "$EXPECTED" | grep -Eqi '^[0-9a-f]{7,40}$' || { echo "::error::expected_sha 格式不对（要 7~40 位十六进制提交号）: $EXPECTED"; exit 1; }
+          EXPECTED=$(echo "$EXPECTED" | tr 'A-Z' 'a-z')
+          echo "expected sha: $EXPECTED"
+          if [ -n "$INPUT_RUN_ID" ]; then
+            CANDS=$(gh run view "$INPUT_RUN_ID" -R "$REPO" \
+              --json databaseId,headSha,createdAt,conclusion,headBranch \
+              --jq 'select(.conclusion=="success" and .headBranch=="main") | [.databaseId, .headSha, .createdAt] | @tsv')
+            [ -n "$CANDS" ] || { echo "::error::run $INPUT_RUN_ID 不是 main 上的成功构建"; exit 1; }
+          else
+            # 注意：不能加 --status success。服务端按 status 过滤的结果会漏掉最新的 run
+            # （实测会返回上一次构建），所以拉回来后在本地按 conclusion 过滤、按 createdAt 排序。
+            CANDS=$(gh run list -R "$REPO" \
+              --workflow "Docker Build & Test" --branch main --limit 30 \
+              --json databaseId,headSha,createdAt,conclusion,headBranch \
+              --jq '[.[] | select(.conclusion=="success" and .headBranch=="main")]
+                     | sort_by(.createdAt) | reverse
+                     | .[] | [.databaseId, .headSha, .createdAt] | @tsv')
+          fi
+          [ -n "$CANDS" ] || { echo "::error::main 上没有成功的 Docker Build & Test run"; exit 1; }
+          # 从新到旧，取第一个还带着所需工件的成功 run（工件只保留 3 天；
+          # 只改 manager 时 machine 的构建 job 会被跳过、没有 image-machine 工件）
+          PICK_RUN=""; PICK_SHA=""; PICK_AT=""
+          while IFS="$(printf '\t')" read -r RID RSHA RCA; do
+            [ -n "$RID" ] || continue
+            echo "candidate: run=$RID sha=$RSHA createdAt=$RCA"
+            HAS_ART=$(gh api "repos/$REPO/actions/runs/$RID/artifacts" \
+              --jq ".artifacts[] | select(.name == \"$ARTIFACT_NAME\") | select(.expired == false) | .id" 2>/dev/null | head -n1)
+            if [ -z "$HAS_ART" ]; then
+              echo "  -> 没有可用工件 $ARTIFACT_NAME（job 被跳过或工件已过期），看下一个"
+              continue
+            fi
+            PICK_RUN="$RID"; PICK_SHA="$RSHA"; PICK_AT="$RCA"
+            break
+          done <<< "$CANDS"
+          [ -n "$PICK_RUN" ] || { echo "::error::近 30 个成功构建里都没有可用的 $ARTIFACT_NAME 工件；先手动跑一次 Docker Build & Test"; exit 1; }
+          echo "selected run: id=$PICK_RUN headSha=$PICK_SHA createdAt=$PICK_AT"
+          PICK_SHA=$(echo "$PICK_SHA" | tr 'A-Z' 'a-z')
+          case "$PICK_SHA" in
+            "$EXPECTED"*) ;;
+            *)
+              echo "::error::选中的构建 $PICK_RUN 是 $PICK_SHA，和预期提交 $EXPECTED 对不上，拒绝部署旧版本。"
+              echo "::error::若就是要部署这个构建，把 expected_sha 填成 $PICK_SHA 后重跑。"
+              exit 1
+              ;;
+          esac
+          {
+            echo "run_id=$PICK_RUN"
+            echo "run_sha=$PICK_SHA"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: "[artifact] 探活下载代理"
+        if: ${{ inputs.source == 'artifact' }}
+        env:
+          PROXY_URL: ${{ inputs.proxy_url || vars.ARTIFACT_PROXY_URL }}
+        run: |
+          if [ -z "$PROXY_URL" ]; then
+            echo "未配置代理（proxy_url / 变量 ARTIFACT_PROXY_URL 都为空），直连下载"
+            exit 0
+          fi
+          echo "$PROXY_URL" | grep -Eqi '^(https?|socks5h?)://' || { echo "::error::proxy_url 必须是 http:// 或 https:// 或 socks5:// 开头的地址"; exit 1; }
+          echo "探活代理: ${PROXY_URL##*@}"   # 不打印可能带在地址里的凭证
+          if command -v curl >/dev/null 2>&1; then
+            CODE=$(curl -sS -o /dev/null -m 15 --proxy "$PROXY_URL" -w '%{http_code}' https://api.github.com 2>/dev/null || echo 000)
+            [ "$CODE" = "200" ] || { echo "::error::代理不可达（经代理访问 api.github.com 返回 HTTP $CODE）。检查 proxy_url，或改用 registry 模式"; exit 1; }
+          else
+            https_proxy="$PROXY_URL" http_proxy="$PROXY_URL" gh api / --silent \
+              || { echo "::error::代理不可达（经代理调用 GitHub API 失败）。检查 proxy_url，或改用 registry 模式"; exit 1; }
+          fi
+          echo "PROXY_OK"
+
       - name: "[artifact] 从 CI 工件加载镜像"
         if: ${{ inputs.source == 'artifact' }}
         env:
           GH_TOKEN: ${{ github.token }}
+          PROXY_URL: ${{ inputs.proxy_url || vars.ARTIFACT_PROXY_URL }}
         run: |
-          RUN_ID="${{ inputs.artifact_run_id }}"
-          if [ -z "$RUN_ID" ]; then
-            RUN_ID=$(gh run list -R "${{ github.repository }}" \
-              --workflow "Docker Build & Test" --branch main --status success \
-              --limit 1 --json databaseId --jq '.[0].databaseId')
-            echo "resolved latest successful build run: $RUN_ID"
+          RUN_ID="${{ steps.resolve.outputs.run_id }}"
+          RUN_SHA="${{ steps.resolve.outputs.run_sha }}"
+          [ -n "$RUN_ID" ] && [ -n "$RUN_SHA" ] || { echo "::error::没有解析出构建 run"; exit 1; }
+          echo "deploying run=$RUN_ID sha=$RUN_SHA"
+          if [ -n "$PROXY_URL" ]; then
+            export https_proxy="$PROXY_URL" http_proxy="$PROXY_URL"
           fi
           ART_DIR=/home/runner/.npm/art-partial/$RUN_ID
           rm -rf art "$ART_DIR" && mkdir -p art "$ART_DIR"
-          export https_proxy=http://192.168.0.4:7890 http_proxy=http://192.168.0.4:7890
           gh run download "$RUN_ID" \
             -R "${{ github.repository }}" \
             -n "image-${{ inputs.image }}" \
@@ -118,6 +216,42 @@ jobs:
           rm -rf /home/runner/.npm/art-partial
           echo "ARTIFACT_LOAD_OK"
           exit 0
+
+      - name: "[artifact] 核对提交并补 compose 用的 tag"
+        if: ${{ inputs.source == 'artifact' }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -p "${{ secrets.DEPLOY_PORT }}" \
+            "${{ secrets.DEPLOY_USER }}"@"${{ secrets.DEPLOY_HOST }}" \
+            "EXPECT_SHA=${{ steps.resolve.outputs.run_sha }} EXPECT_IMAGE=${{ inputs.image }} sh -s" <<'REMOTE'
+            cd /data/docker/playwright-user-sys/docker || exit 1
+            set -a; . ./.env; set +a
+            # 工件里的镜像 tag 是 :main，compose 用的是 $DOCKER_REGISTRY*:$IMAGE_TAG（默认 latest），
+            # 不补标签的话 up -d 用不到刚 load 进来的镜像。
+            if [ "$EXPECT_IMAGE" = "machine" ]; then NAME="$DOCKER_REGISTRY_MACHINE"; else NAME="$DOCKER_REGISTRY"; fi
+            TAG="${IMAGE_TAG:-latest}"
+            echo "expect: $NAME:$TAG  revision=$EXPECT_SHA"
+            MATCH=$(docker images --filter "label=org.opencontainers.image.revision=$EXPECT_SHA" \
+              --format '{{.ID}} {{.Repository}}:{{.Tag}}  {{.CreatedAt}}')
+            if [ -z "$MATCH" ]; then
+              echo "::error::宿主机上没有 revision=$EXPECT_SHA 的镜像（docker load 的内容不对），现有相关镜像："
+              docker images --format '{{.ID}} {{.Repository}}:{{.Tag}} {{.CreatedAt}}' | grep -i playwright | head -n 20
+              exit 1
+            fi
+            echo "revision 匹配的镜像:"
+            echo "$MATCH"
+            # 优先选仓库名和 compose 一致的那个，否则取最新的
+            ID=$(echo "$MATCH" | awk -v n="$NAME:" 'index($2, n) == 1 { print $1; exit }')
+            [ -n "$ID" ] || ID=$(echo "$MATCH" | head -n1 | awk '{print $1}')
+            ACT=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$ID")
+            echo "loaded image: $ID"
+            echo "actual  revision: ${ACT:-<none>}"
+            echo "expect  revision: $EXPECT_SHA"
+            [ "$ACT" = "$EXPECT_SHA" ] || { echo "::error::镜像 revision 和预期 sha 对不上，不补标签"; exit 1; }
+            docker tag "$ID" "$NAME:$TAG" || { echo "::error::docker tag 失败"; exit 1; }
+            echo "tagged $ID -> $NAME:$TAG"
+            echo "now $NAME:$TAG revision=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$NAME:$TAG")"
+            echo "RETAG_OK"
+          REMOTE
 
       - name: 滚动更新容器
         run: |
@@ -150,6 +284,16 @@ jobs:
         run: |
           ssh -i ~/.ssh/deploy_key -p "${{ secrets.DEPLOY_PORT }}" "${{ secrets.DEPLOY_USER }}"@"${{ secrets.DEPLOY_HOST }}" '
             docker ps --format "{{.Names}}\t{{.Image}}\t{{.Status}}" | grep playwright | sort
+          '
+
+      - name: "[artifact] 显示实际运行的提交"
+        if: ${{ inputs.source == 'artifact' }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -p "${{ secrets.DEPLOY_PORT }}" "${{ secrets.DEPLOY_USER }}"@"${{ secrets.DEPLOY_HOST }}" '
+            docker ps --filter name=playwright --format "{{.Names}}" | sort | while read -r C; do
+              REV=$(docker inspect --format "{{ index .Config.Labels \"org.opencontainers.image.revision\" }}" "$C")
+              echo "$C  revision=${REV:-<none>}"
+            done
           '
 
   feishu-notify:

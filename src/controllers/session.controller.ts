@@ -19,6 +19,7 @@ import { createWebhookEvent } from '../utils/webhook.js';
 import {
   createSessionRequestSchema,
   injectFileRequestSchema,
+  isInjectableMachineFilePath,
   uploadUrlRequestSchema,
   sessionListQuerySchema,
   apiKeyHeaderSchema,
@@ -427,8 +428,7 @@ export async function injectFileToSession(request: FastifyRequest<IdParamRoute>,
       return sendError(reply, '缺少 machineFilePath 或 selector', 400);
     }
 
-    const normalizedPath = path.normalize(machineFilePath);
-    if (normalizedPath.includes('..') || !normalizedPath.startsWith('data/temp')) {
+    if (!isInjectableMachineFilePath(machineFilePath)) {
       return sendError(reply, '非法文件路径', 400);
     }
 

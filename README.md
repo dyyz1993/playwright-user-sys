@@ -86,8 +86,7 @@ DB_NAME=playwright_user_sys
 DB_USER=root
 DB_PASSWORD=your-password-here
 
-# 运行数据库迁移
-pnpm migrate
+# MySQL 先建好空库（utf8mb4）；表不用手动建：管理端首次启动时自动建表、建索引并创建管理员账号
 ```
 
 ### 配置说明

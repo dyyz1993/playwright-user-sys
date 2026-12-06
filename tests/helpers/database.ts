@@ -133,35 +133,6 @@ export async function initTestDatabase(dbName: string): Promise<Knex> {
 }
 
 /**
- * 运行数据库迁移
- * @param db 数据库连接
- */
-export async function runMigrations(db: Knex): Promise<void> {
-  // 这里假设有迁移目录
-  // 实际使用时需要根据项目迁移工具调整
-  const migrationsDir = './migrations';
-
-  try {
-    // 使用 Knex 迁移 API
-    const migrate = require('knex/lib/migrate/index.js');
-    const config = {
-      ...dbConfig,
-      connection: { ...dbConfig.connection, database: db.client.config.connection.database },
-    };
-
-    const migration = new migrate(config);
-    await migration.latest();
-    console.log('✅ 数据库迁移完成');
-  } catch (error: any) {
-    if (error.message.includes('already exists')) {
-      console.log('✅ 数据库表已存在');
-    } else {
-      console.warn('迁移警告:', error.message);
-    }
-  }
-}
-
-/**
  * 清空所有测试表（保留表结构）
  */
 export async function clearAllTables(): Promise<void> {

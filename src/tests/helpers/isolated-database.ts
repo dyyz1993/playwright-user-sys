@@ -41,8 +41,8 @@ export interface IsolatedTestDatabase {
 }
 
 export async function createIsolatedTestDatabase(): Promise<IsolatedTestDatabase> {
-  const projectRoot = path.resolve(__dirname, '../../..');
-  const migrationsDir = path.join(projectRoot, 'migrations');
+  // 动态 import：models/migrations.js 会加载 env schema，等 setupFiles 设好环境变量后再加载
+  const { applySchema } = await import('../../models/migrations.js');
 
   if (isSqlite()) {
     const dbPath = path.join(tmpdir(), `test-${Date.now()}-${testDbCounter++}-${randomUUID()}.sqlite`);
@@ -52,15 +52,16 @@ export async function createIsolatedTestDatabase(): Promise<IsolatedTestDatabase
       client: 'better-sqlite3',
       connection: { filename: dbPath },
       useNullAsDefault: true,
-      migrations: { directory: migrationsDir },
       pool: { min: 1, max: 5 },
     });
 
     try {
-      await db.migrate.latest();
-      console.log(`[测试数据库] SQLite 迁移完成: ${dbName}`);
+      // 与管理端启动走同一条建表路径（#104）；只建结构，不建管理员账号
+      await applySchema(db);
+      console.log(`[测试数据库] SQLite applySchema 完成: ${dbName}`);
     } catch (error: unknown) {
-      console.error(`[测试数据库] SQLite 迁移失败: ${dbName}`, error);
+      console.error(`[测试数据库] SQLite 建表失败: ${dbName}`, error);
+      await db.destroy();
       throw error;
     }
 
@@ -78,9 +79,6 @@ export async function createIsolatedTestDatabase(): Promise<IsolatedTestDatabase
     await adminDb.destroy();
   }
 
-  console.log(`[测试数据库] 项目根目录: ${projectRoot}`);
-  console.log(`[测试数据库] 迁移目录: ${migrationsDir}`);
-
   const db = knex({
     client: 'mysql2',
     connection: {
@@ -90,15 +88,16 @@ export async function createIsolatedTestDatabase(): Promise<IsolatedTestDatabase
       password: mysqlConfig.password,
       database: dbName,
     },
-    migrations: { directory: migrationsDir },
     pool: { min: 1, max: 5 },
   });
 
   try {
-    await db.migrate.latest();
-    console.log(`[测试数据库] 迁移完成: ${dbName}`);
+    // 与管理端启动走同一条建表路径（#104）；只建结构，不建管理员账号
+    await applySchema(db);
+    console.log(`[测试数据库] applySchema 完成: ${dbName}`);
   } catch (error: unknown) {
-    console.error(`[测试数据库] 迁移失败: ${dbName}`, error);
+    console.error(`[测试数据库] 建表失败: ${dbName}`, error);
+    await db.destroy();
     throw error;
   }
 

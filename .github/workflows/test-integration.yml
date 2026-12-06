@@ -109,6 +109,10 @@ jobs:
           GRPC_PORT: 50051
           PROXY_PORT: 8082
           MACHINE_MONITOR_INTERVAL: 30000
+          # issue #111：runner 负载不可控，#102 的过载行为在集成测试里关掉（过载逻辑有专门单测）
+          MACHINE_CPU_OVERLOAD_THRESHOLD: "100"
+          MACHINE_REJECT_WHEN_OVERLOADED: "false"
+          MACHINE_RECLAIM_IDLE_UNDER_PRESSURE: "false"
         run: |
           NODE_OPTIONS="--max-old-space-size=4096" npx vitest run ${{ matrix.test-file }} --reporter=verbose --no-coverage
 

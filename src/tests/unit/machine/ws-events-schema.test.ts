@@ -82,6 +82,23 @@ describe('ws-events schema - 热路径', () => {
     expect(mouseDataSchema.safeParse({ clickCount: 1.5 }).success).toBe(false);
   });
 
+  it('button：接受 MouseEvent.button 的数字 0/1/2（旧版 viewer 发的就是数字）和字符串按键名', () => {
+    // 旧版 H5 viewer 直接把浏览器 MouseEvent.button 原样发过来，是数字
+    expect(mouseDataSchema.safeParse({ x: 1, y: 2, button: 0 }).success).toBe(true);
+    expect(mouseDataSchema.safeParse({ x: 1, y: 2, button: 1 }).success).toBe(true);
+    expect(mouseDataSchema.safeParse({ x: 1, y: 2, button: 2 }).success).toBe(true);
+    expect(mouseDataSchema.safeParse({ button: 'left' }).success).toBe(true);
+    expect(mouseDataSchema.safeParse({ button: 'middle' }).success).toBe(true);
+    expect(mouseDataSchema.safeParse({ button: 'right' }).success).toBe(true);
+
+    expect(mouseDataSchema.safeParse({ button: -1 }).success).toBe(false);
+    expect(mouseDataSchema.safeParse({ button: 3 }).success).toBe(false);
+    expect(mouseDataSchema.safeParse({ button: 1.5 }).success).toBe(false);
+    expect(mouseDataSchema.safeParse({ button: null }).success).toBe(false);
+    expect(mouseDataSchema.safeParse({ button: true }).success).toBe(false);
+    expect(mouseDataSchema.safeParse({ button: 'l'.repeat(33) }).success).toBe(false);
+  });
+
   it('wheel：deltaX / deltaY 有限且在 ±100000 内', () => {
     const data = viewer.wheel.event.data;
     expect(mouseDataSchema.safeParse(data).success).toBe(true);

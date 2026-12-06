@@ -1419,11 +1419,23 @@ class BrowserViewer {
     var self = this;
     var img = this.img;
 
+    // 换帧时 img.src 被换成新图，从换 src 到新图解码完成之间 naturalWidth/naturalHeight 是 0；
+    // 这段时间里点击若直接乘这两个值，坐标会被算成 (0,0) 落到远程页面左上角（负载越高解码越慢越容易撞上）。
+    // 所以记住最近一帧解码完成时的尺寸，natural 尺寸为 0 的间隙用它兜底；首帧未到时没有旧值，维持原行为。
+    var lastNaturalWidth = 0;
+    var lastNaturalHeight = 0;
+    img.addEventListener('load', function () {
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        lastNaturalWidth = img.naturalWidth;
+        lastNaturalHeight = img.naturalHeight;
+      }
+    });
+
     function getCoords(e) {
       var vpr = self._viewport.getBoundingClientRect();
       return {
-        x: Math.round((e.clientX - vpr.left) / vpr.width * self.img.naturalWidth),
-        y: Math.round((e.clientY - vpr.top) / vpr.height * self.img.naturalHeight)
+        x: Math.round((e.clientX - vpr.left) / vpr.width * (self.img.naturalWidth || lastNaturalWidth)),
+        y: Math.round((e.clientY - vpr.top) / vpr.height * (self.img.naturalHeight || lastNaturalHeight))
       };
     }
 
@@ -1432,8 +1444,8 @@ class BrowserViewer {
       var vpW = vp ? vp.offsetWidth : 1;
       var vpH = vp ? vp.offsetHeight : 1;
       return {
-        x: Math.round((self._cursorX / vpW) * self.img.naturalWidth),
-        y: Math.round((self._cursorY / vpH) * self.img.naturalHeight)
+        x: Math.round((self._cursorX / vpW) * (self.img.naturalWidth || lastNaturalWidth)),
+        y: Math.round((self._cursorY / vpH) * (self.img.naturalHeight || lastNaturalHeight))
       };
     }
 
@@ -1472,15 +1484,9 @@ class BrowserViewer {
 
     img.addEventListener('click', function (e) {
       if (_isMobile) return;
-      // 如果 mousedown 后有 mousemove（拖拽选中文本），不发送 click，避免清除选中状态
-      if (_pcMouseMoved) {
-        _pcMouseMoved = false;
-        return;
-      }
+      // 不再补发 click：上面的 mousedown / mouseup 在远端已经产生过一次点击，再发一次就是双击
+      _pcMouseMoved = false;
       e.preventDefault();
-      var c = getCoords(e);
-      c.button = e.button;
-      self.send({ type: 'event', event: { type: 'click', data: c } });
     });
 
     img.addEventListener('wheel', function (e) {
@@ -1496,6 +1502,8 @@ class BrowserViewer {
     });
 
     document.addEventListener('keydown', function (e) {
+      // 焦点在隐藏输入框里时，可打印字符由它的 input 监听同步（keydown + keyup），这里不再转发，否则远端每个字符出现两次
+      if (e.target === self.hiddenInput && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) return;
       self.send({ type: 'event', event: { type: 'keydown', data: { 
         key: e.key, 
         code: e.code,

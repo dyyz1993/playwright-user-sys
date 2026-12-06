@@ -48,6 +48,15 @@ export type WsEnvelope = z.infer<typeof wsEnvelopeSchema>;
 
 // ---- 热路径 ----
 
+/**
+ * 鼠标按键：字符串是按键名（'left' / 'middle' / 'right'）。
+ * 也接受数字 0 / 1 / 2：浏览器 `MouseEvent.button` 本身就是数字，线上在用的旧版 H5 viewer
+ * （public/browser-viewer/browser-viewer.js）把它原样发过来。只认字符串的话，
+ * 旧版 viewer 的 mousedown / mouseup / click 会在热路径校验处被静默丢掉，点击和拖拽全部失效。
+ * 注意：处理函数不读这个字段（一律按左键处理），这里只负责不把数字按键的消息拒掉。
+ */
+const mouseButton = z.union([z.string().max(32), z.number().int().min(0).max(2)]);
+
 /** 鼠标类（含 touch / contextmenu 别名）：只认坐标、按键、点击次数 */
 export const mouseDataSchema = z.object({
   x: coord.optional(),
@@ -55,7 +64,7 @@ export const mouseDataSchema = z.object({
   deltaX: coord.optional(),
   deltaY: coord.optional(),
   clickCount: z.number().int().min(1).max(10).optional(),
-  button: z.string().max(32).optional(),
+  button: mouseButton.optional(),
 });
 export type MouseData = z.infer<typeof mouseDataSchema>;
 

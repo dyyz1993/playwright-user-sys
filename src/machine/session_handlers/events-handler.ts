@@ -41,6 +41,28 @@ import {
 
 export { activeEventConnections } from './events-types.js';
 
+/**
+ * 串行链上每一步的时间上限。处理函数卡住不返回时（比如关标签页），到点就放行下一条，
+ * 否则这条连接上后面的所有输入都会一直排队。必须大于链内已有的内部超时
+ * （PAGE_LOAD_TIMEOUT 30 秒、NAVIGATION_TIMEOUT 15 秒），不然正常的慢导航会被当成卡住。
+ */
+export const eventProcessing = { stepTimeoutMs: 45_000 };
+
+/** 跑一步并限时：超时就拒绝（由链上的 catch 记日志），卡住的那个 promise 不取消、也不再等 */
+function runStepWithTimeout<T>(sessionId: string, step: () => Promise<T>): Promise<T> {
+  const timeoutMs = eventProcessing.stepTimeoutMs;
+  if (!(timeoutMs > 0)) return step();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`Event step timed out after ${timeoutMs}ms for session ${sessionId}`)),
+      timeoutMs
+    );
+    timer.unref(); // 不要拖住进程退出
+  });
+  return Promise.race([step(), timedOut]).finally(() => clearTimeout(timer));
+}
+
 export async function handleEventsConnection(ws: WebSocket, sessionId: string): Promise<void> {
   logger.info(`Handling new '/events' connection for session ${sessionId}`);
 
@@ -157,10 +179,16 @@ export async function handleEventsConnection(ws: WebSocket, sessionId: string): 
     browserService.on('configUpdated', connectionInfo.listeners.configUpdateListener);
     logger.info(`Attached browserService 'configUpdated' listener for ${sessionId}`);
 
+    // 消息按到达顺序串行处理：按下 / 抬起 / 点击、上传的分片、粘贴前后依赖这个顺序
+    let processingChain: Promise<void> = Promise.resolve();
     ws.on('message', (message: RawData) => {
       browserService.updateSessionActivity(sessionId);
       browserService.updateActivity(sessionId); // 空闲巡检看的是 connection.lastActivity（#99）
-      handleIncomingEventMessage(ws, message);
+      processingChain = processingChain
+        .then(() => runStepWithTimeout(sessionId, () => handleIncomingEventMessage(ws, message)))
+        .catch((error: unknown) => {
+          logger.error(`Event processing chain failed for session ${sessionId}:`, error);
+        });
     });
 
     ws.on('close', (code, reason) => {
@@ -238,7 +266,15 @@ export async function handleIncomingEventMessage(ws: WebSocket, message: RawData
         );
         return;
       }
-      handleMouseEvents(mapRawEventType(eventType), isRecord(hotData) ? hotData : {}, page, ws, sessionId, requestType);
+      // 必须等处理函数返回：下面的下一条消息（比如 mouseup）排在它后面
+      await handleMouseEvents(
+        mapRawEventType(eventType),
+        isRecord(hotData) ? hotData : {},
+        page,
+        ws,
+        sessionId,
+        requestType
+      );
       return;
     }
 
@@ -313,7 +349,7 @@ export async function handleIncomingEventMessage(ws: WebSocket, message: RawData
             );
             return;
           }
-          handleMouseEvents(mappedType, isRecord(innerData) ? innerData : {}, page, ws, sessionId, requestType);
+          await handleMouseEvents(mappedType, isRecord(innerData) ? innerData : {}, page, ws, sessionId, requestType);
           return;
         }
 
@@ -324,7 +360,7 @@ export async function handleIncomingEventMessage(ws: WebSocket, message: RawData
             sendInvalidResponse(ws, requestType);
             return;
           }
-          handleMouseEvents(mappedType, parsed, page, ws, sessionId, requestType);
+          await handleMouseEvents(mappedType, parsed, page, ws, sessionId, requestType);
           return;
         }
 

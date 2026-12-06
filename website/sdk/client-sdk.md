@@ -70,6 +70,32 @@ await page.goto('https://example.com');
 await page.screenshot({ path: 'example.png' });
 ```
 
+### 会话已结束：收到 410 不要重连
+
+会话释放、过期或者被回收之后，再连它的 `directUrl` 不会成功：服务端在握手阶段回 **`410 Gone`**，并带上结构化的原因（头和正文的约定见 [WebSocket 协议](../api/websocket.md)）。
+
+```typescript
+import { chromium } from 'playwright';
+import { SessionEndedError, isSessionEndedError } from 'playwright-user-sys';
+
+// client.sessions.* 拿到 410 + 约定信号时抛 SessionEndedError
+const info = await client.sessions.get(sessionId).catch((error: unknown) => {
+  if (error instanceof SessionEndedError) {
+    // 会话已经结束：不要再重试这个 sessionId，重新建会话
+    console.log(`会话已结束 (${error.sessionStatus}: ${error.reason})`);
+    return null;
+  }
+  throw error;
+});
+if (!info) process.exit(0);
+
+// isSessionEndedError(error) 等价于 error instanceof SessionEndedError
+const browser = await chromium.connectOverCDP(info.directUrl);
+```
+
+- `SessionEndedError` 的字段：`kind`（`session_not_found` / `session_ended`）、`sessionStatus`（终态）、`reason`（原因）、`status`（HTTP 状态码 `410`，和其它请求错误一致）。
+- SDK **不负责建立或重连 WebSocket**（端点交给你的 playwright / puppeteer），所以连接层面要你自己判断：导出的 `isSessionEndedUpgrade(status, headerValue)` 用来判断一次升级请求的响应是不是「会话已结束」（状态码 `410`，或带 `X-Session-Ended` 头）。重连循环里遇到它就直接退出、重新建会话；连接被拒、超时、`5xx` 的重试逻辑保持不变。
+
 ## 文件上传
 
 ```typescript

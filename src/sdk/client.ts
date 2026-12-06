@@ -4,6 +4,15 @@ import { SessionCreateOptions, SessionStatus } from '@shared/types/index.js';
 import { createSessionRequestSchema } from '../schemas/session.schema.js';
 import type { SessionInfo } from './types.js';
 import { Session } from './session.js';
+import {
+  SESSION_ENDED_KIND,
+  SESSION_ENDED_HEADER,
+  SESSION_STATUS_HEADER,
+  SESSION_REASON_HEADER,
+  isSessionEndedUpgrade,
+  sessionEndedFromResponse,
+  type SessionEndedSignal,
+} from '@shared/utils/session-ended.js';
 
 export { Session } from './session.js';
 export type { UploadFileOptions, UploadUrlOptions, UploadResult, SessionInfo } from './types.js';
@@ -73,6 +82,71 @@ function toRequestError(
 }
 
 /**
+ * 会话已经结束、不能再用这个 sessionId 了（issue #108）。
+ *
+ * 服务端在握手阶段对「已结束的会话」回 410 Gone + `X-Session-Ended` 头，两条接入路径（机器端代理、
+ * 管理端 /ws/connect）用同一套约定。**拿到它就不要重连**——浏览器已经不在了，重连多少次都是 410；
+ * 正确做法是重新建会话。其它错误（连接被拒、超时、5xx）的重试行为不变。
+ *
+ * - `kind`：`session_not_found`（服务端不认识这个 id）或 `session_ended`（会话已是终态）
+ * - `sessionStatus`：终态（`expired` / `error` / `completed` / 超过保活期的 `disconnected`），服务端给了才有
+ * - `reason`：结束原因，服务端给了才有
+ * - `status`：HTTP 状态码（410），和 ApiRequestError 一致
+ */
+export class SessionEndedError extends Error {
+  readonly kind: SessionEndedSignal['kind'];
+  readonly sessionStatus?: string;
+  readonly reason?: string;
+  readonly sessionId?: string;
+  readonly status: number;
+
+  constructor(signal: SessionEndedSignal, message: string) {
+    super(message);
+    this.name = 'SessionEndedError';
+    this.kind = signal.kind;
+    this.status = 410;
+    if (signal.status) this.sessionStatus = signal.status;
+    if (signal.reason) this.reason = signal.reason;
+    if (signal.sessionId) this.sessionId = signal.sessionId;
+  }
+}
+
+export function isSessionEndedError(error: unknown): error is SessionEndedError {
+  return error instanceof SessionEndedError;
+}
+
+/**
+ * 判断一次 WebSocket 升级请求的响应是不是「会话已结束」：状态码 410，或带了约定的 `X-Session-Ended` 头
+ * （中间代理改写了状态码时头还在）。`sessionEndedFromResponse` 再从头里读出终态和原因。
+ */
+export { isSessionEndedUpgrade, sessionEndedFromResponse, SESSION_ENDED_HEADER };
+
+function isSessionEndedKind(value: unknown): value is SessionEndedSignal['kind'] {
+  return value === SESSION_ENDED_KIND.NOT_FOUND || value === SESSION_ENDED_KIND.ENDED;
+}
+
+/**
+ * REST 响应里的「会话已结束」信号：以 `X-Session-Ended` 头为准，头被中间代理剥掉时退回正文里的 error。
+ * 两个都没有就不是（别的接口也可能回 410，那是普通请求错误）。
+ */
+function readSessionEndedSignal(
+  getHeader: (name: string) => string | null,
+  bodyKind?: SessionEndedSignal['kind']
+): SessionEndedSignal | null {
+  const headerKind = getHeader(SESSION_ENDED_HEADER);
+  const kind = isSessionEndedKind(headerKind) ? headerKind : bodyKind;
+  if (!kind) return null;
+  const signal: SessionEndedSignal = { kind };
+  const sessionStatus = getHeader(SESSION_STATUS_HEADER);
+  if (sessionStatus) signal.status = sessionStatus as SessionEndedSignal['status'];
+  const reason = getHeader(SESSION_REASON_HEADER);
+  if (reason) signal.reason = reason;
+  const sessionId = getHeader('X-Session-Id');
+  if (sessionId) signal.sessionId = sessionId;
+  return signal;
+}
+
+/**
  * 分页响应接口
  */
 export interface PaginatedResponse<T> {
@@ -137,14 +211,21 @@ export class Client {
 
     if (!response.ok) {
       let errorMessage = `API 请求失败: ${response.status} ${response.statusText}`;
+      const errorBody: { error?: unknown; message?: unknown } = await response.json().catch(() => null);
+      if (typeof errorBody?.error === 'string' && errorBody.error) {
+        errorMessage = errorBody.error;
+      }
 
-      try {
-        const errorData = await response.json();
-        if (errorData.error) {
-          errorMessage = errorData.error;
+      // 410 + 约定的头（或正文里的约定值）= 会话已结束：抛专门的错误，调用方据此停止重连、重新建会话
+      if (response.status === 410) {
+        const bodyKind: SessionEndedSignal['kind'] | undefined = isSessionEndedKind(errorBody?.error)
+          ? errorBody.error
+          : undefined;
+        const signal = readSessionEndedSignal((name: string) => response.headers.get(name), bodyKind);
+        if (signal) {
+          const bodyMessage = typeof errorBody?.message === 'string' ? errorBody.message : '';
+          throw new SessionEndedError(signal, bodyMessage || errorMessage);
         }
-      } catch {
-        // Intentionally empty — use default errorMessage if response body is not JSON
       }
 
       throw toRequestError(response, errorMessage);

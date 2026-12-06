@@ -220,45 +220,239 @@ inactive_anon 123
   });
 });
 
-describe('system-info getCpuUsage 容器 CPU 与宿主机 CPU', () => {
-  beforeEach(() => {
+describe('system-info getCpuUsage 口径（MACHINE_CPU_USAGE_BASIS，issue #119）', () => {
+  const DEFAULT_BASIS = 'own';
+  let waitSpy: ReturnType<typeof vi.spyOn>;
+  let machineEnv: { MACHINE_CPU_USAGE_BASIS: string };
+
+  /** 0.5 核配额的容器，初始累计 CPU 时间为 baseUsageUs */
+  function mockContainer(baseUsageUs = 0): void {
+    mockCgroupFiles({
+      '/sys/fs/cgroup/cpu.stat': `usage_usec ${baseUsageUs}\n`,
+      '/sys/fs/cgroup/cpu.max': '50000 100000\n',
+    });
+  }
+
+  /** 宿主机单核：idle +500、total +1000 → 50% */
+  function host50() {
+    osMock.cpus.mockReturnValue([cpu(1000, 0)]);
+  }
+
+  function setBasis(basis: string): void {
+    machineEnv.MACHINE_CPU_USAGE_BASIS = basis;
+  }
+
+  beforeEach(async () => {
     vi.clearAllMocks();
     osMock.platform.mockReturnValue('linux');
+    osMock.loadavg.mockReturnValue([0, 0, 0]);
+    ({ machineEnv } = await import('../../../../machine/config.js'));
+    setBasis(DEFAULT_BASIS);
+    // 首次读数补差值时的同步等待：测试里不真等，Date.now 由 mockNow 给
+    waitSpy = vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');
   });
 
   afterEach(() => {
+    setBasis(DEFAULT_BASIS);
     vi.restoreAllMocks();
   });
 
-  it('有 cgroup 时取 max(容器 CPU%, 宿主机 CPU%)', async () => {
-    const { getCpuUsage, resetCpuUsageCache } = await loadModule();
+  it('CU-01: own（默认）：容器自身低、宿主机高时读数是容器自身的', async () => {
+    const { getCpuUsages, resetCpuUsageCache } = await loadModule();
     resetCpuUsageCache();
-    mockCgroupFiles({
-      '/sys/fs/cgroup/cpu.stat': 'usage_usec 0\n',
-      '/sys/fs/cgroup/cpu.max': '50000 100000\n',
+    mockContainer(0);
+    // 首次调用：loadavg 4 / 1 核 → 宿主机 100%；容器补采的 200ms 里用了 40ms CPU（0.5 核配额）→ 40%
+    osMock.loadavg.mockReturnValue([4, 0, 0]);
+    host50();
+    mockNow(T0, T0 + 200, T0 + 10200, T0 + 20200);
+    waitSpy.mockImplementation(() => {
+      mockContainer(40_000);
+      return 'timed-out';
     });
-    mockNow(T0, T0 + 10000, T0 + 20000);
-    // 宿主机每次采样 idle +500、total +1000 → 宿主机 50%
-    osMock.cpus.mockReturnValue([cpu(1000, 0)]);
 
-    const first = getCpuUsage(); // 首次：容器没有差值，只返回宿主机
-    expect(first).toBe(0);
+    const first = getCpuUsages();
+    expect(first).toEqual({ cpu: 40, hostCpu: 100 });
+    expect(waitSpy).toHaveBeenCalledTimes(1);
 
-    // 容器 10 秒用了 2 秒 CPU，0.5 核配额 → 40%；宿主机 50% → 取 50
-    mockCgroupFiles({
-      '/sys/fs/cgroup/cpu.stat': 'usage_usec 2000000\n',
-      '/sys/fs/cgroup/cpu.max': '50000 100000\n',
+    // 10 秒里容器用了 2 秒 CPU → 40%；宿主机 50%
+    mockContainer(2_040_000);
+    osMock.cpus.mockReturnValue([cpu(1500, 500)]);
+    expect(getCpuUsages()).toEqual({ cpu: 40, hostCpu: 50 });
+
+    // 宿主机被别的负载顶到 96%，容器自己还是 40% → 不取 max
+    osMock.cpus.mockReturnValue([cpu(1520, 980)]);
+    mockContainer(4_040_000);
+    expect(getCpuUsages()).toEqual({ cpu: 40, hostCpu: 96 });
+
+    // 补差值的等待只发生一次
+    expect(waitSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('CU-02: own：容器自身高时读数跟着高（自身 100%，宿主机 50%）', async () => {
+    const { getCpuUsages, resetCpuUsageCache } = await loadModule();
+    resetCpuUsageCache();
+    mockContainer(0);
+    host50();
+    mockNow(T0, T0 + 200, T0 + 10200);
+    waitSpy.mockImplementation(() => {
+      mockContainer(100_000);
+      return 'timed-out';
     });
+    getCpuUsages();
+
+    // 10 秒里用了 5 秒 CPU → 0.5 核配额的 100%
+    mockContainer(5_100_000);
+    osMock.cpus.mockReturnValue([cpu(1500, 500)]);
+    expect(getCpuUsages()).toEqual({ cpu: 100, hostCpu: 50 });
+  });
+
+  it('CU-03: host：读数就是宿主机全局 CPU', async () => {
+    const { getCpuUsages, resetCpuUsageCache } = await loadModule();
+    resetCpuUsageCache();
+    setBasis('host');
+    mockContainer(0);
+    osMock.loadavg.mockReturnValue([4, 0, 0]);
+    host50();
+    mockNow(T0, T0 + 10200);
+
+    expect(getCpuUsages()).toEqual({ cpu: 100, hostCpu: 100 });
+
+    mockContainer(2_400_000);
+    osMock.cpus.mockReturnValue([cpu(1500, 500)]);
+    expect(getCpuUsages()).toEqual({ cpu: 50, hostCpu: 50 });
+  });
+
+  it('CU-04: max：max(容器自身, 宿主机全局)，与旧行为一致', async () => {
+    const { getCpuUsage, getCpuUsages, resetCpuUsageCache } = await loadModule();
+    resetCpuUsageCache();
+    setBasis('max');
+    mockContainer(0);
+    host50();
+    mockNow(T0, T0 + 200, T0 + 10200, T0 + 20200);
+    waitSpy.mockImplementation(() => {
+      mockContainer(40_000);
+      return 'timed-out';
+    });
+    expect(getCpuUsages()).toEqual({ cpu: 40, hostCpu: 0 });
+
+    // 容器 40%、宿主机 50% → 50
+    mockContainer(2_400_000);
     osMock.cpus.mockReturnValue([cpu(1500, 500)]);
     expect(getCpuUsage()).toBe(50);
 
-    // 容器 10 秒用了 5 秒 CPU → 100%；宿主机仍 50% → 取 100
-    mockCgroupFiles({
-      '/sys/fs/cgroup/cpu.stat': 'usage_usec 7000000\n',
-      '/sys/fs/cgroup/cpu.max': '50000 100000\n',
-    });
+    // 容器 100%、宿主机 50% → 100
+    mockContainer(7_400_000);
     osMock.cpus.mockReturnValue([cpu(2000, 1000)]);
     expect(getCpuUsage()).toBe(100);
+  });
+
+  it('CU-05: 裸机（cpu.stat 读不到）：own 就是宿主机全局 CPU', async () => {
+    const { getCpuUsages, resetCpuUsageCache } = await loadModule();
+    resetCpuUsageCache();
+    mockCgroupFiles({});
+    host50();
+    mockNow(T0, T0 + 10200);
+    getCpuUsages();
+
+    osMock.cpus.mockReturnValue([cpu(1500, 500)]);
+    expect(getCpuUsages()).toEqual({ cpu: 50, hostCpu: 50 });
+    expect(waitSpy).not.toHaveBeenCalled();
+  });
+
+  it('CU-06: own：容器内首次读数不回退成宿主机全局值', async () => {
+    const { getCpuUsage, resetCpuUsageCache } = await loadModule();
+    resetCpuUsageCache();
+    mockContainer(0);
+    // 宿主机侧：loadavg 估算和 os.cpus() 差值都是高负载
+    osMock.loadavg.mockReturnValue([4, 0, 0]);
+    host50();
+    mockNow(T0, T0 + 200);
+    waitSpy.mockImplementation(() => {
+      mockContainer(20_000);
+      return 'timed-out';
+    });
+
+    // 200ms 里用了 20ms CPU（0.5 核配额）→ 20%，不是宿主机的 100%
+    expect(getCpuUsage()).toBe(20);
+  });
+
+  it('CU-07: own：启动时已有基线（进程启动先采一次）时首次读数直接用差值，不再等', async () => {
+    vi.resetModules();
+    mockContainer(0);
+    host50();
+    osMock.loadavg.mockReturnValue([4, 0, 0]);
+    // 模块加载时采基线（T0），10 秒后第一次读数（T0 + 10000）
+    // 用「可改的时钟」而不是按调用次数给值：模块加载时别处也可能读 Date.now，按次数给会错位
+    let now = T0;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const { getCpuUsage } = await loadModule();
+
+    now = T0 + 10000;
+    mockContainer(2_000_000);
+    expect(getCpuUsage()).toBe(40);
+    expect(waitSpy).not.toHaveBeenCalled();
+  });
+
+  it('CU-08: own：基线离首次调用太近（同一毫秒）时补采一次', async () => {
+    vi.resetModules();
+    mockContainer(0);
+    host50();
+    let now = T0;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    waitSpy.mockImplementation(() => {
+      now = T0 + 200;
+      mockContainer(100_000);
+      return 'timed-out';
+    });
+    const { getCpuUsage } = await loadModule();
+
+    expect(getCpuUsage()).toBe(100);
+    expect(waitSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('CU-09: getCpuUsage / getHostCpuUsage 各自可取；宿主机计数没变化时连取两次返回上次的值而不是 0', async () => {
+    const { getCpuUsage, getHostCpuUsage, resetCpuUsageCache } = await loadModule();
+    resetCpuUsageCache();
+    mockCgroupFiles({});
+    host50();
+    expect(getHostCpuUsage()).toBe(0);
+
+    osMock.cpus.mockReturnValue([cpu(1500, 500)]);
+    expect(getHostCpuUsage()).toBe(50);
+    // os.cpus() 的计数没变
+    expect(getHostCpuUsage()).toBe(50);
+    expect(getCpuUsage()).toBe(50);
+  });
+
+  it('CU-10: 容器重启后 cpu.stat 计数回退：这一次算不出，下一次恢复', async () => {
+    const { getCpuUsages, resetCpuUsageCache } = await loadModule();
+    resetCpuUsageCache();
+    mockContainer(5_000_000);
+    host50();
+    mockNow(T0, T0 + 200, T0 + 10200, T0 + 20200, T0 + 30200);
+    waitSpy.mockImplementation(() => {
+      mockContainer(5_040_000);
+      return 'timed-out';
+    });
+    expect(getCpuUsages().cpu).toBe(40);
+
+    // 计数回退 → 差值无效 → 回退成宿主机读数
+    osMock.cpus.mockReturnValue([cpu(1500, 500)]);
+    mockContainer(1_000);
+    expect(getCpuUsages().cpu).toBe(50);
+    expect(waitSpy).toHaveBeenCalledTimes(1);
+
+    // 以回退后的值为基线，恢复
+    mockContainer(2_001_000);
+    expect(getCpuUsages().cpu).toBe(40);
+  });
+
+  it('CU-11: 配了不认识的值按 own 处理', async () => {
+    const { getCpuUsageBasis } = await loadModule();
+    setBasis('nonsense');
+    expect(getCpuUsageBasis()).toBe('own');
+    setBasis('max');
+    expect(getCpuUsageBasis()).toBe('max');
   });
 
   it('cpu.max 为 max 时 capacityCores 用宿主机核数', async () => {
@@ -268,29 +462,24 @@ describe('system-info getCpuUsage 容器 CPU 与宿主机 CPU', () => {
       '/sys/fs/cgroup/cpu.stat': 'usage_usec 0\n',
       '/sys/fs/cgroup/cpu.max': 'max 100000\n',
     });
-    mockNow(T0, T0 + 10000);
-    // 宿主机两核且两次采样相同（差值 0 → 宿主机 0%），只验证容器数值
+    mockNow(T0, T0 + 200, T0 + 10200);
+    // 宿主机两核且两次采样相同（差值 0 → 沿用首次的 0%），只验证容器数值
     osMock.cpus.mockReturnValue([cpu(1000, 0), cpu(1000, 0)]);
+    waitSpy.mockImplementation(() => {
+      mockCgroupFiles({
+        '/sys/fs/cgroup/cpu.stat': 'usage_usec 2000000\n',
+        '/sys/fs/cgroup/cpu.max': 'max 100000\n',
+      });
+      return 'timed-out';
+    });
     getCpuUsage();
 
     // 两核，10 秒里用了 2 秒 CPU → 10%
     mockCgroupFiles({
-      '/sys/fs/cgroup/cpu.stat': 'usage_usec 2000000\n',
+      '/sys/fs/cgroup/cpu.stat': 'usage_usec 4000000\n',
       '/sys/fs/cgroup/cpu.max': 'max 100000\n',
     });
     expect(getCpuUsage()).toBe(10);
-  });
-
-  it('cpu.stat 读不到时与旧实现一致（只返回宿主机 CPU）', async () => {
-    const { getCpuUsage, resetCpuUsageCache } = await loadModule();
-    resetCpuUsageCache();
-    mockCgroupFiles({});
-    mockNow(T0, T0 + 10000);
-    osMock.cpus.mockReturnValue([cpu(1000, 0)]);
-    getCpuUsage();
-
-    osMock.cpus.mockReturnValue([cpu(1500, 500)]);
-    expect(getCpuUsage()).toBe(50);
   });
 
   it('非 Linux 平台不读 cgroup', async () => {
@@ -299,7 +488,7 @@ describe('system-info getCpuUsage 容器 CPU 与宿主机 CPU', () => {
     osMock.platform.mockReturnValue('darwin');
     mockCgroupFiles({});
     mockNow(T0, T0 + 10000);
-    osMock.cpus.mockReturnValue([cpu(1000, 0)]);
+    host50();
     getCpuUsage();
 
     osMock.cpus.mockReturnValue([cpu(1500, 500)]);
@@ -314,7 +503,7 @@ describe('system-info getCpuUsage 容器 CPU 与宿主机 CPU', () => {
       throw new Error('EIO');
     });
     mockNow(T0, T0 + 10000);
-    osMock.cpus.mockReturnValue([cpu(1000, 0)]);
+    host50();
     expect(() => getCpuUsage()).not.toThrow();
 
     osMock.cpus.mockReturnValue([cpu(1500, 500)]);

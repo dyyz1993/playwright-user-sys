@@ -43,6 +43,27 @@ describe('machine env schema: 缺省值', () => {
       MANAGER_HOST: 'localhost:50051',
       CHROME_PATH: undefined,
       MACHINE_IP: undefined,
+      MACHINE_CPU_USAGE_BASIS: 'own',
+    });
+  });
+
+  describe('MACHINE_CPU_USAGE_BASIS（心跳 CPU 读数口径，issue #119）', () => {
+    it('默认 own；未设置 / 空字符串 / 纯空白都是 own', () => {
+      expect(parseMachineEnv({}).MACHINE_CPU_USAGE_BASIS).toBe('own');
+      expect(parseMachineEnv({ MACHINE_CPU_USAGE_BASIS: '' }).MACHINE_CPU_USAGE_BASIS).toBe('own');
+      expect(parseMachineEnv({ MACHINE_CPU_USAGE_BASIS: '   ' }).MACHINE_CPU_USAGE_BASIS).toBe('own');
+    });
+
+    it('接受 own / host / max', () => {
+      for (const value of ['own', 'host', 'max']) {
+        expect(parseMachineEnv({ MACHINE_CPU_USAGE_BASIS: value }).MACHINE_CPU_USAGE_BASIS, value).toBe(value);
+      }
+    });
+
+    it('其它值启动时报错', () => {
+      for (const value of ['average', 'OWN', 'container']) {
+        expect(() => parseMachineEnv({ MACHINE_CPU_USAGE_BASIS: value })).toThrow(/MACHINE_CPU_USAGE_BASIS/);
+      }
     });
   });
 

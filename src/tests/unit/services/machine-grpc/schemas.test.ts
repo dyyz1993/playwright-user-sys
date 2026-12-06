@@ -198,6 +198,8 @@ describe('manager 侧 gRPC schema —— heartbeat', () => {
         // 机器没上报会话列表时，proto 解出来是空数组
         active_session_ids: [],
         session_last_activity_ms: [],
+        // 旧机器端不发 host_cpu_usage（#119）：proto 里是 double，解出来是默认值 0，管理端当未知
+        host_cpu_usage: 0,
       });
     }
   });

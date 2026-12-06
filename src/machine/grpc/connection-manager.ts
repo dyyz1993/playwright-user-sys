@@ -2,7 +2,7 @@ import * as grpc from '@grpc/grpc-js';
 import { logger } from '@shared/utils/logger.js';
 import { browserService } from '../browser.service.js';
 import { setGrpcConnected } from '../health.service.js';
-import { getCpuUsage, getMemoryUsage, getDiskUsage } from './system-info.js';
+import { getCpuUsages, getMemoryUsage, getDiskUsage } from './system-info.js';
 import { managerMessageSchema } from './request.schema.js';
 import { formatZodIssues } from '@shared/utils/validation.js';
 import type { ManagerMessage, HeartbeatRequest, MachineMessage } from '../../shared/types/grpc.js';
@@ -87,9 +87,13 @@ export class ConnectionManager {
    * diskUsage 不传时不带磁盘使用率：响应管理端心跳请求这条路径要保持同步，不等磁盘统计
    */
   private buildHeartbeat(diskUsage?: number): MachineMessage['heartbeat'] {
+    // 两个口径在同一次采样里取（宿主机差值只有一份状态，分开取第二次的差值是 0）
+    const cpuUsages = getCpuUsages();
     return {
       timestamp: Date.now(),
-      cpu_usage: getCpuUsage(),
+      cpu_usage: cpuUsages.cpu,
+      // 宿主机全局 CPU 单独上报：管理端只用来降权，过载判定只看上面的 cpu_usage
+      host_cpu_usage: cpuUsages.hostCpu,
       memory_usage: getMemoryUsage(),
       disk_usage: diskUsage,
       active_sessions: browserService.getActiveSessions(),

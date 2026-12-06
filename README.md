@@ -193,6 +193,12 @@ docker run -d \
 - Swagger UI: http://localhost:3000/docs
 - Scalar API 参考: http://localhost:3000/reference
 
+### 会话已结束后重连：`410 Gone`
+
+对已经结束（释放、过期、被回收，或机器端重启后不认识）的会话再连 WebSocket，服务端在**握手阶段**回 `410 Gone`，并带结构化的原因：响应头 `X-Session-Ended: session_not_found | session_ended`（管理端直拒时还有 `X-Session-Status`、`X-Session-Reason`），正文是 `{"error":"…","message":"…"}`。
+
+**客户端收到 `410` 就应该停止重连、重新创建会话**——浏览器已经不在了，重连多少次都是 `410`。连接被拒、超时、`5xx` 的重试策略不变；保活期（`DISCONNECTION_TIMEOUT`）内对 `disconnected` 会话的重连也照常成功。SDK 里对应 `SessionEndedError`，详见[网站文档](website/api/websocket.md)。
+
 ## 文件上传功能
 
 系统支持文件上传功能，管理员可以通过以下方式上传和管理文件：

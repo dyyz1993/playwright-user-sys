@@ -56,6 +56,7 @@
 
 | 变量 | 说明 | 必填 | 默认值 |
 |------|------|------|--------|
+| `DISCONNECTION_TIMEOUT` | 客户端断开后的保活期（**毫秒**），和 machine 侧同名变量、**配同一个值（不要比 machine 侧短）**。管理端只在判断「`disconnected` 的会话重连时是否已经过了保活期」时读它（issue #108）：过了就不再转发，直接回 `410`。不配的话管理端一律把重连转发给 machine 去判 | 否 | 未设置（一律转发） |
 | `INSTANCE_TIMEOUT` | **目前不生效**：只做了环境变量校验，没有任何代码读取它。会话回收看 machine 侧的 `SESSION_TIMEOUT`（从未接入）和 `DISCONNECTION_TIMEOUT`（断开后），见下 | 否 | `60000` |
 | `MAX_SESSIONS_PER_USER` | 每用户最大同时活跃会话数 | 否 | `20` |
 | `MAX_INSTANCES` | 最大并发实例数 | 否 | `10` |

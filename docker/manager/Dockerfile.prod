@@ -90,6 +90,8 @@ COPY --chown=nodejs:nodejs src/public ./src/public
 
 # Copy browser-viewer standalone component - referenced at runtime as /app/public/browser-viewer
 COPY --chown=nodejs:nodejs public/browser-viewer ./public/browser-viewer
+# Copy chrome-viewer standalone component - referenced at runtime as /app/public/chrome-viewer
+COPY --chown=nodejs:nodejs public/chrome-viewer ./public/chrome-viewer
 COPY --chown=nodejs:nodejs public/test-interactive.html ./src/public/test-interactive.html
 COPY --chown=nodejs:nodejs public/slider-test.html ./src/public/slider-test.html
 COPY --chown=nodejs:nodejs public/accept-test.html ./src/public/accept-test.html

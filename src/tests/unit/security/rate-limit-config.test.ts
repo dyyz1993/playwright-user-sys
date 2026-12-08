@@ -71,6 +71,7 @@ describe('Rate Limit Configuration', () => {
       { file: 'auth.routes.ts', method: 'POST', path: '/login' },
       { file: 'admin/auth.routes.ts', method: 'POST', path: '/admin/login' },
       { file: 'admin-api-auth.routes.ts', method: 'POST', path: '/api/admin/login' },
+      { file: 'console-api/auth.routes.ts', method: 'POST', path: '/api/auth/session' },
     ];
     for (const c of cases) {
       it(`${c.method} ${c.path} in ${c.file} should have rate limit <= 5 req/min`, () => {
@@ -146,6 +147,7 @@ describe('Rate Limit Configuration', () => {
       'demo.routes.ts',
       'admin/auth.routes.ts',
       'admin-api-auth.routes.ts',
+      'console-api/auth.routes.ts',
     ];
     for (const f of files) {
       it(`${f} should have rate limit config`, () => {

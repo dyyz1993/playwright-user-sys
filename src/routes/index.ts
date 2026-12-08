@@ -7,6 +7,7 @@ import adminRoutes from './admin.routes.js';
 import adminApiRoutes from './admin-api/index.js';
 import adminApiAuthRoutes from './admin-api-auth.routes.js';
 import adminMachineApiRoutes from './admin-machine-api.routes.js';
+import consoleApiRoutes from './console-api/index.js';
 import fileRoutes from './file.routes.js';
 import demoRoutes from './demo.routes.js';
 import cdpRoutes from './cdp.routes.js';
@@ -28,6 +29,8 @@ export default async function routes(fastify: FastifyInstance) {
   fastify.register(adminApiRoutes);
   fastify.register(adminApiAuthRoutes);
   fastify.register(adminMachineApiRoutes);
+  // 新后台（console）接口：迁移期与旧接口并行，共用同一套登录 Cookie
+  fastify.register(consoleApiRoutes);
   fastify.register(demoRoutes);
 
   fastify.get('/remote-download.txt', async (_, reply) => {

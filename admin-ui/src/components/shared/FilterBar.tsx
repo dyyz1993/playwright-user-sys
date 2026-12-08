@@ -114,7 +114,11 @@ export function SelectFilter<T extends string>({
         onChange(matched?.value);
       }}
     >
-      <SelectTrigger data-testid={testId} className="h-9 w-full sm:w-auto sm:min-w-36">
+      <SelectTrigger
+        data-testid={testId}
+        aria-label={`${label}：${current?.label ?? placeholder ?? '全部'}`}
+        className="h-9 w-full sm:w-auto sm:min-w-36"
+      >
         <span className="truncate">
           {label}：{current?.label ?? placeholder ?? '全部'}
         </span>
@@ -160,7 +164,10 @@ export function DateRangeSelect({
   return (
     <div className="flex flex-wrap items-center gap-2" data-testid={testId}>
       <Select value={value} onValueChange={(next) => onChange(next as DateRangePreset)}>
-        <SelectTrigger className="h-9 w-full sm:w-auto sm:min-w-32">
+        <SelectTrigger
+          aria-label={`日期范围：${options.find((opt) => opt.value === value)?.label ?? value}`}
+          className="h-9 w-full sm:w-auto sm:min-w-32"
+        >
           <SelectValue />
         </SelectTrigger>
         <SelectContent>

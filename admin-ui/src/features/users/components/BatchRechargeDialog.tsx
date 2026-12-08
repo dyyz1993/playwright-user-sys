@@ -121,6 +121,7 @@ export function BatchRechargeDialog({ open, onOpenChange, users, onDone }: Batch
                             className="h-7 px-2 text-xs tabular-nums"
                             data-testid={`batch-recharge-preset-${preset}`}
                             disabled={batchMutation.isPending}
+                            onMouseDown={(event) => event.preventDefault()}
                             onClick={() => {
                               form.setValue('amount', String(preset), { shouldDirty: true, shouldValidate: true });
                               form.setFocus('amount');

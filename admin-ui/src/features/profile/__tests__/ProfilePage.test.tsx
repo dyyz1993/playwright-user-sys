@@ -174,6 +174,7 @@ describe('ProfilePage', () => {
   it('renders progress bar with percentage and omits it without NaN when denominator is 0', () => {
     const { unmount } = renderPage();
     expect(screen.getByText('已用 20%')).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: '积分使用率' })).toBeInTheDocument();
     unmount();
 
     mockUseCurrentUser.mockReturnValue({

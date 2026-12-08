@@ -39,7 +39,7 @@ export function UploadTaskPanel({ task, onCancel, onRetry, onDismiss }: UploadTa
         <div className="flex items-center gap-3 md:min-w-64">
           <div className="flex flex-1 items-center gap-2">
             {knownTotal ? (
-              <Progress value={task.progress} className="h-2 flex-1" />
+              <Progress value={task.progress} aria-label={`${task.fileName} 上传进度`} className="h-2 flex-1" />
             ) : (
               <div className="relative h-2 flex-1 overflow-hidden rounded-full bg-primary/20">
                 <div className="h-full w-1/3 animate-pulse rounded-full bg-primary" />

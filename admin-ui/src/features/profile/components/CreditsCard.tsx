@@ -83,7 +83,7 @@ export function CreditsCard({ balance, stats, isPending, isError, onRetry }: Cre
             </div>
             {hasProgress ? (
               <div className="flex items-center gap-3 pt-1">
-                <Progress value={usedPercent} className="h-2 flex-1" />
+                <Progress value={usedPercent} aria-label="积分使用率" className="h-2 flex-1" />
                 <span className="shrink-0 text-xs text-muted-foreground tabular-nums">已用 {usedPercent}%</span>
               </div>
             ) : null}

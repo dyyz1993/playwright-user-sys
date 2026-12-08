@@ -84,7 +84,7 @@ export function BatchCreateResult({
           >
             正在创建 {activeIndex} / {total}
           </p>
-          <Progress value={percent} />
+          <Progress value={percent} aria-label="批量创建进度" />
         </div>
 
         <ul className="max-h-64 space-y-1.5 overflow-y-auto rounded-md border p-3 text-sm">

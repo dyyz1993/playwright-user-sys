@@ -102,6 +102,13 @@ export function UserSelect({
             type="button"
             variant="outline"
             role="combobox"
+            aria-label={
+              selected
+                ? `选择用户：${selected.username}`
+                : value !== null
+                  ? `选择用户：用户 #${value}`
+                  : `选择用户：${placeholder}`
+            }
             aria-expanded={open}
             disabled={disabled}
             className="h-9 w-full justify-between px-3 font-normal"

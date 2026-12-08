@@ -47,7 +47,7 @@ function SidebarNavItem({
         'relative flex items-center gap-3 rounded-md text-sm font-medium transition-colors',
         collapsed ? 'mx-auto h-10 w-10 justify-center p-0' : 'px-3 py-2',
         isActive
-          ? 'bg-sidebar-accent text-sidebar-primary before:absolute before:inset-y-1 before:left-0 before:w-[3px] before:rounded-r before:bg-sidebar-primary'
+          ? 'bg-sidebar-accent text-info-text before:absolute before:inset-y-1 before:left-0 before:w-[3px] before:rounded-r before:bg-sidebar-primary'
           : 'text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
       )}
     >
@@ -158,7 +158,7 @@ function SidebarContent({
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              aria-label="账号菜单"
+              aria-label={collapsed ? '账号菜单' : undefined}
               data-testid="sidebar-user-menu"
               className={cn(
                 'flex w-full items-center gap-2.5 rounded-md p-2 text-left transition-colors hover:bg-sidebar-accent',
@@ -168,6 +168,7 @@ function SidebarContent({
               <UserAvatar username={user?.username} size="sm" />
               {!collapsed ? (
                 <>
+                  <span className="sr-only">账号菜单</span>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium text-sidebar-foreground">{user?.username ?? '—'}</p>
                     <div className="mt-0.5">

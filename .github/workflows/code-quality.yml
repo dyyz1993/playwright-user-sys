@@ -108,6 +108,17 @@ jobs:
       - name: 5. Production build
         run: pnpm --dir admin-ui run build
 
+      - name: 6. API contract is up to date
+        env:
+          NODE_ENV: test
+          DB_TYPE: sqlite
+          JWT_SECRET: test_secret_key_for_testing_only_do_not_use_in_production
+          JWT_EXPIRES_IN: 24h
+          ADMIN_PASSWORD: test-admin-password-for-github-ci
+        run: |
+          pnpm --dir admin-ui run gen:api
+          git diff --exit-code -- admin-ui/openapi.json admin-ui/src/api/schema.d.ts
+
   feishu-notify:
     name: Feishu Notification
     if: ${{ always() }}

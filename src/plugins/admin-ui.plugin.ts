@@ -98,7 +98,8 @@ const adminUiPlugin: FastifyPluginAsync<AdminUiPluginOptions> = async (
   const sendIndex = (_request: FastifyRequest, reply: FastifyReply) =>
     reply.type('text/html').header('Cache-Control', 'no-cache').send(fs.createReadStream(indexPath));
 
-  fastify.get(`${basePath}*`, (request: FastifyRequest, reply: FastifyReply) => {
+  // SPA 回退不是接口，显式 hide 使其在产物存在与否时都不影响导出的 OpenAPI 文档（CI 契约漂移检查依赖这一点）
+  fastify.get(`${basePath}*`, { schema: { hide: true } }, (request: FastifyRequest, reply: FastifyReply) => {
     const url = request.url.split('?')[0] ?? '';
     // 资源文件不存在就老实返回 404，不要把 HTML 当成 js/css 发出去
     if (url.startsWith(`${basePath}assets/`)) {

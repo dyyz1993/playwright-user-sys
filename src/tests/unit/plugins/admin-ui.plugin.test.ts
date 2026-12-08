@@ -1,10 +1,12 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
+import swagger from '@fastify/swagger';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import adminUiPlugin, { ADMIN_UI_CSP, resolveDefaultAdminUiDistDir } from '../../../plugins/admin-ui.plugin.js';
+import { env } from '../../../config/env.js';
 import { buildManager } from '../../../manager/app.js';
 
 // graceful-shutdown 全局只能装一次进程信号处理器，它和这里要测的静态托管无关
@@ -105,6 +107,33 @@ describe('admin-ui 静态托管插件', () => {
       const res = await app.inject({ method: 'GET', url: '/console/' });
       expect(res.statusCode).toBe(404);
       await app.close();
+    });
+
+    it('产物存在时 SPA 回退路由不进入 Swagger/OpenAPI 文档（不污染接口契约）', async () => {
+      expect(fs.existsSync(path.join(fixtureDir, 'index.html'))).toBe(true);
+
+      const app = Fastify();
+      await app.register(swagger, {
+        openapi: { info: { title: 'admin-ui-swagger-test', version: '1.0.0' } },
+      });
+      await app.register(adminUiPlugin, { distDir: fixtureDir });
+      app.get('/api/ping', async () => ({ ok: true }));
+      await app.ready();
+
+      try {
+        // 先证明静态托管与 SPA 回退路由确实已注册并生效
+        const entryRes = await app.inject({ method: 'GET', url: '/console/' });
+        expect(entryRes.statusCode).toBe(200);
+        const spaRes = await app.inject({ method: 'GET', url: '/console/users' });
+        expect(spaRes.statusCode).toBe(200);
+
+        const paths = Object.keys(app.swagger().paths ?? {});
+        expect(paths).toContain('/api/ping');
+        const basePrefix = env.ADMIN_UI_BASE_PATH.replace(/\/+$/, '');
+        expect(paths.filter((p) => p === basePrefix || p.startsWith(`${basePrefix}/`))).toEqual([]);
+      } finally {
+        await app.close();
+      }
     });
   });
 
@@ -215,6 +244,22 @@ describe('admin-ui 静态托管插件', () => {
       // helmet 自己的 CSP 还在（不含新后台 CSP 的特征指令），但绝不是 ADMIN_UI_CSP
       expect(csp).not.toContain("frame-ancestors 'none'");
       expect(csp).not.toBe(ADMIN_UI_CSP);
+    });
+
+    it('真实 buildManager() 在产物存在时导出的 OpenAPI 路径不含前端路由，且与无产物形态完全一致', async () => {
+      expect(fs.existsSync(repoDistIndex)).toBe(true);
+
+      const entryRes = await appWithDist.inject({ method: 'GET', url: '/console/' });
+      expect(entryRes.statusCode).toBe(200);
+      const spaRes = await appWithDist.inject({ method: 'GET', url: '/console/users' });
+      expect(spaRes.statusCode).toBe(200);
+
+      const pathsWithDist = Object.keys(appWithDist.swagger().paths ?? {});
+      const pathsWithoutDist = Object.keys(appWithoutDist.swagger().paths ?? {});
+      const basePrefix = env.ADMIN_UI_BASE_PATH.replace(/\/+$/, '');
+
+      expect(pathsWithDist.filter((p) => p === basePrefix || p.startsWith(`${basePrefix}/`))).toEqual([]);
+      expect(pathsWithDist).toEqual(pathsWithoutDist);
     });
   });
 });

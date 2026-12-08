@@ -14,6 +14,7 @@ import {
 import { authenticateUser } from '../services/auth.service.js';
 import * as UserService from '../services/user.service.js';
 import { sendSuccess, sendError, getSafeErrorMessage } from '../utils/response.js';
+import { getLoginRateLimitMax } from '../config/rate-limit.js';
 import { tryCatchWrapper } from '../utils/try-catch-wrapper.js';
 
 export default async function adminApiAuthRoutes(fastify: FastifyInstance): Promise<void> {
@@ -22,7 +23,7 @@ export default async function adminApiAuthRoutes(fastify: FastifyInstance): Prom
     {
       config: {
         rateLimit: {
-          max: 5,
+          max: getLoginRateLimitMax(),
           timeWindow: '1 minute',
         },
       },

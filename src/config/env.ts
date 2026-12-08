@@ -108,6 +108,27 @@ export const envObjectSchema = z.object({
   MAX_SESSIONS_PER_USER: unsetIfBlank(positiveIntSchema.default(20)),
 
   // ============================================================
+  // 限流与新后台托管 (Rate Limit / Admin UI)
+  // ============================================================
+  /**
+   * 全局限流上限（次/分钟/IP），默认 100。只登记原始字符串：非法值不阻止启动，
+   * 由 src/config/rate-limit.ts 的 resolveRateLimitMax 回落到默认值并打警告（端到端环境设 10000）
+   */
+  RATE_LIMIT_MAX: unsetIfBlank(z.string().optional()),
+  /** 登录接口的路由级限流上限（次/分钟/IP），默认 5；读法同 RATE_LIMIT_MAX（四个登录路由使用） */
+  RATE_LIMIT_LOGIN_MAX: unsetIfBlank(z.string().optional()),
+  /**
+   * 新后台前端（admin-ui 产物）的路由前缀：以 / 开头、以 / 结尾。
+   * 迁移期 /console/，切换后 /admin/（F-13 会改这个默认值）
+   */
+  ADMIN_UI_BASE_PATH: unsetIfBlank(
+    z
+      .string()
+      .regex(/^\/[^?#]*\/$/, 'ADMIN_UI_BASE_PATH 必须是形如 /console/ 的路径前缀')
+      .default('/console/')
+  ),
+
+  // ============================================================
   // Webhook 投递配置
   // ============================================================
   /** webhook 投递轮询间隔(毫秒), 默认 5000；0 表示关闭投递器（事件只入库不发送） */

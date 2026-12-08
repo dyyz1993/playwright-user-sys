@@ -3,6 +3,7 @@ import { adminLoginBodySchema, viewerQuerySchema } from '../../schemas/admin-pag
 import { redirectInvalidInput } from './invalid-input.js';
 import { webLogin } from '../../services/auth.service.js';
 import { getSafeErrorMessage } from '../../utils/response.js';
+import { getLoginRateLimitMax } from '../../config/rate-limit.js';
 import { logger } from '@shared/utils/logger.js';
 
 export default async function adminAuthPageRoutes(fastify: FastifyInstance): Promise<void> {
@@ -32,7 +33,7 @@ export default async function adminAuthPageRoutes(fastify: FastifyInstance): Pro
     {
       config: {
         rateLimit: {
-          max: 5,
+          max: getLoginRateLimitMax(),
           timeWindow: '1 minute',
         },
       },

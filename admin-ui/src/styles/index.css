@@ -1,0 +1,202 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --radius: 0.5rem;
+  --background: oklch(0.985 0.002 247.839);
+  --foreground: oklch(0.13 0.028 261.692);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.13 0.028 261.692);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.13 0.028 261.692);
+  --primary: oklch(0.546 0.245 262.881);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.967 0.003 264.542);
+  --secondary-foreground: oklch(0.21 0.034 264.665);
+  --muted: oklch(0.967 0.003 264.542);
+  --muted-foreground: oklch(0.551 0.027 264.364);
+  --accent: oklch(0.967 0.003 264.542);
+  --accent-foreground: oklch(0.21 0.034 264.665);
+  --destructive: oklch(0.577 0.245 27.325);
+  --success: oklch(0.596 0.145 163.225);
+  --success-foreground: oklch(0.985 0 0);
+  --warning: oklch(0.666 0.179 58.318);
+  --warning-foreground: oklch(0.26 0.08 40);
+  --info: oklch(0.546 0.245 262.881);
+  --info-foreground: oklch(0.985 0 0);
+  --success-text: oklch(0.432 0.095 166.913);
+  --warning-text: oklch(0.473 0.137 46.201);
+  --destructive-text: oklch(0.505 0.213 27.518);
+  --info-text: oklch(0.488 0.243 264.376);
+  --neutral-text: oklch(0.448 0.024 262.834);
+  /* 视觉稿补充：阴影 / 遮罩与实心按钮配方用的黑与白（两套主题同值，定义一次即可；按钮配方见 06 第 8 节） */
+  --black: oklch(0 0 0);
+  --white: oklch(1 0 0);
+  --border: oklch(0.928 0.006 264.531);
+  --input: oklch(0.928 0.006 264.531);
+  --ring: oklch(0.546 0.245 262.881);
+  --sidebar: oklch(0.985 0.002 247.839);
+  --sidebar-foreground: oklch(0.13 0.028 261.692);
+  --sidebar-primary: oklch(0.546 0.245 262.881);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.967 0.003 264.542);
+  --sidebar-accent-foreground: oklch(0.21 0.034 264.665);
+  --sidebar-border: oklch(0.928 0.006 264.531);
+  --sidebar-ring: oklch(0.546 0.245 262.881);
+}
+
+.dark {
+  --background: oklch(0.13 0.028 261.692);
+  --foreground: oklch(0.985 0.002 247.839);
+  --card: oklch(0.21 0.034 264.665);
+  --card-foreground: oklch(0.985 0.002 247.839);
+  --popover: oklch(0.21 0.034 264.665);
+  --popover-foreground: oklch(0.985 0.002 247.839);
+  --primary: oklch(0.623 0.214 259.815);
+  --primary-foreground: oklch(0.282 0.091 267.935);
+  --secondary: oklch(0.278 0.033 256.848);
+  --secondary-foreground: oklch(0.985 0.002 247.839);
+  --muted: oklch(0.278 0.033 256.848);
+  --muted-foreground: oklch(0.704 0.04 256.788);
+  --accent: oklch(0.278 0.033 256.848);
+  --accent-foreground: oklch(0.985 0.002 247.839);
+  --destructive: oklch(0.704 0.191 22.216);
+  --success: oklch(0.723 0.19 149.579);
+  --success-foreground: oklch(0.262 0.051 172.552);
+  --warning: oklch(0.828 0.189 84.429);
+  --warning-foreground: oklch(0.279 0.077 45.635);
+  --info: oklch(0.623 0.214 259.815);
+  --info-foreground: oklch(0.282 0.091 267.935);
+  --success-text: oklch(0.78 0.17 150);
+  --warning-text: oklch(0.85 0.16 80);
+  --destructive-text: oklch(0.78 0.16 22);
+  --info-text: oklch(0.74 0.17 260);
+  --neutral-text: oklch(0.704 0.04 256.788);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.623 0.214 259.815);
+  --sidebar: oklch(0.21 0.034 264.665);
+  --sidebar-foreground: oklch(0.985 0.002 247.839);
+  --sidebar-primary: oklch(0.623 0.214 259.815);
+  --sidebar-primary-foreground: oklch(0.282 0.091 267.935);
+  --sidebar-accent: oklch(0.278 0.033 256.848);
+  --sidebar-accent-foreground: oklch(0.985 0.002 247.839);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.623 0.214 259.815);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-success-text: var(--success-text);
+  --color-warning-text: var(--warning-text);
+  --color-destructive-text: var(--destructive-text);
+  --color-info-text: var(--info-text);
+  --color-neutral-text: var(--neutral-text);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
+    'Noto Sans CJK SC', sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  --text-sm--line-height: 1.3125rem;
+  --text-xs--line-height: 1.125rem;
+  --animate-refetch: refetch 1.2s linear infinite;
+}
+
+/* 卡片列表后台刷新的进度条（06 第 11.2 节的 refreshBar）：一段 1/3 宽的条从左走到右 */
+@keyframes refetch {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(400%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-refetch {
+    animation: none;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    /* 根字号保持浏览器的 16px：写成 14px 会让 Tailwind 的 rem 刻度整体缩水（h-14 = 49px、h-10 = 35px、p-6 = 21px、text-xs = 10.5px） */
+    font-size: 100%;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    /* 正文 14px、行高 21px（1.5 倍，中文多行不挤）：字号靠 body，不靠缩小根字号 */
+    font-family: var(--font-sans);
+    font-size: 0.875rem;
+    line-height: 1.3125rem;
+  }
+}
+
+/* Toast 关闭按钮：收进条内右上角（06 第 5.5 节）。
+   sonner 是运行时把 <style> 注进 <head> 的，排在页面样式后面——这里每条都多写一个属性选择器来抬高优先级，不靠书写顺序 */
+[data-sonner-toaster][dir='ltr'][data-sonner-toaster] {
+  --toast-close-button-start: unset;
+  --toast-close-button-end: 8px;
+  --toast-close-button-transform: none;
+}
+[data-sonner-toast][data-styled='true'][data-sonner-toast] [data-close-button] {
+  top: 8px;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  background: transparent;
+  border-radius: 6px;
+}
+[data-sonner-toast][data-styled='true'][data-sonner-toast] [data-close-button] svg {
+  width: 16px;
+  height: 16px;
+}
+[data-sonner-toast][data-styled='true'][data-sonner-toast]:has([data-close-button]) {
+  padding-right: 44px;
+}
+
+/* 选中行 / 选中卡片里的次要文字：--muted-foreground 在选中淡底上不够（浅色 4.38），重定向成 --neutral-text 后浅色 6.79、深色 6.24 不变。
+   选择器跟着实现里标记「选中」的方式写（DataTable 的行是 data-state="selected"，06 第 11.2 节；移动端卡片由地基任务落地时补自己的选择器） */
+.table tbody tr[data-state='selected'],
+.mcard[data-state='selected'] {
+  --muted-foreground: var(--neutral-text);
+}

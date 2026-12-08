@@ -27,6 +27,9 @@ services:
       - JWT_EXPIRES_IN=24h
       - ADMIN_USERNAME=admin
       - ADMIN_PASSWORD=admin123
+      # 端到端环境以生产模式启动：生产模式默认不注册 /api/admin/test/*（测试与造数接口），
+      # 设了这个变量才注册，端到端用例靠造数接口造数据、跑完按前缀清理
+      - ENABLE_E2E_TEST_ROUTES=true
       - GRPC_PORT=50051
       - CORS_ORIGINS=*
       # E2E 环境所在宿主机的负载不可控（CI runner 常年在 85% 以上），#102 的过载行为在这里关掉，

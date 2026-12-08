@@ -135,6 +135,12 @@ export const envObjectSchema = z.object({
   DEMO_IDLE_TIMEOUT: unsetIfBlank(positiveIntSchema.max(31536000).default(300)),
 
   // ============================================================
+  // 端到端测试配置 (E2E)
+  // ============================================================
+  /** ENABLE_E2E_TEST_ROUTES=true：生产模式下仍注册 /api/admin/test/* 造数接口（仅端到端环境使用，见 routes/admin-api/test.routes.ts，注册时读取） */
+  ENABLE_E2E_TEST_ROUTES: unsetIfBlank(booleanEnvSchema.optional()),
+
+  // ============================================================
   // 浏览器 / 机器配置 (Browser/Machine)
   // ============================================================
   /** gRPC 服务端口, Manager 与 Machine 通信使用, 默认 50051 */

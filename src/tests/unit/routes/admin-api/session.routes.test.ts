@@ -15,6 +15,19 @@ vi.mock('../../../../routes/admin-api/authenticate.js', () => ({
   },
 }));
 
+// 服务层打桩：这里只测路由层的入参校验与透传，不碰真实数据库
+const mockSessionService = vi.hoisted(() => ({
+  listSessions: vi.fn(),
+  getSessionDetail: vi.fn(),
+  batchReleaseSessions: vi.fn(),
+  getUserSessions: vi.fn(),
+  getSessionStats: vi.fn(),
+  refreshSessionStatus: vi.fn(),
+  findUserById: vi.fn(),
+}));
+
+vi.mock('../../../../services/admin-session.service.js', () => mockSessionService);
+
 function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({ logger: false, ajv: ajvOptions });
   app.decorate('verifyJWT', async () => {});
@@ -94,5 +107,52 @@ describe('admin-api session routes - batch-release validation', () => {
     expect(res.statusCode).toBe(400);
     const payload = res.json();
     expect(payload.success).toBe(false);
+  });
+});
+
+describe('admin-api session routes - search / machineId 参数透传（B-04）', () => {
+  let app: FastifyInstance;
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    mockAuth.behavior = 'pass';
+    mockSessionService.listSessions.mockResolvedValue({
+      items: [],
+      total: 0,
+      page: 1,
+      limit: 20,
+      totalPages: 0,
+    });
+    app = await buildApp();
+  });
+
+  it('search 和 machineId 透传给服务层', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/admin/sessions?search=abc&machineId=machine-1' });
+    expect(res.statusCode).toBe(200);
+    expect(mockSessionService.listSessions).toHaveBeenCalledWith(
+      expect.objectContaining({ search: 'abc', machineId: 'machine-1' })
+    );
+  });
+
+  it('search 超过 64 个字符 → 400', async () => {
+    const res = await app.inject({ method: 'GET', url: `/api/admin/sessions?search=${'k'.repeat(65)}` });
+    expect(res.statusCode).toBe(400);
+    expect(mockSessionService.listSessions).not.toHaveBeenCalled();
+  });
+
+  it('search 全空格按不传处理（trim 后不透传空串）', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/admin/sessions?search=%20%20%20' });
+    expect(res.statusCode).toBe(200);
+    expect(mockSessionService.listSessions).toHaveBeenCalledWith(
+      expect.not.objectContaining({ search: expect.anything() })
+    );
+  });
+
+  it('sort=updated_at 继续可用', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/admin/sessions?sort=updated_at&order=desc' });
+    expect(res.statusCode).toBe(200);
+    expect(mockSessionService.listSessions).toHaveBeenCalledWith(
+      expect.objectContaining({ sort: 'updated_at', order: 'desc' })
+    );
   });
 });

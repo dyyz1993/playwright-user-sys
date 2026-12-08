@@ -1,6 +1,10 @@
 import { db } from '../../config/database.js';
-import { SessionRow } from '@shared/types/tables.js';
 import { logger } from '@shared/utils/logger.js';
+import type { Knex } from 'knex';
+import { SessionStatus } from '@shared/types/index.js';
+
+/** byUser 限制条数是 B-04 新加的：会话页第一版不展示它，取会话数最多的前 10 个即可 */
+const MAX_BY_USER_ROWS = 10;
 
 export const statsMethods = {
   async getUserSessionStats(
@@ -102,66 +106,74 @@ export const statsMethods = {
     }>;
   }> {
     try {
-      let query = db('sessions')
-        .select('sessions.*', 'users.username')
-        .leftJoin('users', 'sessions.user_id', 'users.id');
-
-      if (filters?.startDate) {
-        query = query.where('sessions.created_at', '>=', filters.startDate);
-      }
-
-      if (filters?.endDate) {
-        const endDate = new Date(filters.endDate);
-        endDate.setHours(23, 59, 59, 999);
-        query = query.where('sessions.created_at', '<=', endDate);
-      }
-
-      const sessions = await query;
-
-      const total = sessions.length;
-      const active = sessions.filter((s: SessionRow & { username?: string }) =>
-        ['created', 'connected'].includes(s.status)
-      ).length;
-      const ended = sessions.filter((s: SessionRow & { username?: string }) =>
-        ['disconnected', 'expired', 'completed'].includes(s.status)
-      ).length;
-      const error = sessions.filter((s: SessionRow & { username?: string }) => s.status === 'error').length;
-
-      const totalCreditsUsed = sessions.reduce(
-        (sum: number, s: SessionRow & { username?: string }) => sum + (s.credits_used || 0),
-        0
-      );
-      const totalDuration = sessions.reduce(
-        (sum: number, s: SessionRow & { username?: string }) => sum + (s.duration || 0),
-        0
-      );
-      const avgDuration = total > 0 ? Math.round(totalDuration / total) : 0;
-
-      const byUserMap = new Map();
-      sessions.forEach((s: SessionRow & { username?: string }) => {
-        const userId = s.user_id;
-        if (!byUserMap.has(userId)) {
-          byUserMap.set(userId, {
-            user_id: userId,
-            username: s.username,
-            sessionCount: 0,
-            creditsUsed: 0,
-          });
+      // 日期口径与改造前的内存实现一致：endDate 补到当天 23:59:59.999
+      const applyRange = (builder: Knex.QueryBuilder): void => {
+        if (filters?.startDate) {
+          builder.where('sessions.created_at', '>=', filters.startDate);
         }
-        const user = byUserMap.get(userId);
-        user.sessionCount++;
-        user.creditsUsed += s.credits_used || 0;
-      });
+        if (filters?.endDate) {
+          const endDate = new Date(filters.endDate);
+          endDate.setHours(23, 59, 59, 999);
+          builder.where('sessions.created_at', '<=', endDate);
+        }
+      };
+
+      // 新后台每 15～60 秒轮询这个接口：一条聚合出全部计数，不再把范围内的会话读进内存再数数。
+      // 条件计数用 CASE WHEN ... THEN 1（COUNT 只数非 NULL），SQLite 与 MySQL 行为一致
+      const totals = await db('sessions')
+        .where(applyRange)
+        .count({ total: 'sessions.id' })
+        .count({
+          active: db.raw('CASE WHEN sessions.status IN (?, ?) THEN 1 ELSE NULL END', [
+            SessionStatus.CREATED,
+            SessionStatus.CONNECTED,
+          ]),
+        })
+        .count({
+          ended: db.raw('CASE WHEN sessions.status IN (?, ?, ?) THEN 1 ELSE NULL END', [
+            SessionStatus.DISCONNECTED,
+            SessionStatus.EXPIRED,
+            SessionStatus.COMPLETED,
+          ]),
+        })
+        .count({ error: db.raw('CASE WHEN sessions.status = ? THEN 1 ELSE NULL END', [SessionStatus.ERROR]) })
+        .sum({ totalCreditsUsed: 'sessions.credits_used' })
+        .sum({ totalDuration: 'sessions.duration' })
+        .first();
+
+      // only_full_group_by：非聚合列只有 user_id（分组键），username 用 MAX 取
+      const byUserRows = await db('sessions')
+        .leftJoin('users', 'sessions.user_id', 'users.id')
+        .where(applyRange)
+        .select('sessions.user_id')
+        .count({ sessionCount: 'sessions.id' })
+        .sum({ creditsUsed: 'sessions.credits_used' })
+        .max({ username: 'users.username' })
+        .groupBy('sessions.user_id');
+
+      const byUser = byUserRows
+        .map((row) => ({
+          user_id: Number(row.user_id),
+          username: row.username as string,
+          sessionCount: Number(row.sessionCount),
+          creditsUsed: Number(row.creditsUsed ?? 0),
+        }))
+        .sort((a, b) => b.sessionCount - a.sessionCount || a.user_id - b.user_id)
+        .slice(0, MAX_BY_USER_ROWS);
+
+      const total = totals ? Number(totals.total) : 0;
+      const totalDuration = totals ? Number(totals.totalDuration ?? 0) : 0;
 
       return {
         total,
-        active,
-        ended,
-        error,
-        totalCreditsUsed,
+        active: totals ? Number(totals.active ?? 0) : 0,
+        ended: totals ? Number(totals.ended ?? 0) : 0,
+        error: totals ? Number(totals.error ?? 0) : 0,
+        totalCreditsUsed: totals ? Number(totals.totalCreditsUsed ?? 0) : 0,
         totalDuration,
-        avgDuration,
-        byUser: Array.from(byUserMap.values()),
+        // avgDuration 仍在 Node 里按原公式算，避免数据库 AVG 的舍入差异
+        avgDuration: total > 0 ? Math.round(totalDuration / total) : 0,
+        byUser,
       };
     } catch (error: unknown) {
       logger.error('获取会话统计失败:', error);

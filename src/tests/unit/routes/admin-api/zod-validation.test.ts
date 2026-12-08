@@ -196,6 +196,8 @@ describe('管理后台 JSON API 的 Zod 校验（带生产同款 Ajv 配置 + �
       created_at: new Date('2026-12-01T00:00:00Z'),
       username: 'u',
       machine_name: null,
+      machine_ip: null,
+      machine_proxy_port: null,
       last_activity: null,
       error_message: null,
       screenshot_url: null,
@@ -430,7 +432,8 @@ describe('管理后台 JSON API 的 Zod 校验（带生产同款 Ajv 配置 + �
       expect400(await inject(app, 'PUT', '/api/admin/machines/1', { grpcPort: 70000 }), 'gRPC 端口必须在 1-65535 之间');
       expect400(await inject(app, 'PUT', '/api/admin/machines/1', { proxyPort: 0 }), '代理端口必须在 1-65535 之间');
       expect400(await inject(app, 'PUT', '/api/admin/machines/1', { maxInstances: 1001 }), '1-1000');
-      expect400(await inject(app, 'PUT', '/api/admin/machines/abc', { hostname: 'x' }), '无效的用户 ID');
+      // 机器 ID 是字符串（B-04 起）：`abc` 是合法 ID，非法字符在路由层参数校验就被拦成 400（通用文案）
+      expect400(await inject(app, 'PUT', '/api/admin/machines/bad%20id', { hostname: 'x' }));
       expect(AdminMachineService.updateMachineConfig).not.toHaveBeenCalled();
     });
 

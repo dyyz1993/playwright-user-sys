@@ -40,9 +40,17 @@ const sessionListItemAdminSchema = z.object({
   created_at: timestampSchema,
 });
 
-const sessionDetailAdminSchema = sessionListItemAdminSchema.extend({
-  username: z.string(),
+// 管理端的会话列表 / 详情：在会话本身的字段之外带 4 个关联字段。
+// username 来自 LEFT JOIN，用户被删除后是 null；机器三列在没有机器（或机器记录已删）时是 null。
+// 「某用户的会话」（/api/admin/users/:id/sessions）继续用 sessionListItemAdminSchema，响应保持现状。
+const sessionListWithMachineAdminSchema = sessionListItemAdminSchema.extend({
+  username: z.string().nullable(),
   machine_name: z.string().nullable(),
+  machine_ip: z.string().nullable(),
+  machine_proxy_port: z.number().nullable(), // machines.proxy_port 是整数列
+});
+
+const sessionDetailAdminSchema = sessionListWithMachineAdminSchema.extend({
   last_activity: timestampSchema.nullable(),
   error_message: z.string().nullable(),
   screenshot_url: z.string().nullable(),
@@ -154,11 +162,7 @@ export async function adminApiSessionRoutes(fastify: FastifyInstance): Promise<v
             z.object({
               success: z.boolean(),
               data: z.object({
-                items: z.array(
-                  sessionListItemAdminSchema.extend({
-                    username: z.string().optional(),
-                  })
-                ),
+                items: z.array(sessionListWithMachineAdminSchema),
                 total: z.number(),
                 page: z.number(),
                 limit: z.number(),
@@ -186,6 +190,9 @@ export async function adminApiSessionRoutes(fastify: FastifyInstance): Promise<v
         startDate: query.startDate,
         endDate: query.endDate,
         dateRange: query.dateRange,
+        // schema 已 trim：全空格的 search 按不传处理
+        search: query.search || undefined,
+        machineId: query.machineId || undefined,
       });
 
       return reply.send({

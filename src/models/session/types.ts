@@ -43,6 +43,35 @@ export interface SessionFilterOptions {
   userId?: number;
   startDate?: Date;
   endDate?: Date;
+  /** 按机器筛选：只看这台机器的会话（含已结束 / 异常的历史会话） */
+  machineId?: string;
+  /** 搜索：会话 ID 前缀匹配，或所属用户的用户名 / 邮箱包含关键字（路由层已 trim，空串不会传进来） */
+  search?: string;
+}
+
+/** 会话列表行带出的关联字段（LEFT JOIN users / machines）：键一定出现，值可以为 null */
+export interface SessionRelationColumns {
+  username: string | null;
+  machine_name: string | null;
+  machine_ip: string | null;
+  machine_proxy_port: number | null;
+}
+
+export type SessionListItemWithMachine = Session & SessionRelationColumns;
+
+/**
+ * 在 parseSessionOptions 的结果上把 join 出来的关联列补回去。
+ * parseSessionOptions 本身只管会话自己的字段（别的调用方不要这四列），列表 / 详情在这里拼装。
+ */
+export function attachRelationColumns(raw: SessionDbRow): SessionListItemWithMachine {
+  const proxyPort = raw.machine_proxy_port;
+  return {
+    ...parseSessionOptions(raw),
+    username: raw.username === undefined || raw.username === null ? null : String(raw.username),
+    machine_name: raw.machine_name === undefined || raw.machine_name === null ? null : String(raw.machine_name),
+    machine_ip: raw.machine_ip === undefined || raw.machine_ip === null ? null : String(raw.machine_ip),
+    machine_proxy_port: proxyPort === undefined || proxyPort === null ? null : Number(proxyPort),
+  };
 }
 
 type SessionDbRow = SessionRow & Record<string, unknown>;

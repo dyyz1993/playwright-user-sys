@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { zodToJsonSchema } from '../utils/json-schema.js';
 import { zodToRequestSchema } from '../schemas/route-schema.js';
 import authController from '../controllers/auth.controller.js';
+import { getLoginRateLimitMax } from '../config/rate-limit.js';
 import {
   loginRequestSchema,
   loginResponseSchema,
@@ -16,7 +17,7 @@ export default async function authRoutes(fastify: FastifyInstance) {
     {
       config: {
         rateLimit: {
-          max: 5,
+          max: getLoginRateLimitMax(),
           timeWindow: '1 minute',
         },
       },

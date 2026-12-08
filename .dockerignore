@@ -4,6 +4,13 @@ pnpm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
+# admin-ui 是独立 pnpm 包：不带路径的 node_modules / dist 只匹配仓库根目录下的同名目录，
+# 前端自己的依赖、产物与测试输出必须单独排除，否则 COPY admin-ui/ 会把它们带进构建上下文
+admin-ui/node_modules
+admin-ui/dist
+admin-ui/test-results
+admin-ui/playwright-report
+
 dist
 build
 *.tsbuildinfo

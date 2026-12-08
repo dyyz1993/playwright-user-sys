@@ -77,13 +77,44 @@ jobs:
           path: coverage/
           retention-days: 7
 
+  admin-ui-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup project (Node 22)
+        uses: ./.github/actions/setup-project
+        with:
+          node-version: 22
+
+      - name: Install admin-ui dependencies
+        run: pnpm --dir admin-ui install --frozen-lockfile
+
+      - name: 1. Boundary + ESLint
+        run: pnpm --dir admin-ui run lint
+
+      - name: 2. Prettier
+        run: pnpm --dir admin-ui run format:check
+
+      - name: 3. TypeScript
+        run: pnpm --dir admin-ui run typecheck
+
+      - name: 4. Unit tests
+        run: pnpm --dir admin-ui run test
+
+      - name: 5. Production build
+        run: pnpm --dir admin-ui run build
+
   feishu-notify:
     name: Feishu Notification
     if: ${{ always() }}
-    needs: [quality-check]
+    needs: [quality-check, admin-ui-check]
     uses: dyyz1993/ci-tools/.github/workflows/feishu-notify.yml@main
     with:
-      jobs: '{"quality-check":"${{ needs.quality-check.result }}"}'
+      jobs: '{"quality-check":"${{ needs.quality-check.result }}","admin-ui-check":"${{ needs.admin-ui-check.result }}"}'
       sha: ${{ github.sha }}
       ref: ${{ github.ref_name }}
       actor: ${{ github.actor }}

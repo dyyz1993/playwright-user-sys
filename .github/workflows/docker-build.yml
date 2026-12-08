@@ -43,6 +43,9 @@ jobs:
               - 'src/views/**'
               - 'src/public/**'
               - 'public/**'
+              # 前端打进管理端镜像（Stage 0 构建产物）：只改前端也要触发管理端镜像构建
+              - 'admin-ui/**'
+              - 'scripts/export-openapi.ts'
             machine:
               - 'docker/machine/**'
               - 'src/machine/**'

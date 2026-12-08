@@ -2,7 +2,7 @@ import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { zodToJsonSchema } from '../utils/json-schema.js';
 import { zodToRequestSchema } from '../schemas/route-schema.js';
 import { z } from 'zod';
-import { errorResponseSchema, idParamSchema, numericIdParamSchema } from '../schemas/index.js';
+import { errorResponseSchema, machineIdParamSchema } from '../schemas/index.js';
 import {
   updateMachineInputSchema,
   updateMachineBodySchema,
@@ -21,7 +21,7 @@ export default async function adminMachineApiRoutes(fastify: FastifyInstance): P
     {
       onRequest: [authenticate],
       schema: {
-        params: zodToRequestSchema(idParamSchema),
+        params: zodToRequestSchema(machineIdParamSchema),
         response: {
           200: zodToJsonSchema(
             z.object({
@@ -40,7 +40,7 @@ export default async function adminMachineApiRoutes(fastify: FastifyInstance): P
                 status: z.string(),
                 lastSeen: z.date(),
                 activeSessions: z.number(),
-                healthStatus: z.string().optional(),
+                healthStatus: z.enum(['healthy', 'warning', 'offline', 'unknown']),
               }),
             })
           ),
@@ -53,9 +53,9 @@ export default async function adminMachineApiRoutes(fastify: FastifyInstance): P
       },
     },
     tryCatchWrapper(async (request: FastifyRequest, reply: FastifyReply) => {
-      const { id: machineId } = numericIdParamSchema.parse(request.params);
+      const { id: machineId } = machineIdParamSchema.parse(request.params);
 
-      const machine = await AdminMachineService.getMachineDetail(String(machineId));
+      const machine = await AdminMachineService.getMachineDetail(machineId);
 
       if (!machine) {
         return reply.status(404).send({ success: false, error: '机器不存在' });
@@ -70,7 +70,7 @@ export default async function adminMachineApiRoutes(fastify: FastifyInstance): P
     {
       onRequest: [authenticate],
       schema: {
-        params: zodToRequestSchema(idParamSchema),
+        params: zodToRequestSchema(machineIdParamSchema),
         body: zodToRequestSchema(updateMachineInputSchema),
         response: {
           200: zodToJsonSchema(
@@ -99,8 +99,7 @@ export default async function adminMachineApiRoutes(fastify: FastifyInstance): P
     async (request: FastifyRequest, reply: FastifyReply) => {
       try {
         const adminId = request.user?.id;
-        const { id: machineIdNum } = numericIdParamSchema.parse(request.params);
-        const machineId = String(machineIdNum);
+        const { id: machineId } = machineIdParamSchema.parse(request.params);
         // 主机名 / IP / 端口 / 实例数的格式和范围都在 schema 里，文案沿用接口原来的 400 文案
         const body = updateMachineBodySchema.parse(request.body);
 
@@ -131,7 +130,7 @@ export default async function adminMachineApiRoutes(fastify: FastifyInstance): P
     {
       onRequest: [authenticate],
       schema: {
-        params: zodToRequestSchema(idParamSchema),
+        params: zodToRequestSchema(machineIdParamSchema),
         response: {
           200: zodToJsonSchema(
             z.object({
@@ -147,7 +146,6 @@ export default async function adminMachineApiRoutes(fastify: FastifyInstance): P
                     cpuUsage: z.number(),
                     memoryUsage: z.number(),
                     diskUsage: z.number(),
-                    uptime: z.number().optional(),
                   })
                   .optional(),
                 error: z.string().optional(),
@@ -164,9 +162,9 @@ export default async function adminMachineApiRoutes(fastify: FastifyInstance): P
       },
     },
     tryCatchWrapper(async (request: FastifyRequest, reply: FastifyReply) => {
-      const { id: machineId } = numericIdParamSchema.parse(request.params);
+      const { id: machineId } = machineIdParamSchema.parse(request.params);
 
-      const result = await AdminMachineService.healthCheckMachine(String(machineId));
+      const result = await AdminMachineService.healthCheckMachine(machineId);
 
       return reply.send({ success: true, data: result });
     })

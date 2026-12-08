@@ -24,6 +24,8 @@ export async function addMachine(
     proxyPort: body.proxyPort,
     maxInstances: body.maxInstances || 10,
     instanceCount: 0,
+    // 管理员手动添加的机器还没有机器端连上来：初始 offline（机器端自注册仍走 register 的 online 默认值）
+    status: 'offline' as const,
   };
 
   const machine = await MachineModel.register(machineData);

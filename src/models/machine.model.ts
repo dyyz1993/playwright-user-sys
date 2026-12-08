@@ -97,6 +97,8 @@ export interface CreateMachineInput {
   proxyPort?: number;
   maxInstances?: number;
   instanceCount?: number;
+  /** 新记录的初始状态：管理员手动添加传 offline（还没有机器端连上来），机器端自注册走默认 online */
+  status?: MachineInfo['status'];
 }
 
 export interface UpdateMachineInput {
@@ -140,7 +142,7 @@ export class MachineModel {
         proxy_port: data.proxyPort,
         instance_count: data.instanceCount || 0,
         max_instances: data.maxInstances || 10,
-        status: 'online',
+        status: data.status ?? 'online',
         last_seen: db.fn.now(),
         created_at: new Date(),
         updated_at: new Date(),
@@ -604,11 +606,118 @@ export class MachineModel {
     }
   }
 
-  // 获取机器详情（包含活跃会话数）
+  /**
+   * 管理后台「进行中」会话的状态口径：created + connected（与界面上「进行中」一致）。
+   * 详情的 COUNT 和列表的分组 COUNT 都用它，保证列表与详情数值对得上。
+   */
+  static readonly ACTIVE_SESSION_STATUSES: SessionStatus[] = [SessionStatus.CREATED, SessionStatus.CONNECTED];
+
+  /**
+   * 由库里的状态推导管理后台展示的机器状态：offline → offline；在线且实例满 → busy；其余 online。
+   * 库里历史遗留的 busy（旧的 /api/machines/:id/status 写入的）按「在线」处理再推导。
+   * 只在读取时推导，不改机器端上报、也不回写库。
+   */
+  static deriveListStatus(
+    dbStatus: string,
+    instanceCount: number,
+    maxInstances: number
+  ): 'online' | 'offline' | 'busy' {
+    if (dbStatus === 'offline') return 'offline';
+    return instanceCount >= maxInstances ? 'busy' : 'online';
+  }
+
+  /**
+   * healthStatus 口径（详情与列表同一份）：不在线 → offline；在线且「实例使用率 ≥ 90%，或 CPU > 80，或内存 > 80」→ warning；否则 healthy。
+   */
+  static deriveHealthStatus(machine: {
+    status: string;
+    instanceCount: number;
+    maxInstances: number;
+    cpuUsage?: number;
+    memoryUsage?: number;
+  }): 'healthy' | 'warning' | 'offline' | 'unknown' {
+    if (machine.status === 'online') {
+      const usageRatio = machine.instanceCount / machine.maxInstances;
+      if (usageRatio >= 0.9) {
+        return 'warning';
+      }
+      if (machine.cpuUsage && machine.cpuUsage > 80) {
+        return 'warning';
+      }
+      if (machine.memoryUsage && machine.memoryUsage > 80) {
+        return 'warning';
+      }
+      return 'healthy';
+    }
+    return 'offline';
+  }
+
+  /**
+   * 新后台机器列表：按 hostname 升序，活跃会话数用一条按 machine_id 分组的 COUNT 一次取齐（不逐台查）。
+   * status 筛选作用于推导后的状态，search 匹配主机名 / IP（不区分大小写，看列的 collation / SQLite 默认行为）。
+   */
+  static async getAdminList(
+    filters: { status?: 'online' | 'offline' | 'busy'; search?: string } = {}
+  ): Promise<
+    Array<
+      MachineInfo & {
+        activeSessions: number;
+        healthStatus: 'healthy' | 'warning' | 'offline' | 'unknown';
+        status: 'online' | 'offline' | 'busy';
+      }
+    >
+  > {
+    try {
+      let query = db('machines').orderBy('hostname', 'asc');
+      if (filters.search) {
+        const keyword = `%${filters.search}%`;
+        query = query.where((builder) => {
+          builder.where('hostname', 'like', keyword).orWhere('ip', 'like', keyword);
+        });
+      }
+      const machines = await query;
+
+      const activeCounts = new Map<string, number>();
+      if (machines.length > 0) {
+        const rows = await db('sessions')
+          .select('machine_id')
+          .whereIn(
+            'machine_id',
+            machines.map((machine) => machine.id)
+          )
+          .whereIn('status', MachineModel.ACTIVE_SESSION_STATUSES)
+          .count('id as count')
+          .groupBy('machine_id');
+        for (const row of rows) {
+          activeCounts.set(String(row.machine_id), Number(row.count));
+        }
+      }
+
+      const items = machines.map((row) => {
+        const info = mapMachineRow(row);
+        return {
+          ...info,
+          // 响应 schema 里这两个端口声明为可空：未配置时补成 null，保证键一定出现
+          grpcPort: info.grpcPort ?? null,
+          proxyPort: info.proxyPort ?? null,
+          status: MachineModel.deriveListStatus(row.status, row.instance_count, row.max_instances),
+          activeSessions: activeCounts.get(row.id) ?? 0,
+          healthStatus: MachineModel.deriveHealthStatus(info),
+        };
+      });
+
+      return filters.status ? items.filter((item) => item.status === filters.status) : items;
+    } catch (error: unknown) {
+      logger.error('查询管理后台机器列表失败:', error);
+      return [];
+    }
+  }
+
+  // 获取机器详情（包含活跃会话数）。取数口径与新列表接口共用上面的常量和纯函数，两边数值保持一致
   static async getDetailById(id: string): Promise<
     | (MachineInfo & {
         activeSessions: number;
-        healthStatus?: string;
+        healthStatus: 'healthy' | 'warning' | 'offline' | 'unknown';
       })
     | null
   > {
@@ -616,34 +725,18 @@ export class MachineModel {
       const machine = await this.findById(id);
       if (!machine) return null;
 
-      // 获取活跃会话数
+      // 获取活跃会话数（created + connected 都算进行中）
       const activeSessionsResult = await db('sessions')
-        .where({ machine_id: id, status: SessionStatus.CREATED })
+        .where({ machine_id: id })
+        .whereIn('status', MachineModel.ACTIVE_SESSION_STATUSES)
         .count('id as count')
         .first();
       const machineActiveSessions = activeSessionsResult ? Number(activeSessionsResult.count) : 0;
 
-      // 计算健康状态
-      let healthStatus = 'unknown';
-      if (machine.status === 'online') {
-        const usageRatio = machine.instanceCount / machine.maxInstances;
-        if (usageRatio >= 0.9) {
-          healthStatus = 'warning';
-        } else if (machine.cpuUsage && machine.cpuUsage > 80) {
-          healthStatus = 'warning';
-        } else if (machine.memoryUsage && machine.memoryUsage > 80) {
-          healthStatus = 'warning';
-        } else {
-          healthStatus = 'healthy';
-        }
-      } else {
-        healthStatus = 'offline';
-      }
-
       return {
         ...machine,
         activeSessions: machineActiveSessions,
-        healthStatus,
+        healthStatus: MachineModel.deriveHealthStatus(machine),
       };
     } catch (error: unknown) {
       logger.error('获取机器详情失败:', error);

@@ -46,6 +46,7 @@ export async function adminApiMachineRoutes(fastify: FastifyInstance): Promise<v
           400: zodToJsonSchema(errorResponseSchema),
           401: zodToJsonSchema(errorResponseSchema),
           403: zodToJsonSchema(errorResponseSchema),
+          409: zodToJsonSchema(errorResponseSchema),
         },
         tags: ['admin', 'machines'],
       },

@@ -112,4 +112,24 @@ export const cleanupMachinesRequestSchema = z.object({
 // DELETE /api/machines/:id 的请求体：接口不读任何字段，但以前声明的是"任意对象"，保持放行
 export const deleteMachineRequestSchema = z.object({}).passthrough();
 
+// GET /api/machines/:id/sessions 的查询参数（路由用）：查询串里都是字符串，越界 / 取值由完整版报 400
+export const machineSessionsQueryInputSchema = z.object({
+  status: z.string().optional(),
+  limit: z.string().optional(),
+});
+
+// GET /api/machines/:id/sessions 的查询参数：status 只认 active（= created + connected）；limit 1..100，页面用 50
+export const machineSessionsQuerySchema = z.object({
+  status: z
+    .enum(['active'], { errorMap: () => ({ message: 'status 只支持 active' }) })
+    .optional(),
+  limit: z
+    .coerce
+    .number({ invalid_type_error: 'limit 必须是整数' })
+    .int('limit 必须是整数')
+    .min(1, 'limit 必须在 1-100 之间')
+    .max(100, 'limit 必须在 1-100 之间')
+    .optional(),
+});
+
 export type CleanupMachinesRequest = z.infer<typeof cleanupMachinesRequestSchema>;

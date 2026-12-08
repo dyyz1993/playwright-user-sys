@@ -14,8 +14,8 @@ build/
 .env.*.local
 docker/.env.local
 .claude/settings.local.json
-# 日志
-logs/
+# 日志（仅忽略仓库根目录 logs/，避免匹配 admin-ui/src/features/logs/ 导致 git 与 Tailwind v4 扫描跳过）
+/logs/
 *.log
 npm-debug.log*
 pnpm-debug.log*

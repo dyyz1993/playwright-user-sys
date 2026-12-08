@@ -383,7 +383,9 @@ describe('AdminSessionService', () => {
   });
 
   it('getSessionDetail 返回的详情不回传登录态；查不到时仍返回 null', async () => {
-    vi.mocked(SessionModel.getDetailById).mockResolvedValue(sessionWithLoginState as unknown as Record<string, unknown>);
+    vi.mocked(SessionModel.getDetailById).mockResolvedValue(
+      sessionWithLoginState as unknown as Record<string, unknown>
+    );
 
     const { getSessionDetail } = await import('../../../services/admin-session.service.js');
     const detail = await getSessionDetail('session-001');

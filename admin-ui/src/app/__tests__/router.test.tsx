@@ -47,7 +47,10 @@ describe('正式路由（createAppRouter）', () => {
     expect(await screen.findByText('管理后台')).toBeInTheDocument();
   });
 
-  it('十个业务域占位路由均能懒加载并渲染开发中提示', async () => {
+  // 十个业务域的页面由各自的页面任务包实现：这里只验证每个域都登记了一条懒加载路由、
+  // 且能加载出一个组件（占位页或真实页都算过）。不渲染页面本身——真实页面需要 Provider、
+  // 路由器和接口数据，断言「开发中」占位文案会让每个页面任务包的 CI 必红。
+  it('十个业务域各登记一条懒加载路由，且都能加载出页面组件', async () => {
     const allRoutes = [
       ...dashboardRoutes,
       ...userRoutes,
@@ -60,16 +63,15 @@ describe('正式路由（createAppRouter）', () => {
       ...playgroundRoutes,
       ...profileRoutes,
     ];
+    const routePaths: string[] = [];
     for (const route of allRoutes) {
       if (typeof route.lazy !== 'function') continue;
+      routePaths.push(route.path ?? '');
       const loaded = await route.lazy();
       const Comp = loaded.Component;
-      expect(Comp).toBeTypeOf('function');
-      if (Comp) {
-        const { unmount } = render(<Comp />);
-        expect(screen.getByText(/开发中/)).toBeInTheDocument();
-        unmount();
-      }
+      expect(Comp, `域 ${route.path ?? '(无路径)'} 的懒加载没有返回组件`).toBeTypeOf('function');
     }
+    // 十个域一条不少，路径各不相同
+    expect(new Set(routePaths).size).toBe(10);
   });
 });

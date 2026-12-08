@@ -76,15 +76,25 @@ export function rejectDisallowedBrowserArgs(args: readonly string[]): string[] {
   return args.filter((arg) => !isBrowserArgAllowed(arg));
 }
 
-export const browserArgsSchema = z
-  .array(z.string().min(1).max(MAX_ARG_LENGTH))
-  .max(MAX_BROWSER_ARGS, `浏览器启动参数最多 ${MAX_BROWSER_ARGS} 个`)
-  .superRefine((args, ctx) => {
-    rejectDisallowedBrowserArgs(args).forEach((arg) => {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: `不支持的浏览器启动参数: ${arg}（仅支持白名单内的参数）`,
-        path: [args.indexOf(arg)],
+/**
+ * 工厂形式：每个调用拿到独立的 schema 实例。
+ * createSessionRequestInputSchema 的 browserArgs 与别名 args 各需要一个实例——同一个实例
+ * 在一个 schema 里出现两次时，zod-to-json-schema 默认策略会生成相对「当前 schema 根」的
+ * $ref（#/properties/browserArgs），嵌进接口文档后失效，openapi-typescript 直接报错。
+ */
+export function createBrowserArgsSchema() {
+  return z
+    .array(z.string().min(1).max(MAX_ARG_LENGTH))
+    .max(MAX_BROWSER_ARGS, `浏览器启动参数最多 ${MAX_BROWSER_ARGS} 个`)
+    .superRefine((args, ctx) => {
+      rejectDisallowedBrowserArgs(args).forEach((arg) => {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `不支持的浏览器启动参数: ${arg}（仅支持白名单内的参数）`,
+          path: [args.indexOf(arg)],
+        });
       });
     });
-  });
+}
+
+export const browserArgsSchema = createBrowserArgsSchema();

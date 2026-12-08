@@ -1,0 +1,4 @@
+# 生成物不做 prettier 检查：openapi-typescript 的输出与仓库 prettier 规则（单引号等）不一致，
+# 且 gen:api 重新生成的是原始产物——格式化它会让 CI 的「重新生成后 git diff 为空」失效。
+# eslint.config.js 已经按同样的思路忽略了 src/api/schema.d.ts，这里保持一致。
+src/api/schema.d.ts

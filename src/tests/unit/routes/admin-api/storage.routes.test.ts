@@ -6,6 +6,16 @@ import errorHandlerPlugin from '../../../../plugins/error-handler.plugin.js';
 
 const mockAuth = vi.hoisted(() => ({ behavior: 'reject' as 'reject' | 'pass' }));
 
+const mockAdminStorage = vi.hoisted(() => ({
+  getStorageStats: vi.fn(),
+  cleanupUserData: vi.fn(),
+  cleanupAllOldData: vi.fn(),
+  getSystemStorageStats: vi.fn(),
+}));
+
+// B-09 起服务走机器端汇总（会加载机器模型与 gRPC 连接管理器），路由契约测试把它整体 mock 掉
+vi.mock('../../../../services/admin-storage.service.js', () => mockAdminStorage);
+
 vi.mock('../../../../routes/admin-api/authenticate.js', () => ({
   createAuthenticate: () => async (request: Record<string, unknown>, reply: Record<string, unknown>) => {
     if (mockAuth.behavior === 'reject') {
@@ -92,5 +102,136 @@ describe('admin-api storage routes - cleanup validation', () => {
     });
 
     expect([400, 500]).toContain(res.statusCode);
+  });
+});
+
+describe('admin-api storage routes - B-09 响应 schema 契约（新字段全部 optional）', () => {
+  const oldShapeUser = {
+    userId: 7,
+    username: 'alice',
+    sessionsSize: 0,
+    sharedSize: 0,
+    totalSize: 0,
+    sessionsCount: 0,
+    isOverLimit: false,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('旧的行形状（不带新字段）依然合法：旧客户端 / 旧后端行为不变', async () => {
+    const { storageStatsUserSchema, storageStatsResponseDataSchema } =
+      await import('../../../../routes/admin-api/storage.routes.js');
+
+    expect(storageStatsUserSchema.safeParse(oldShapeUser).success).toBe(true);
+    expect(
+      storageStatsResponseDataSchema.safeParse({ users: [oldShapeUser], total: 1, page: 1, limit: 20 }).success
+    ).toBe(true);
+  });
+
+  it('新字段出现时合法；sharedLastModified 可为 null（没有共享目录）', async () => {
+    const { storageStatsUserSchema, storageStatsResponseDataSchema } =
+      await import('../../../../routes/admin-api/storage.routes.js');
+
+    const newRow = {
+      ...oldShapeUser,
+      machines: [{ machineId: 'machine-1', machineName: 'one', sessionsSize: 1, sharedSize: 2 }],
+      sharedLastModified: null,
+    };
+    const parsed = storageStatsUserSchema.safeParse(newRow);
+    expect(parsed.success).toBe(true);
+    expect(
+      storageStatsResponseDataSchema.safeParse({ users: [newRow], total: 1, page: 1, limit: 20, offlineMachines: 2 })
+        .success
+    ).toBe(true);
+  });
+
+  it('生成的 JSON Schema 里新字段不在 required 数组（旧客户端拿不到时行为不变）', async () => {
+    const { zodToJsonSchema } = await import('../../../../utils/json-schema.js');
+    const { storageStatsUserSchema, storageCleanupResponseDataSchema } =
+      await import('../../../../routes/admin-api/storage.routes.js');
+
+    const userJson = zodToJsonSchema(storageStatsUserSchema) as { required?: string[] };
+    expect(userJson.required).not.toContain('machines');
+    expect(userJson.required).not.toContain('sharedLastModified');
+
+    const cleanupJson = zodToJsonSchema(storageCleanupResponseDataSchema) as { required?: string[] };
+    expect(cleanupJson.required).toEqual(expect.arrayContaining(['cleanedUsers', 'freedSpace', 'details']));
+    expect(cleanupJson.required).not.toContain('skippedMachines');
+    expect(cleanupJson.required).not.toContain('activeSkipped');
+  });
+
+  it('清理接口：旧的响应形状（不带 skippedMachines / activeSkipped）依然合法', async () => {
+    const { storageCleanupResponseDataSchema, storageCleanupAllResponseDataSchema } =
+      await import('../../../../routes/admin-api/storage.routes.js');
+
+    expect(
+      storageCleanupResponseDataSchema.safeParse({
+        cleanedUsers: 1,
+        freedSpace: 100,
+        details: [{ userId: 7, username: 'alice', freedSpace: 100 }],
+      }).success
+    ).toBe(true);
+    expect(storageCleanupAllResponseDataSchema.safeParse({ deletedCount: 1, freedSpace: 100 }).success).toBe(true);
+  });
+
+  it('响应序列化：新字段经 Fastify response schema 后原样透传', async () => {
+    mockAuth.behavior = 'pass';
+    mockAdminStorage.getStorageStats.mockResolvedValue({
+      users: [
+        {
+          ...oldShapeUser,
+          machines: [{ machineId: 'machine-1', machineName: 'one', sessionsSize: 1, sharedSize: 2 }],
+          sharedLastModified: 1_700_000_000_000,
+        },
+      ],
+      total: 1,
+      page: 1,
+      limit: 20,
+      offlineMachines: 1,
+    });
+    mockAdminStorage.getSystemStorageStats.mockResolvedValue({
+      totalUsers: 1,
+      totalStorageSize: 100,
+      uploadsSize: 0,
+      screenshotsSize: 0,
+      tempSize: 0,
+      userStorageSize: 100,
+      offlineMachines: 2,
+    });
+
+    const app = await buildApp();
+
+    const statsRes = await app.inject({ method: 'GET', url: '/api/admin/storage/stats' });
+    expect(statsRes.statusCode).toBe(200);
+    const statsBody = statsRes.json();
+    expect(statsBody.data.users[0].machines).toEqual([
+      { machineId: 'machine-1', machineName: 'one', sessionsSize: 1, sharedSize: 2 },
+    ]);
+    expect(statsBody.data.users[0].sharedLastModified).toBe(1_700_000_000_000);
+    expect(statsBody.data.offlineMachines).toBe(1);
+
+    const systemRes = await app.inject({ method: 'GET', url: '/api/admin/storage/system-stats' });
+    expect(systemRes.statusCode).toBe(200);
+    expect(systemRes.json().data.offlineMachines).toBe(2);
+  });
+
+  it('响应序列化：服务没回新字段时（旧后端语义）响应里不出现，接口照常 200', async () => {
+    mockAuth.behavior = 'pass';
+    mockAdminStorage.getStorageStats.mockResolvedValue({
+      users: [oldShapeUser],
+      total: 1,
+      page: 1,
+      limit: 20,
+    });
+
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: '/api/admin/storage/stats' });
+
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.data.users[0]).not.toHaveProperty('machines');
+    expect(body.data).not.toHaveProperty('offlineMachines');
   });
 });

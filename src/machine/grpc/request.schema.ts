@@ -109,6 +109,27 @@ export const reclaimIdleSessionsRequestSchema = z.object({
 
 export type ReclaimIdleSessionsInput = z.infer<typeof reclaimIdleSessionsRequestSchema>;
 
+/**
+ * 清理用户数据（B-09）：manager 下发，但 gRPC 端口本身没有鉴权。
+ * user_ids 会被拼进递归删除的路径：只允许十进制正整数（路径穿越字符串在这里就被拒掉），
+ * 服务层还会再做一次「必须在用户数据根目录之内」的兜底。
+ */
+export const cleanupUserDataRequestSchema = z.object({
+  // int64 → 字符串数字；缺省（空数组）= 所有用户
+  user_ids: z.array(wireNumber.pipe(z.number().int('user_ids 必须是整数').positive('user_ids 必须是正整数'))),
+  type: z.enum(['sessions', 'shared', 'all']),
+  // int64 → 字符串数字；"0"（缺省）= 不过滤，删全部共享目录
+  older_than_days: wireNumber.pipe(
+    z
+      .number()
+      .int('older_than_days 必须是整数')
+      .min(0, 'older_than_days 范围 0~3650 天')
+      .max(3650, 'older_than_days 范围 0~3650 天')
+  ),
+});
+
+export type CleanupUserDataInput = z.infer<typeof cleanupUserDataRequestSchema>;
+
 export const downloadAndInjectFileRequestSchema = z.object({
   session_id: sessionIdSchema,
   url: httpUrlSchema,

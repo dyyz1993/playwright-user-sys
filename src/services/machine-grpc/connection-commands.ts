@@ -13,6 +13,8 @@ import type {
   TransferFileResponse,
   FileInjectResponse,
   ReclaimIdleSessionsResponse,
+  ReportUserStorageUsageResponse,
+  CleanupUserDataResponse,
 } from '../../shared/types/grpc.js';
 
 export class ConnectionCommands {
@@ -235,6 +237,117 @@ export class ConnectionCommands {
       }),
       30000,
       `ReclaimIdleSessions ${machineId}`
+    );
+  }
+
+  /**
+   * 拉取一台机器的用户存储统计（B-09）。proto int64 在线上是字符串数字，这里统一归一成 number 再返回。
+   * 旧版本机器端没有这个 RPC，会回 UNIMPLEMENTED 错误，由调用方按「这台机器没统计到」处理。
+   */
+  async reportUserStorageUsage(machineId: string): Promise<{
+    users: Array<{
+      user_id: number;
+      sessions_size: number;
+      shared_size: number;
+      sessions_count: number;
+      shared_last_modified_ms: number;
+    }>;
+    totalUserDataSize: number;
+  }> {
+    if (!this.pool.has(machineId)) {
+      throw new Error(`机器未连接: ${machineId}`);
+    }
+
+    const client = await this.pool.getClient(machineId);
+    if (!client) {
+      throw new Error(`无法获取机器的 gRPC 客户端: ${machineId}`);
+    }
+
+    const metadata = this.buildMetadata(machineId);
+
+    return withDeadline(
+      new Promise((resolve, reject) => {
+        client.ReportUserStorageUsage({}, metadata, (error: unknown, response: ReportUserStorageUsageResponse) => {
+          if (error) {
+            logger.error(`存储统计上报失败 (${machineId}):`, error);
+            reject(error);
+            return;
+          }
+          const users = (response?.users ?? []).map((user) => ({
+            user_id: Number(user.user_id),
+            sessions_size: Number(user.sessions_size),
+            shared_size: Number(user.shared_size),
+            sessions_count: Number(user.sessions_count),
+            shared_last_modified_ms: Number(user.shared_last_modified_ms),
+          }));
+          logger.info(`存储统计上报完成 (${machineId}, ${users.length} 个用户)`);
+          resolve({ users, totalUserDataSize: Number(response?.total_user_data_size ?? 0) });
+        });
+      }),
+      30000,
+      `ReportUserStorageUsage ${machineId}`
+    );
+  }
+
+  /**
+   * 下发用户数据清理（B-09）。旧版本机器端没有这个 RPC，会回 UNIMPLEMENTED 错误，
+   * 由调用方按「这台机器没清到」处理（记进 skippedMachines）。
+   */
+  async cleanupUserData(
+    machineId: string,
+    params: { userIds?: number[]; type: 'sessions' | 'shared' | 'all'; olderThanDays?: number }
+  ): Promise<{
+    freed_space: number;
+    deleted_count: number;
+    skipped_user_ids: number[];
+    details: Array<{ user_id: number; freed_space: number; deleted: boolean }>;
+  }> {
+    if (!this.pool.has(machineId)) {
+      throw new Error(`机器未连接: ${machineId}`);
+    }
+
+    const client = await this.pool.getClient(machineId);
+    if (!client) {
+      throw new Error(`无法获取机器的 gRPC 客户端: ${machineId}`);
+    }
+
+    logger.info(
+      `向机器 ${machineId} 发送清理用户数据请求 (type: ${params.type}, 用户数: ${params.userIds?.length ?? '全部'}, 过期天数: ${params.olderThanDays ?? '不过滤'})`
+    );
+
+    const request = {
+      user_ids: params.userIds ?? [],
+      type: params.type,
+      older_than_days: params.olderThanDays ?? 0,
+    };
+    const metadata = this.buildMetadata(machineId);
+
+    return withDeadline(
+      new Promise((resolve, reject) => {
+        client.CleanupUserData(request, metadata, (error: unknown, response: CleanupUserDataResponse) => {
+          if (error) {
+            logger.error(`清理用户数据失败 (${machineId}):`, error);
+            reject(error);
+            return;
+          }
+          logger.info(
+            `清理用户数据完成 (${machineId}, 释放 ${response.freed_space} 字节, 删除 ${response.deleted_count} 个目录, 跳过 ${response.skipped_user_ids.length} 个用户)`
+          );
+          resolve({
+            freed_space: Number(response.freed_space),
+            deleted_count: Number(response.deleted_count),
+            skipped_user_ids: (response.skipped_user_ids ?? []).map((id) => Number(id)),
+            // 旧版机器端没有 details 字段（proto defaults 给空数组），按空处理
+            details: (response.details ?? []).map((detail) => ({
+              user_id: Number(detail.user_id),
+              freed_space: Number(detail.freed_space),
+              deleted: detail.deleted,
+            })),
+          });
+        });
+      }),
+      30000,
+      `CleanupUserData ${machineId}`
     );
   }
 

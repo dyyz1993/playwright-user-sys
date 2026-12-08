@@ -119,21 +119,9 @@ export async function startManager() {
       6 * 60 * 60 * 1000
     );
 
-    // 启动共享 user-data 定时清理（每24小时，删除超过30天未修改的 shared 目录）
-    const sharedCleanupInterval = setInterval(
-      async () => {
-        try {
-          const { StorageService } = await import('../services/storage.service.js');
-          const count = await StorageService.cleanupOldSharedData();
-          if (count > 0) {
-            logger.info(`定时清理共享 user-data 完成: ${count} 个目录`);
-          }
-        } catch (error: unknown) {
-          logger.warn('定时清理共享 user-data 失败:', error);
-        }
-      },
-      24 * 60 * 60 * 1000
-    );
+    // 共享 user-data 的定时清理已移到机器端（B-09）：profile 实际落在各机器的用户数据目录里，
+    // 管理端每 24 小时的定时任务在自己的盘上什么都清不到，由每台机器每天自己清
+    // （SHARED_CLEANUP_AGE_DAYS 决定过期天数，见 src/machine/app.ts 的 runFileCleanupTick）。
 
     // 构建应用
     const fastify = await buildManager();
@@ -155,7 +143,6 @@ export async function startManager() {
       clearInterval(sessionTimeoutTimer);
 
       clearInterval(tempCleanupInterval);
-      clearInterval(sharedCleanupInterval);
     });
 
     // 启动 HTTP 服务器

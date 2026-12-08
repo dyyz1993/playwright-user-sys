@@ -32,6 +32,14 @@ service MachineService {
   // 哪些会话算空闲、先回收哪个都由 machine 决定：只有「已连接、且客户端连续 min_idle_ms 没有发来任何数据消息」的
   // 会话才是候选，空闲最久的先回收。manager 只能收紧阈值（machine 自己还有下限），不能指定具体会话
   rpc ReclaimIdleSessions(ReclaimIdleSessionsRequest) returns (ReclaimIdleSessionsResponse);
+
+  // 存储统计上报（manager 拉取）：machine 扫描自己的用户数据根目录，回报每个用户的磁盘占用。
+  // 浏览器 profile 实际落在 machine 上，manager 自己的盘上没有这些目录
+  rpc ReportUserStorageUsage(ReportUserStorageUsageRequest) returns (ReportUserStorageUsageResponse);
+
+  // 清理用户数据（manager 下发）：machine 逐用户删除会话 / 共享目录。
+  // type 含 sessions 时跳过有进行中会话的用户（现状的整目录 rm -rf 会删掉正在跑的会话，这是有意修掉的行为）
+  rpc CleanupUserData(CleanupUserDataRequest) returns (CleanupUserDataResponse);
 }
 
 // 注册请求
@@ -197,6 +205,46 @@ message ReclaimIdleSessionsRequest {
 message ReclaimIdleSessionsResponse {
   repeated string reclaimed_session_ids = 1;  // 实际回收掉的会话；每个还会另外通过 Connect 流上报 closed + reason=resource_pressure
   int32 skipped = 2;                          // 已选中、但执行前客户端又有了活动等原因而没有回收的数量
+}
+
+// 存储统计上报请求（无字段；目录扫描在 machine 侧完成）
+message ReportUserStorageUsageRequest {}
+
+// 单个用户的磁盘占用（标准布局 <root>/<userId>/sessions 与 <root>/<userId>/shared）
+message UserStorageUsage {
+  int64 user_id = 1;
+  int64 sessions_size = 2;            // sessions 目录的字节数（会话结束即删目录，数字大说明有会话在跑或残留）
+  int64 shared_size = 3;              // shared 目录的字节数
+  int32 sessions_count = 4;           // sessions/ 下实际存在的会话目录个数（进行中的和崩溃残留的都算）
+  int64 shared_last_modified_ms = 5;  // 共享目录里最新一个文件的修改时间（Unix 毫秒，过期判定口径）；没有共享目录时为 0
+}
+
+message ReportUserStorageUsageResponse {
+  repeated UserStorageUsage users = 1;
+  // 整个用户数据根目录的字节数（含不计入任何用户的兼容布局 <root>/sessions/<sessionId>）
+  int64 total_user_data_size = 2;
+}
+
+// 清理用户数据请求
+message CleanupUserDataRequest {
+  repeated int64 user_ids = 1;  // 不传 = 所有用户（「清理超过 N 天没用过的共享目录」用）
+  string type = 2;              // sessions | shared | all
+  int32 older_than_days = 3;    // >0 时只删「目录里最新一个文件的修改时间」早于 N 天前的共享目录；0 = 不过滤
+}
+
+message CleanupUserDataResponse {
+  int64 freed_space = 1;                // 本次释放的字节数
+  int32 deleted_count = 2;              // 删除的目录个数
+  repeated int64 skipped_user_ids = 3;  // 有进行中会话被整户跳过的用户（type 含 sessions 时才可能出现）
+  // 按用户的释放明细（管理端清理接口的 details[] 用；跳过的用户不出现在这里，见 skipped_user_ids）
+  repeated CleanupUserDetail details = 4;
+}
+
+// 单个用户的清理结果
+message CleanupUserDetail {
+  int64 user_id = 1;
+  int64 freed_space = 2;  // 该用户本次释放的字节数（没删到东西为 0）
+  bool deleted = 3;       // 该用户是否删到了东西
 }
 
 // 会话截图更新

@@ -498,6 +498,23 @@ async function performCloseBrowser(
       }
     }
 
+    // 共享会话：目录整棵保留（登录状态要留），只在该用户最后一个共享会话关闭时清缓存清单（B-09）。
+    // 同一用户同时只有一个共享会话（SHARED_LAUNCH 时会拒绝第二个），这里再查一次登记表防竞态；
+    // 开关（SHARED_CLEANUP_ON_CLOSE）与「清单外一个都不删」都在 storage-usage.service 里
+    if (
+      userDataDir &&
+      isSharedUserData &&
+      sessionUserId !== undefined &&
+      !state.userSharedBrowsers.has(sessionUserId)
+    ) {
+      try {
+        const { maybeCleanupSharedCachesOnClose } = await import('./services/storage-usage.service.js');
+        await maybeCleanupSharedCachesOnClose(userDataDir, sessionId);
+      } catch (error: unknown) {
+        logger.warn(`清理共享目录缓存失败（目录保留） (sessionId: ${sessionId}):`, error);
+      }
+    }
+
     cleanupSessionMaps(state, sessionId);
     try {
       const { fileService } = await import('./services/file.service.js');

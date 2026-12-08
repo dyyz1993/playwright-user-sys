@@ -5492,6 +5492,22 @@
         "parameters": [
           {
             "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "status",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
               "type": "string",
               "pattern": "^[A-Za-z0-9_-]{1,64}$"
             },
@@ -9271,6 +9287,254 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "console",
+          "machines"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "status",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "search",
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "hostname": {
+                                "type": "string"
+                              },
+                              "ip": {
+                                "type": "string"
+                              },
+                              "grpcPort": {
+                                "type": [
+                                  "null",
+                                  "number"
+                                ]
+                              },
+                              "proxyPort": {
+                                "type": [
+                                  "null",
+                                  "number"
+                                ]
+                              },
+                              "cpuUsage": {
+                                "type": "number"
+                              },
+                              "memoryUsage": {
+                                "type": "number"
+                              },
+                              "diskUsage": {
+                                "type": "number"
+                              },
+                              "instanceCount": {
+                                "type": "number"
+                              },
+                              "maxInstances": {
+                                "type": "number"
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "online",
+                                  "offline",
+                                  "busy"
+                                ]
+                              },
+                              "lastSeen": {
+                                "type": [
+                                  "null",
+                                  "string"
+                                ]
+                              },
+                              "activeSessions": {
+                                "type": "number"
+                              },
+                              "healthStatus": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "healthy",
+                                      "warning",
+                                      "offline",
+                                      "unknown"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "hostname",
+                              "ip",
+                              "grpcPort",
+                              "proxyPort",
+                              "cpuUsage",
+                              "memoryUsage",
+                              "diskUsage",
+                              "instanceCount",
+                              "maxInstances",
+                              "status",
+                              "lastSeen",
+                              "activeSessions",
+                              "healthStatus"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "total": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "total"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
           }
         }
       }
@@ -10092,6 +10356,23 @@
             "in": "query",
             "name": "dateRange",
             "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "search",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "in": "query",
+            "name": "machineId",
+            "required": false
           }
         ],
         "responses": {
@@ -10331,7 +10612,28 @@
                                 ]
                               },
                               "username": {
-                                "type": "string"
+                                "type": [
+                                  "null",
+                                  "string"
+                                ]
+                              },
+                              "machine_name": {
+                                "type": [
+                                  "null",
+                                  "string"
+                                ]
+                              },
+                              "machine_ip": {
+                                "type": [
+                                  "null",
+                                  "string"
+                                ]
+                              },
+                              "machine_proxy_port": {
+                                "type": [
+                                  "null",
+                                  "number"
+                                ]
                               }
                             },
                             "required": [
@@ -10345,7 +10647,11 @@
                               "end_time",
                               "duration",
                               "credits_used",
-                              "created_at"
+                              "created_at",
+                              "username",
+                              "machine_name",
+                              "machine_ip",
+                              "machine_proxy_port"
                             ],
                             "additionalProperties": false
                           }
@@ -10892,12 +11198,27 @@
                           ]
                         },
                         "username": {
-                          "type": "string"
+                          "type": [
+                            "null",
+                            "string"
+                          ]
                         },
                         "machine_name": {
                           "type": [
                             "null",
                             "string"
+                          ]
+                        },
+                        "machine_ip": {
+                          "type": [
+                            "null",
+                            "string"
+                          ]
+                        },
+                        "machine_proxy_port": {
+                          "type": [
+                            "null",
+                            "number"
                           ]
                         },
                         "last_activity": {
@@ -10956,6 +11277,8 @@
                         "created_at",
                         "username",
                         "machine_name",
+                        "machine_ip",
+                        "machine_proxy_port",
                         "last_activity",
                         "error_message",
                         "screenshot_url",
@@ -11934,6 +12257,39 @@
                               },
                               "isOverLimit": {
                                 "type": "boolean"
+                              },
+                              "machines": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "machineId": {
+                                      "type": "string"
+                                    },
+                                    "machineName": {
+                                      "type": "string"
+                                    },
+                                    "sessionsSize": {
+                                      "type": "number"
+                                    },
+                                    "sharedSize": {
+                                      "type": "number"
+                                    }
+                                  },
+                                  "required": [
+                                    "machineId",
+                                    "machineName",
+                                    "sessionsSize",
+                                    "sharedSize"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "sharedLastModified": {
+                                "type": [
+                                  "null",
+                                  "number"
+                                ]
                               }
                             },
                             "required": [
@@ -11955,6 +12311,9 @@
                           "type": "number"
                         },
                         "limit": {
+                          "type": "number"
+                        },
+                        "offlineMachines": {
                           "type": "number"
                         }
                       },
@@ -12122,6 +12481,44 @@
                             ],
                             "additionalProperties": false
                           }
+                        },
+                        "skippedMachines": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "machineId": {
+                                "type": "string"
+                              },
+                              "machineName": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "machineId",
+                              "machineName"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "activeSkipped": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "userId": {
+                                "type": "number"
+                              },
+                              "username": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "userId",
+                              "username"
+                            ],
+                            "additionalProperties": false
+                          }
                         }
                       },
                       "required": [
@@ -12254,6 +12651,25 @@
                         },
                         "freedSpace": {
                           "type": "number"
+                        },
+                        "skippedMachines": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "machineId": {
+                                "type": "string"
+                              },
+                              "machineName": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "machineId",
+                              "machineName"
+                            ],
+                            "additionalProperties": false
+                          }
                         }
                       },
                       "required": [
@@ -12380,6 +12796,9 @@
                           "type": "number"
                         },
                         "userStorageSize": {
+                          "type": "number"
+                        },
+                        "offlineMachines": {
                           "type": "number"
                         }
                       },
@@ -12708,7 +13127,8 @@
         "parameters": [
           {
             "schema": {
-              "type": "string"
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$"
             },
             "in": "path",
             "name": "id",
@@ -12770,7 +13190,13 @@
                           "type": "number"
                         },
                         "healthStatus": {
-                          "type": "string"
+                          "type": "string",
+                          "enum": [
+                            "healthy",
+                            "warning",
+                            "offline",
+                            "unknown"
+                          ]
                         }
                       },
                       "required": [
@@ -12781,7 +13207,8 @@
                         "maxInstances",
                         "status",
                         "lastSeen",
-                        "activeSessions"
+                        "activeSessions",
+                        "healthStatus"
                       ],
                       "additionalProperties": false
                     }
@@ -12925,7 +13352,8 @@
         "parameters": [
           {
             "schema": {
-              "type": "string"
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$"
             },
             "in": "path",
             "name": "id",
@@ -13094,7 +13522,8 @@
         "parameters": [
           {
             "schema": {
-              "type": "string"
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$"
             },
             "in": "path",
             "name": "id",
@@ -13144,9 +13573,6 @@
                               "type": "number"
                             },
                             "diskUsage": {
-                              "type": "number"
-                            },
-                            "uptime": {
                               "type": "number"
                             }
                           },
@@ -13637,6 +14063,320 @@
             }
           },
           "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/config": {
+      "get": {
+        "tags": [
+          "console"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "managerUrl": {
+                          "type": [
+                            "null",
+                            "string"
+                          ]
+                        },
+                        "grpcPort": {
+                          "type": "number"
+                        },
+                        "proxyPort": {
+                          "type": "number"
+                        },
+                        "demo": {
+                          "type": "object",
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean"
+                            },
+                            "idleTimeoutSeconds": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "enabled",
+                            "idleTimeoutSeconds"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "limits": {
+                          "type": "object",
+                          "properties": {
+                            "maxUploadBytes": {
+                              "type": "number"
+                            },
+                            "maxRechargeAmount": {
+                              "type": "number"
+                            },
+                            "maxBatchUsers": {
+                              "type": "number"
+                            },
+                            "maxSessionBatch": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "maxUploadBytes",
+                            "maxRechargeAmount",
+                            "maxBatchUsers",
+                            "maxSessionBatch"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "managerUrl",
+                        "grpcPort",
+                        "proxyPort",
+                        "demo",
+                        "limits"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/sessions/{id}/release": {
+      "post": {
+        "tags": [
+          "console",
+          "sessions"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string"
+                        },
+                        "end_time": {
+                          "anyOf": [
+                            {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "status",
+                        "end_time"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
             "description": "Default Response",
             "content": {
               "application/json": {

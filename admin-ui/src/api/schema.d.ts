@@ -2603,7 +2603,10 @@ export interface paths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    status?: string;
+                    limit?: string;
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -5263,7 +5266,88 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: {
+            parameters: {
+                query?: {
+                    status?: string;
+                    search?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            data: {
+                                items: {
+                                    id: string;
+                                    hostname: string;
+                                    ip: string;
+                                    grpcPort: null | number;
+                                    proxyPort: null | number;
+                                    cpuUsage: number;
+                                    memoryUsage: number;
+                                    diskUsage: number;
+                                    instanceCount: number;
+                                    maxInstances: number;
+                                    /** @enum {string} */
+                                    status: "online" | "offline" | "busy";
+                                    lastSeen: null | string;
+                                    activeSessions: number;
+                                    healthStatus: ("healthy" | "warning" | "offline" | "unknown") | null;
+                                }[];
+                                total: number;
+                            };
+                            message?: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+            };
+        };
         put?: never;
         post: {
             parameters: {
@@ -5333,6 +5417,18 @@ export interface paths {
                 };
                 /** @description Default Response */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -5695,6 +5791,8 @@ export interface paths {
                     startDate?: string;
                     endDate?: string;
                     dateRange?: string;
+                    search?: string;
+                    machineId?: string;
                 };
                 header?: never;
                 path?: never;
@@ -5761,7 +5859,10 @@ export interface paths {
                                     duration: number;
                                     credits_used: number;
                                     created_at: string;
-                                    username?: string;
+                                    username: null | string;
+                                    machine_name: null | string;
+                                    machine_ip: null | string;
+                                    machine_proxy_port: null | number;
                                 }[];
                                 total: number;
                                 page: number;
@@ -5985,8 +6086,10 @@ export interface paths {
                                 duration: number;
                                 credits_used: number;
                                 created_at: string;
-                                username: string;
+                                username: null | string;
                                 machine_name: null | string;
+                                machine_ip: null | string;
+                                machine_proxy_port: null | number;
                                 last_activity: (string) | null;
                                 error_message: null | string;
                                 screenshot_url: null | string;
@@ -6468,10 +6571,18 @@ export interface paths {
                                     totalSize: number;
                                     sessionsCount: number;
                                     isOverLimit: boolean;
+                                    machines?: {
+                                        machineId: string;
+                                        machineName: string;
+                                        sessionsSize: number;
+                                        sharedSize: number;
+                                    }[];
+                                    sharedLastModified?: null | number;
                                 }[];
                                 total: number;
                                 page: number;
                                 limit: number;
+                                offlineMachines?: number;
                             };
                         };
                     };
@@ -6565,6 +6676,14 @@ export interface paths {
                                     username: string;
                                     freedSpace: number;
                                 }[];
+                                skippedMachines?: {
+                                    machineId: string;
+                                    machineName: string;
+                                }[];
+                                activeSkipped?: {
+                                    userId: number;
+                                    username: string;
+                                }[];
                             };
                         };
                     };
@@ -6650,6 +6769,10 @@ export interface paths {
                             data: {
                                 deletedCount: number;
                                 freedSpace: number;
+                                skippedMachines?: {
+                                    machineId: string;
+                                    machineName: string;
+                                }[];
                             };
                         };
                     };
@@ -6729,6 +6852,7 @@ export interface paths {
                                 screenshotsSize: number;
                                 tempSize: number;
                                 userStorageSize: number;
+                                offlineMachines?: number;
                             };
                         };
                     };
@@ -6957,7 +7081,8 @@ export interface paths {
                                 /** Format: date-time */
                                 lastSeen: string;
                                 activeSessions: number;
-                                healthStatus?: string;
+                                /** @enum {string} */
+                                healthStatus: "healthy" | "warning" | "offline" | "unknown";
                             };
                         };
                     };
@@ -7152,7 +7277,6 @@ export interface paths {
                                     cpuUsage: number;
                                     memoryUsage: number;
                                     diskUsage: number;
-                                    uptime?: number;
                                 };
                                 error?: string;
                                 /** Format: date-time */
@@ -7430,6 +7554,176 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            data: {
+                                managerUrl: null | string;
+                                grpcPort: number;
+                                proxyPort: number;
+                                demo: {
+                                    enabled: boolean;
+                                    idleTimeoutSeconds: number;
+                                };
+                                limits: {
+                                    maxUploadBytes: number;
+                                    maxRechargeAmount: number;
+                                    maxBatchUsers: number;
+                                    maxSessionBatch: number;
+                                };
+                            };
+                            message?: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/sessions/{id}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            data: {
+                                id: string;
+                                status: string;
+                                end_time: (string) | null;
+                            };
+                            message?: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;

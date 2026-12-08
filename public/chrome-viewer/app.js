@@ -86,6 +86,13 @@
   var connectionGeneration = 0;
   var statsTimer = null;
   var intentionalClose = false;
+  // 地址栏带了 autoConnect=1：进页面自动连接；token 也留空时先同源确认登录态再连
+  var autoConnectRequested = false;
+  // 本轮连接里有没有任一 WebSocket 打开过：区分「握手被拒（1006）」和「连上后断开」
+  var connectedOnce = false;
+  // 最近一次连接没带 token（走同源登录 Cookie）：握手被拒时的提示与带 token 的旧用法不同
+  var lastConnectUsedCookie = false;
+  var loginCheckSequence = 0;
   var canControl = false;
   var latestTabs = [];
   var activeTabId = null;
@@ -275,7 +282,13 @@
 
   function websocketUrl(path) {
     var base = normalizeHost(elements.wsHost.value).replace(/\/+$/, '');
-    return base + path + '?token=' + encodeURIComponent(elements.token.value);
+    // token 留空 = 走同源登录 Cookie（服务端先读 query 里的 token，再回退到 Cookie），
+    // 此时地址里不带 token 参数；用 URLSearchParams 拼接保证转义正确
+    var query = new URLSearchParams();
+    var token = elements.token.value.trim();
+    if (token) query.set('token', token);
+    var queryString = query.toString();
+    return base + path + (queryString ? '?' + queryString : '');
   }
 
   function readParameters() {
@@ -283,7 +296,8 @@
     if (params.get('sessionId')) elements.sessionId.value = params.get('sessionId');
     if (params.get('token')) elements.token.value = params.get('token');
     if (params.get('wsHost')) elements.wsHost.value = params.get('wsHost');
-    return params.get('autoConnect') === '1';
+    autoConnectRequested = params.get('autoConnect') === '1';
+    return autoConnectRequested;
   }
 
   function fieldsValid() {
@@ -292,11 +306,7 @@
       elements.sessionId.focus();
       return false;
     }
-    if (!elements.token.value.trim()) {
-      alertMessage('缺少 token 或 apiKey', true);
-      elements.token.focus();
-      return false;
-    }
+    // token 允许留空：同源请求自动带登录 Cookie，服务端的查看器通道本来就读 Cookie
     alertMessage('');
     return true;
   }
@@ -928,6 +938,7 @@
     streamSocket.binaryType = 'arraybuffer';
     streamSocket.onopen = function () {
       if (generation !== connectionGeneration) return;
+      connectedOnce = true;
       setStatus(elements.streamStatus, 'Stream: 已连接', true);
       statsWindow = { startedAt: performance.now(), frames: 0, bytes: 0, renderMsTotal: 0, renders: 0 };
       if (statsTimer) window.clearInterval(statsTimer);
@@ -956,7 +967,7 @@
       const unexpected = !intentionalClose;
       setStatus(elements.streamStatus, 'Stream: 已关闭 ' + event.code, false);
       if (unexpected) {
-        disconnect('连接断开，可以使用重连', true);
+        disconnect(unexpectedCloseMessage(), true);
       }
       if (unexpected) {
         setStatus(elements.streamStatus, 'Stream: 已关闭 ' + event.code, false);
@@ -971,6 +982,7 @@
     );
     eventsSocket.onopen = function () {
       if (generation !== connectionGeneration) return;
+      connectedOnce = true;
       setStatus(elements.eventsStatus, 'Events: 已连接', true);
     };
     eventsSocket.onmessage = function (event) {
@@ -986,7 +998,7 @@
       const unexpected = !intentionalClose;
       setStatus(elements.eventsStatus, 'Events: 已关闭 ' + event.code, false);
       if (unexpected) {
-        disconnect('连接断开，可以使用重连', true);
+        disconnect(unexpectedCloseMessage(), true);
       }
       if (unexpected) {
         setStatus(elements.eventsStatus, 'Events: 已关闭 ' + event.code, false);
@@ -994,14 +1006,53 @@
     };
   }
 
-  function connect() {
-    if (!fieldsValid()) return;
-    if (streamSocket || eventsSocket) disconnect('准备重新连接', false);
-    intentionalClose = false;
+  function unexpectedCloseMessage() {
+    // 连接没打开就被关掉（握手被拒，浏览器只能收到 code 1006，分不清 401 / 403 / 410 / 503）
+    // 且这次没带 token（走登录 Cookie）时，只能笼统提示；带 token 的旧用法提示保持不变
+    if (!connectedOnce && lastConnectUsedCookie) {
+      return '无法连接：登录可能已失效，或者机器不在线';
+    }
+    return '连接断开，可以使用重连';
+  }
+
+  function beginConnection() {
+    lastConnectUsedCookie = !elements.token.value.trim();
+    connectedOnce = false;
     var generation = ++connectionGeneration;
+    intentionalClose = false;
     setControlsEnabled(true);
     connectStream(generation);
     connectEvents(generation);
+  }
+
+  function verifyLoginThenConnect() {
+    // autoConnect=1 且没带 token：先请求同源的登录态（Cookie 自动带上），401 就不发起 WebSocket、
+    // 直接提示重新登录；其余结果照常去连，连不上由 1006 的笼统提示兜底
+    var checkId = ++loginCheckSequence;
+    fetch('/api/auth/me', { credentials: 'same-origin', headers: { Accept: 'application/json' } }).then(
+      function (response) {
+        if (checkId !== loginCheckSequence) return;
+        if (response.status === 401) {
+          alertMessage('登录已失效，请重新登录后再打开', true);
+          return;
+        }
+        beginConnection();
+      },
+      function () {
+        if (checkId !== loginCheckSequence) return;
+        beginConnection();
+      }
+    );
+  }
+
+  function connect() {
+    if (!fieldsValid()) return;
+    if (streamSocket || eventsSocket) disconnect('准备重新连接', false);
+    if (autoConnectRequested && !elements.token.value.trim()) {
+      verifyLoginThenConnect();
+      return;
+    }
+    beginConnection();
   }
 
   function normalizedTarget(value) {
@@ -1867,6 +1918,9 @@
     var autoConnect = readParameters();
     setControlsEnabled(false);
     elements.reconnectButton.disabled = true;
+    // HTML 里 token 输入框带着 required，浏览器会在 submit 事件前拦下空值，「token 可留空」就落不了地；
+    // 必填校验交给 fieldsValid（sessionId 仍必填）
+    elements.token.required = false;
     setZoom(100);
     renderClipboardHistory();
     bindControls();

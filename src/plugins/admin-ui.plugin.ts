@@ -19,7 +19,12 @@ import { env } from '../config/env.js';
  * 会把后面注册的所有路由的限流都关掉。
  */
 export interface AdminUiPluginOptions {
-  /** 产物目录。默认按本文件位置推导（dist/plugins → 上两级，运行时是 /app/admin-ui）；测试注入临时目录用 */
+  /**
+   * 产物目录。默认按本文件位置推导（dist/plugins → 上两级）并区分两种形态：
+   * 源码仓检出指到 admin-ui/dist（避免把前端源码与 node_modules 当产物），
+   * 生产镜像直接用 /app/admin-ui（里面只有构建产物，没有 package.json）。
+   * 详见 resolveDefaultAdminUiDistDir；测试注入临时目录用。
+   */
   distDir?: string;
   /** 路由前缀。默认 env.ADMIN_UI_BASE_PATH（src/config/env.ts 登记）；测试注入用 */
   basePath?: string;
@@ -39,13 +44,29 @@ export const ADMIN_UI_CSP = [
   "form-action 'self'",
 ].join('; ');
 
+/**
+ * 解析默认的托管产物目录（pluginFileUrl 为本插件文件的位置，测试可注入模拟位置）。
+ *
+ * - 生产镜像：插件在 /app/dist/plugins → candidate = /app/admin-ui，里面只有构建产物
+ *   （COPY --from=admin-ui-build /ui/dist），没有 package.json → 直接用 candidate；
+ * - 源码仓检出（本地开发、测试机 worktree）：<repo>/admin-ui 是前端源码目录——有 package.json、
+ *   Vite 模板 index.html、装完依赖后的 node_modules，真实构建产物在 <repo>/admin-ui/dist。
+ *   以 package.json 的存在区分两种形态：绝不能把源码目录（连同 node_modules）整个 glob 成路由。
+ */
+export function resolveDefaultAdminUiDistDir(pluginFileUrl: string = import.meta.url): string {
+  const candidate = path.resolve(path.dirname(fileURLToPath(pluginFileUrl)), '..', '..', 'admin-ui');
+  if (fs.existsSync(path.join(candidate, 'package.json'))) {
+    return path.join(candidate, 'dist');
+  }
+  return candidate;
+}
+
 const adminUiPlugin: FastifyPluginAsync<AdminUiPluginOptions> = async (
   fastify: FastifyInstance,
   opts: AdminUiPluginOptions
 ) => {
   const basePath = opts.basePath ?? env.ADMIN_UI_BASE_PATH;
-  // 与 src/plugins/index.ts 里 rootDir 的算法一致：dist/plugins → 上两级
-  const distDir = opts.distDir ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'admin-ui');
+  const distDir = opts.distDir ?? resolveDefaultAdminUiDistDir();
   const indexPath = path.join(distDir, 'index.html');
 
   if (!fs.existsSync(indexPath)) {

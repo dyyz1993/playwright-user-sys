@@ -1,0 +1,21 @@
+# 独立 pnpm 包的标记：admin-ui 有自己的 package.json 和 lockfile（01 第 5.2 节 D-11）。
+# 没有这个文件时，pnpm 会向上找到仓库根的 pnpm-workspace.yaml，把 admin-ui 当成根仓库的项目来装（D-11 要求独立安装，见 PR 说明）。
+packages: []
+
+# 01 第 4.1 节锁定的版本与后来披露的安全公告冲突，按「同大版本内调整小版本」处理（PR 说明里有明细）：
+# react-router 7.13.2 有 8 条高危公告（含 2 条 2026-12 披露），修复都在 7.18.x；
+# 06 第 5.2 节的 basename 行为本来就在 7.18.7 上实测过，dom/router 一起提到 7.18.7。
+overrides:
+  react-router: 7.18.7
+  react-router-dom: 7.18.7
+
+# zod 的 GHSA-mrhx-c7xc-m3w5 / CVE-2023-54404（超大数组打爆内存）只修复于 4.6.6+，v3 无回移。
+# D-08 锁定 zod v3（与后端同一套写法），升大版本属于改设计；且本项目 zod 只在浏览器里解析管理员自己的
+# 输入（URL 参数与表单），没有服务端解析面，「攻击者提交大数组」在这套应用里不可利用。
+# pnpm 10 的 audit 按 CVE 匹配（ignoreCves），pnpm 11 起改按 GHSA 匹配（ignoreGhsas），两个都登记
+auditConfig:
+  ignoreCves:
+    - CVE-2023-54404
+  ignoreGhsas:
+    - GHSA-mrhx-c7xc-m3w5
+

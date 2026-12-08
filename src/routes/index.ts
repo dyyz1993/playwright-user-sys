@@ -8,6 +8,7 @@ import adminApiRoutes from './admin-api/index.js';
 import adminApiAuthRoutes from './admin-api-auth.routes.js';
 import adminMachineApiRoutes from './admin-machine-api.routes.js';
 import consoleApiRoutes from './console-api/index.js';
+import adminUiPlugin from '../plugins/admin-ui.plugin.js';
 import fileRoutes from './file.routes.js';
 import demoRoutes from './demo.routes.js';
 import cdpRoutes from './cdp.routes.js';
@@ -25,6 +26,8 @@ export default async function routes(fastify: FastifyInstance) {
   fastify.register(fileRoutes);
 
   // 注册管理后台路由
+  // 新后台前端静态产物：/console/*（产物缺失时只打告警不托管，本地开发走 Vite dev server）
+  fastify.register(adminUiPlugin);
   fastify.register(adminRoutes);
   fastify.register(adminApiRoutes);
   fastify.register(adminApiAuthRoutes);

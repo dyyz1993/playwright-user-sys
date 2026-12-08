@@ -1,6 +1,6 @@
 import { ChevronsUpDown, LogOut, MonitorPlay, PanelLeftClose, PanelLeftOpen, UserRound } from 'lucide-react';
 import { useState } from 'react';
-import { NavLink, useNavigate } from 'react-router-dom';
+import { NavLink, useMatch, useNavigate, useResolvedPath } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCurrentUser, useLogout } from '@/api/queries';
 import { NAV_ITEMS, type NavGroup, type NavItem } from '@/app/nav';
@@ -37,19 +37,19 @@ function SidebarNavItem({
   onNavigate?: () => void;
 }) {
   const Icon = item.icon;
+  const resolved = useResolvedPath(item.to);
+  const isActive = Boolean(useMatch({ path: resolved.pathname, end: false }));
   const link = (
     <NavLink
       to={item.to}
       onClick={onNavigate}
-      className={({ isActive }) =>
-        cn(
-          'relative flex items-center gap-3 rounded-md text-sm font-medium transition-colors',
-          collapsed ? 'mx-auto h-10 w-10 justify-center p-0' : 'px-3 py-2',
-          isActive
-            ? 'bg-sidebar-accent text-sidebar-primary before:absolute before:inset-y-1 before:left-0 before:w-[3px] before:rounded-r before:bg-sidebar-primary'
-            : 'text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
-        )
-      }
+      className={cn(
+        'relative flex items-center gap-3 rounded-md text-sm font-medium transition-colors',
+        collapsed ? 'mx-auto h-10 w-10 justify-center p-0' : 'px-3 py-2',
+        isActive
+          ? 'bg-sidebar-accent text-sidebar-primary before:absolute before:inset-y-1 before:left-0 before:w-[3px] before:rounded-r before:bg-sidebar-primary'
+          : 'text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
+      )}
     >
       <Icon aria-hidden className="h-5 w-5 shrink-0" />
       {collapsed ? <span className="sr-only">{item.label}</span> : <span className="truncate">{item.label}</span>}
@@ -111,6 +111,12 @@ function SidebarContent({
             <MonitorPlay aria-hidden className="h-5 w-5 shrink-0 text-sidebar-primary" />
             <span className="truncate">管理后台</span>
           </div>
+        ) : !onToggleCollapse ? (
+          <MonitorPlay
+            aria-hidden
+            data-testid="sidebar-collapsed-brand"
+            className="h-5 w-5 shrink-0 text-sidebar-primary"
+          />
         ) : null}
         {onToggleCollapse ? (
           <Button

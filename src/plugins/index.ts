@@ -244,10 +244,19 @@ export default fp(async function (fastify: FastifyInstance) {
     });
   });
 
-  await fastify.register(staticFiles, {
-    root: path.join(rootDir, 'public/chrome-viewer'),
-    prefix: '/chrome-viewer/',
-    decorateReply: false,
+  // /chrome-viewer 是管理后台「实时画面」面板要放进同源 iframe 的查看器页面，和上面 /browser-viewer
+  // 面对同样的矛盾（helmet 全局 DENY vs 同源嵌入），做法也相同：单独放进一个子作用域，onSend 里写
+  // SAMEORIGIN，钩子只影响这里注册的路由；其它路径与全局 helmet 配置一律不动。
+  await fastify.register(async function chromeViewerStatic(scope: FastifyInstance): Promise<void> {
+    scope.addHook('onSend', (_request, reply, payload, done) => {
+      reply.header('x-frame-options', 'SAMEORIGIN');
+      done(null, payload);
+    });
+    await scope.register(staticFiles, {
+      root: path.join(rootDir, 'public/chrome-viewer'),
+      prefix: '/chrome-viewer/',
+      decorateReply: false,
+    });
   });
 
   logger.info('所有插件注册完成');

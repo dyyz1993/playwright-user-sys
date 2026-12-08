@@ -12,14 +12,14 @@ export type LogOperatorCellProps = {
 export function LogOperatorCell({ log }: LogOperatorCellProps) {
   if (!log.username) {
     return (
-      <div className="flex items-center gap-2 text-muted-foreground">
+      <div className="flex items-center gap-1.5 text-muted-foreground">
         <span
           aria-hidden="true"
           className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted text-neutral-text"
         >
           <UserRound className="h-3.5 w-3.5" />
         </span>
-        <span className="truncate">已删除的用户（ID {log.admin_id}）</span>
+        <span className="max-w-28 truncate sm:max-w-none">已删除的用户（ID {log.admin_id}）</span>
       </div>
     );
   }
@@ -27,12 +27,12 @@ export function LogOperatorCell({ log }: LogOperatorCellProps) {
   const badge = log.role ? roleView(log.role) : null;
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div className="flex flex-wrap items-center gap-1">
       <UserAvatar username={log.username} size="sm" />
       <Link
         to={`/users?user=${log.admin_id}`}
         onClick={(event) => event.stopPropagation()}
-        className="font-medium text-primary hover:underline"
+        className="max-w-20 truncate font-medium text-primary hover:underline sm:max-w-none"
       >
         {log.username}
       </Link>

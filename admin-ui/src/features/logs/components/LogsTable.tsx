@@ -12,16 +12,19 @@ export const logColumns: ColumnDef<LogListItem, unknown>[] = [
     id: 'created_at',
     header: '时间',
     enableSorting: false,
-    meta: { className: 'tabular-nums text-muted-foreground whitespace-normal sm:whitespace-nowrap' },
+    meta: {
+      className:
+        'px-1.5 sm:px-2 text-xs sm:text-sm tabular-nums text-muted-foreground whitespace-normal sm:whitespace-nowrap',
+    },
     cell: ({ row }) => {
       const formatted = formatDateTime(row.original.created_at);
       const [date, time] = formatted.split(' ');
       if (!time) return formatted;
       return (
         <span className="inline-flex flex-col leading-tight sm:inline sm:leading-normal">
-          <span>{date}</span>
+          <span className="whitespace-nowrap">{date}</span>
           <span className="hidden sm:inline"> </span>
-          <span>{time}</span>
+          <span className="whitespace-nowrap">{time}</span>
         </span>
       );
     },
@@ -30,15 +33,22 @@ export const logColumns: ColumnDef<LogListItem, unknown>[] = [
     id: 'operator',
     header: '操作人',
     enableSorting: false,
-    meta: { className: 'whitespace-normal' },
+    meta: { className: 'px-1.5 sm:px-2 whitespace-normal' },
     cell: ({ row }) => <LogOperatorCell log={row.original} />,
   },
   {
     id: 'action',
     header: '操作类型',
     enableSorting: false,
-    meta: { className: 'max-w-28 truncate sm:max-w-44' },
-    cell: ({ row }) => row.original.action || '未知操作',
+    meta: { className: 'px-1.5 sm:px-2' },
+    cell: ({ row }) => {
+      const action = row.original.action || '未知操作';
+      return (
+        <span className="block max-w-16 truncate sm:max-w-44" title={action}>
+          {action}
+        </span>
+      );
+    },
   },
   {
     id: 'target',
@@ -62,7 +72,7 @@ export const logColumns: ColumnDef<LogListItem, unknown>[] = [
     id: 'chevron',
     header: '',
     enableSorting: false,
-    meta: { className: 'w-9 text-right' },
+    meta: { className: 'w-8 px-1 sm:w-9 sm:px-2 text-right' },
     cell: ({ row }) => (
       <div className="flex items-center justify-end">
         <ChevronRight aria-hidden className="hidden h-4 w-4 text-muted-foreground xl:inline-block" />

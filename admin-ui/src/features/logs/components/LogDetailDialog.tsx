@@ -24,7 +24,7 @@ export type LogDetailDialogProps = {
 };
 
 export function LogDetailDialog({ open, log, onOpenChange }: LogDetailDialogProps) {
-  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
 
   if (!log) return null;
 
@@ -34,11 +34,13 @@ export function LogDetailDialog({ open, log, onOpenChange }: LogDetailDialogProp
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        ref={contentRef}
         data-testid="logs-detail-dialog"
         className="max-w-2xl"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
-          closeButtonRef.current?.focus();
+          const closeBtn = contentRef.current?.querySelector<HTMLButtonElement>('[data-slot="dialog-close"]');
+          closeBtn?.focus();
         }}
       >
         <DialogHeader>
@@ -99,7 +101,7 @@ export function LogDetailDialog({ open, log, onOpenChange }: LogDetailDialogProp
         </div>
 
         <DialogFooter>
-          <Button ref={closeButtonRef} type="button" onClick={() => onOpenChange(false)}>
+          <Button type="button" onClick={() => onOpenChange(false)}>
             关闭
           </Button>
         </DialogFooter>

@@ -226,7 +226,11 @@ describe('LogsPage', () => {
     expect(row).not.toBeNull();
     await user.click(row as HTMLElement);
 
-    expect(screen.getByTestId('logs-detail-dialog')).toBeInTheDocument();
+    const dialog = screen.getByTestId('logs-detail-dialog');
+    expect(dialog).toBeInTheDocument();
+    const topRightClose = dialog.querySelector<HTMLButtonElement>('[data-slot="dialog-close"]');
+    expect(topRightClose).not.toBeNull();
+    expect(topRightClose).toHaveFocus();
     expect(screen.getByText('操作日志详情')).toBeInTheDocument();
     expect(screen.getByTestId('logs-details-json')).toHaveTextContent('<img src=x onerror=alert(1)>');
     expect(document.querySelector('img[src="x"]')).toBeNull();

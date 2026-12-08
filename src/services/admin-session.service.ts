@@ -9,6 +9,18 @@ export interface BatchReleaseResult {
   failed: Array<{ sessionId: string; error: string }>;
 }
 
+// 管理端接口不回传登录态（2026-12-08 热修）：options.storageState / cookies / localStorage 是
+// 明文的登录凭据，管理后台的页面（EJS 不渲染 options）和接口都用不到它们；机器端要真值，
+// 走 SessionModel 直读，不经这个 service 的三个读接口（列表 / 用户会话 / 详情）。
+const LOGIN_STATE_OPTION_KEYS = ['storageState', 'cookies', 'localStorage'] as const;
+
+function redactLoginState<T extends { options?: unknown }>(session: T): T {
+  if (!session.options || typeof session.options !== 'object') return session;
+  const options = { ...(session.options as Record<string, unknown>) };
+  for (const key of LOGIN_STATE_OPTION_KEYS) delete options[key];
+  return { ...session, options };
+}
+
 export async function batchReleaseSessions(sessionIds: string[]): Promise<BatchReleaseResult> {
   const released: string[] = [];
   const failed: Array<{ sessionId: string; error: string }> = [];
@@ -79,7 +91,7 @@ export async function batchReleaseSessions(sessionIds: string[]): Promise<BatchR
 
 export async function getUserSessions(userId: number, options: { page: string; limit: string }) {
   const sessions = await SessionModel.findByUserId(userId, options);
-  return sessions;
+  return { ...sessions, items: (sessions.items ?? []).map(redactLoginState) };
 }
 
 export async function findUserById(userId: number) {
@@ -146,7 +158,7 @@ export async function listSessions(query: {
     filters: Object.keys(filters).length > 0 ? filters : undefined,
   });
 
-  return result;
+  return { ...result, items: (result.items ?? []).map(redactLoginState) };
 }
 
 export async function getSessionStats(query: { startDate?: string; endDate?: string; dateRange?: string }) {
@@ -185,7 +197,8 @@ export async function getSessionStats(query: { startDate?: string; endDate?: str
 }
 
 export async function getSessionDetail(sessionId: string) {
-  return SessionModel.getDetailById(sessionId);
+  const session = await SessionModel.getDetailById(sessionId);
+  return session ? redactLoginState(session) : session;
 }
 
 export async function refreshSessionStatus(sessionIds?: string[]): Promise<Array<{ id: string; status: string }>> {

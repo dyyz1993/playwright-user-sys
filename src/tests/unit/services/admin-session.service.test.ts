@@ -309,4 +309,87 @@ describe('AdminSessionService', () => {
 
     expect(result).toEqual([]);
   });
+
+  // ========================================
+  // AS-16: 管理端接口不回传登录态（2026-12-08 热修）
+  // options.storageState / cookies / localStorage 是明文登录凭据，管理后台用不到：
+  // 列表 / 用户会话 / 详情三个读接口都要剥掉，其余字段（userAgent / proxy / viewport …）照旧。
+  // 机器端要真值，走 SessionModel 直读，不经这个 service。
+  // ========================================
+  const sessionWithLoginState = {
+    ...mockSession,
+    options: {
+      userAgent: 'Mozilla/5.0 test',
+      proxy: 'http://proxy.example:8080',
+      viewport: { width: 1280, height: 720 },
+      storageState: {
+        cookies: [
+          {
+            name: 'sid',
+            value: 'secret-cookie-value',
+            domain: 'example.com',
+            path: '/',
+            expires: -1,
+            httpOnly: true,
+            secure: true,
+            sameSite: 'Lax',
+          },
+        ],
+        origins: [],
+      },
+      cookies: { sid: 'secret-cookie-value' },
+      localStorage: { token: 'secret-local-value' },
+    },
+  };
+
+  const expectNoLoginState = (options: Record<string, unknown> | null | undefined) => {
+    expect(options).toBeDefined();
+    expect(options).not.toHaveProperty('storageState');
+    expect(options).not.toHaveProperty('cookies');
+    expect(options).not.toHaveProperty('localStorage');
+    expect(options?.userAgent).toBe('Mozilla/5.0 test');
+    expect(options?.proxy).toBe('http://proxy.example:8080');
+    expect(options?.viewport).toEqual({ width: 1280, height: 720 });
+  };
+
+  it('listSessions 返回的会话不应带登录态（storageState / cookies / localStorage 被剥掉，其余字段保留）', async () => {
+    const mockResult = {
+      items: [sessionWithLoginState, { ...mockSession, id: 'session-002', options: null }],
+      total: 2,
+      page: 1,
+      limit: 20,
+      totalPages: 1,
+    };
+    vi.mocked(SessionModel.paginateSorted).mockResolvedValue(mockResult as unknown as Record<string, unknown>);
+
+    const { listSessions } = await import('../../../services/admin-session.service.js');
+    const result = await listSessions({ page: '1', limit: '20', sort: 'created_at', order: 'desc' });
+
+    expectNoLoginState(result.items[0].options as Record<string, unknown>);
+    // 本来就没有 options 的会话原样通过
+    expect(result.items[1].options).toBeNull();
+    // 不就地修改模型返回的行
+    expect(sessionWithLoginState.options).toHaveProperty('storageState');
+  });
+
+  it('getUserSessions 返回的会话同样不回传登录态', async () => {
+    const mockResult = { items: [sessionWithLoginState], total: 1, page: 1, limit: 20, totalPages: 1 };
+    vi.mocked(SessionModel.findByUserId).mockResolvedValue(mockResult as unknown as Record<string, unknown>);
+
+    const { getUserSessions } = await import('../../../services/admin-session.service.js');
+    const result = await getUserSessions(1, { page: '1', limit: '20' });
+
+    expectNoLoginState(result.items[0].options as Record<string, unknown>);
+  });
+
+  it('getSessionDetail 返回的详情不回传登录态；查不到时仍返回 null', async () => {
+    vi.mocked(SessionModel.getDetailById).mockResolvedValue(sessionWithLoginState as unknown as Record<string, unknown>);
+
+    const { getSessionDetail } = await import('../../../services/admin-session.service.js');
+    const detail = await getSessionDetail('session-001');
+    expectNoLoginState((detail as Record<string, unknown>).options as Record<string, unknown>);
+
+    vi.mocked(SessionModel.getDetailById).mockResolvedValue(null as unknown as Record<string, unknown>);
+    expect(await getSessionDetail('missing')).toBeNull();
+  });
 });

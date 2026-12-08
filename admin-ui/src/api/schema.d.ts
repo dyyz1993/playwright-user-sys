@@ -4341,6 +4341,7 @@ export interface paths {
                                     status: string;
                                     credits: number;
                                     created_at: string;
+                                    has_api_key: boolean;
                                 }[];
                                 total: number;
                                 page: number;
@@ -4425,7 +4426,7 @@ export interface paths {
                             data: {
                                 id: number;
                                 username: string;
-                                email?: string;
+                                email: null | string;
                                 role: string;
                                 status: string;
                                 credits: number;
@@ -4519,11 +4520,11 @@ export interface paths {
                             data: {
                                 id: number;
                                 username: string;
-                                email?: string;
+                                email: null | string;
                                 role: string;
                                 status: string;
                                 credits: number;
-                                webhook_url?: string;
+                                webhook_url: null | string;
                                 created_at: string;
                             };
                         };
@@ -4591,14 +4592,12 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
-                        /** Format: email */
-                        email?: string;
+                        email?: ("" | string) | null;
                         /** @enum {string} */
                         role?: "admin" | "user";
                         /** @enum {string} */
                         status?: "active" | "inactive";
-                        /** Format: uri */
-                        webhook_url?: string;
+                        webhook_url?: ("" | string) | null;
                         password?: string;
                     } & {
                         [key: string]: unknown;
@@ -4618,11 +4617,11 @@ export interface paths {
                             data: {
                                 id: number;
                                 username: string;
-                                email?: string;
+                                email: null | string;
                                 role: string;
                                 status: string;
                                 credits: number;
-                                webhook_url?: string;
+                                webhook_url: null | string;
                             };
                         };
                     };
@@ -4739,6 +4738,18 @@ export interface paths {
                 };
                 /** @description Default Response */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -6367,6 +6378,7 @@ export interface paths {
                     startDate?: string;
                     endDate?: string;
                     dateRange?: string;
+                    search?: string;
                 };
                 header?: never;
                 path?: never;
@@ -6461,6 +6473,8 @@ export interface paths {
             parameters: {
                 query?: {
                     dateRange?: string;
+                    startDate?: string;
+                    endDate?: string;
                 };
                 header?: never;
                 path?: never;
@@ -6995,6 +7009,7 @@ export interface paths {
                             data: {
                                 totalUsers: number;
                                 activeUsers: number;
+                                newUsers: number;
                                 totalMachines: number;
                                 onlineMachines: number;
                                 totalSessions: number;
@@ -7604,6 +7619,301 @@ export interface paths {
                 };
                 /** @description Default Response */
                 500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/credits/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    page?: number;
+                    limit?: number;
+                    userId?: number;
+                    action?: string;
+                    dateRange?: "all" | "today" | "yesterday" | "week" | "month";
+                    startDate?: string;
+                    endDate?: string;
+                    sort?: "created_at";
+                    order?: "asc" | "desc";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            data: {
+                                items: {
+                                    id: number;
+                                    user_id: number;
+                                    username: null | string;
+                                    action: string;
+                                    amount: number;
+                                    balance_after: number;
+                                    description: null | string;
+                                    created_at: string;
+                                }[];
+                                total: number;
+                                page: number;
+                                limit: number;
+                                totalPages: number;
+                            };
+                            message?: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/me/credits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    limit?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            data: {
+                                items: {
+                                    id: number;
+                                    user_id: number;
+                                    action: string;
+                                    amount: number;
+                                    balance_after: number;
+                                    description: null | string;
+                                    created_at: string;
+                                }[];
+                            };
+                            message?: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/me/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            data: {
+                                total_sessions: number;
+                                total_duration: number;
+                                total_credits_used: number;
+                            };
+                            message?: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/me/api-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            data: {
+                                api_key: null | string;
+                            };
+                            message?: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };

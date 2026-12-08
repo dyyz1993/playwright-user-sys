@@ -1,5 +1,6 @@
 import { db } from '../config/database.js';
 import { UserModel, User } from '../models/user.model.js';
+import { CreditHistoryModel } from '../models/credit-history.model.js';
 import { SessionModel } from '../models/session/index.js';
 import { UserRole, UserStatus, PaginationQuery, PaginatedResponse } from '@shared/types/index.js';
 import { NotFoundError } from '../utils/errors.js';
@@ -32,17 +33,35 @@ export async function createUser(data: CreateUserServiceInput, adminId?: number)
     const hashedPassword = await hashPassword(data.password);
     const apiKey = uuidv4();
 
+    const initialCredits = data.credits || 0;
     const [id] = await trx('users').insert({
       username: data.username,
       password: hashedPassword,
       email: data.email || null,
       role: data.role || UserRole.USER,
       status: UserStatus.ACTIVE,
-      credits: data.credits || 0,
+      credits: initialCredits,
       api_key: apiKey,
       created_at: new Date(),
       updated_at: new Date(),
     });
+
+    if (initialCredits > 0) {
+      await CreditHistoryModel.create(
+        {
+          user_id: id,
+          action: 'recharge',
+          amount: initialCredits,
+          balance_after: initialCredits,
+          description: '创建用户时的初始积分',
+          metadata: {
+            type: 'initial_credits',
+            admin_id: adminId,
+          },
+        },
+        trx
+      );
+    }
 
     if (adminId) {
       await trx('operation_logs').insert({
@@ -51,7 +70,7 @@ export async function createUser(data: CreateUserServiceInput, adminId?: number)
         details: JSON.stringify({
           username: data.username,
           role: data.role || UserRole.USER,
-          credits: data.credits || 0,
+          credits: initialCredits,
         }),
         target_user_id: id,
         created_at: new Date(),
@@ -191,6 +210,25 @@ export async function addCredits(
     const existing = await trx('users').where({ id: userId }).first();
     if (!existing) return null;
 
+    const balanceAfter = Number(existing.credits) + amount;
+
+    // 先插流水、再加余额（同一事务）：任一步失败整笔回滚，杜绝余额加了流水没有
+    await CreditHistoryModel.create(
+      {
+        user_id: userId,
+        action: 'recharge',
+        amount,
+        balance_after: balanceAfter,
+        description: reason || '管理员充值',
+        metadata: {
+          type: 'recharge',
+          admin_id: adminId,
+          reason,
+        },
+      },
+      trx
+    );
+
     await trx('users').where({ id: userId }).increment('credits', amount);
 
     if (adminId) {
@@ -224,28 +262,55 @@ export async function batchRecharge(
   await db.transaction(async (trx) => {
     for (const userId of userIds) {
       try {
-        const existing = await trx('users').where({ id: userId }).first();
-        if (!existing) {
-          failed.push({ userId, error: '用户不存在' });
-          continue;
-        }
+        // 每用户的流水、加余额、操作日志放进独立子事务（savepoint），任一步失败只回滚该用户
+        const outcome = await trx.transaction(async (userTrx) => {
+          const existing = await userTrx('users').where({ id: userId }).first();
+          if (!existing) {
+            return { ok: false as const, error: '用户不存在' };
+          }
 
-        await trx('users').where({ id: userId }).increment('credits', credits);
-        recharged.push(userId);
+          const balanceAfter = Number(existing.credits) + credits;
 
-        if (adminId) {
-          await trx('operation_logs').insert({
-            admin_id: adminId,
-            action: '批量充值',
-            details: JSON.stringify({
+          await CreditHistoryModel.create(
+            {
+              user_id: userId,
+              action: 'recharge',
               amount: credits,
-              reason: reason || '管理员批量分配',
-              username: existing.username,
-            }),
-            target_user_id: userId,
-            created_at: new Date(),
-            updated_at: new Date(),
-          });
+              balance_after: balanceAfter,
+              description: reason || '管理员充值',
+              metadata: {
+                type: 'batch_recharge',
+                admin_id: adminId,
+                reason,
+              },
+            },
+            userTrx
+          );
+
+          await userTrx('users').where({ id: userId }).increment('credits', credits);
+
+          if (adminId) {
+            await userTrx('operation_logs').insert({
+              admin_id: adminId,
+              action: '批量充值',
+              details: JSON.stringify({
+                amount: credits,
+                reason: reason || '管理员批量分配',
+                username: existing.username,
+              }),
+              target_user_id: userId,
+              created_at: new Date(),
+              updated_at: new Date(),
+            });
+          }
+
+          return { ok: true as const };
+        });
+
+        if (outcome.ok) {
+          recharged.push(userId);
+        } else {
+          failed.push({ userId, error: outcome.error });
         }
       } catch (error: unknown) {
         const message = error instanceof Error ? error.message : '充值失败';
@@ -359,9 +424,9 @@ export async function findByApiKey(apiKey: string): Promise<User | null> {
 }
 
 export interface UpdateUserServiceInput {
-  email?: string;
+  email?: string | null;
   password?: string;
   status?: UserStatus;
-  webhook_url?: string;
+  webhook_url?: string | null;
   role?: UserRole;
 }

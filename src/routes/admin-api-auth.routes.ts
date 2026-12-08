@@ -98,42 +98,31 @@ export default async function adminApiAuthRoutes(fastify: FastifyInstance): Prom
     tryCatchWrapper(async (_request: FastifyRequest, reply: FastifyReply) => {
       const { memoryStore } = await import('../services/memory-store.service.js');
 
-      const usersData = await UserService.getUserStats();
+      const [usersData, newUsers, creditsData] = await Promise.all([
+        UserService.getUserStats(),
+        UserService.countNewUsers(7),
+        UserService.getCreditsStats(),
+      ]);
       const totalUsers = usersData.total || 0;
       const activeUsers = usersData.active || 0;
 
-      const machineStats = memoryStore.getMachineStats();
-      const sessionStats = memoryStore.getSessionStats();
-
-      if (machineStats.total === 0 && sessionStats.total === 0) {
-        await memoryStore.loadInitialData();
-      }
-
-      logger.info('开始强制刷新内存数据...');
+      // 保留无条件刷新一次，去掉此前在机器/会话为空时的冗余二次 loadInitialData 调用
       await memoryStore.loadInitialData();
-      logger.info('内存数据刷新完成');
-
-      const allMachines = memoryStore.getAllMachines();
-      logger.info('内存中的机器详细状态:');
-      for (const machine of allMachines) {
-        logger.info(
-          `- 机器 ${machine.machine_id}: 状态=${machine.online ? '在线' : '离线'}, 活跃会话=${machine.active_sessions}`
-        );
-      }
 
       const updatedMachineStats = memoryStore.getMachineStats();
       const updatedSessionStats = memoryStore.getSessionStats();
 
-      logger.info(`当前在线机器数量: ${updatedMachineStats.online}/${updatedMachineStats.total}`);
-      logger.info(`当前活跃会话数量: ${updatedSessionStats.active}/${updatedSessionStats.total}`);
+      logger.info(
+        `仪表盘统计: 在线机器 ${updatedMachineStats.online}/${updatedMachineStats.total}, 活跃会话 ${updatedSessionStats.active}/${updatedSessionStats.total}`
+      );
 
-      const creditsData = await UserService.getCreditsStats();
       const totalCredits = creditsData.total || 0;
       const usedCredits = creditsData.used || 0;
 
       return sendSuccess(reply, {
         totalUsers,
         activeUsers,
+        newUsers,
         totalMachines: updatedMachineStats.total,
         onlineMachines: updatedMachineStats.online,
         totalSessions: updatedSessionStats.total,

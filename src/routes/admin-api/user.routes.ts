@@ -8,6 +8,7 @@ import {
   adminGetUserResponseSchema,
   adminGetUsersResponseSchema,
   userListQuerySchema,
+  adminUpdateUserInputSchema,
   adminUpdateUserRequestSchema,
   adminUpdateUserResponseSchema,
   adminDeleteUserResponseSchema,
@@ -29,6 +30,11 @@ import { createAuthenticate } from './authenticate.js';
 import * as UserService from '../../services/user.service.js';
 import { sendSuccess, sendError, sendCreated, getSafeErrorMessage } from '../../utils/response.js';
 import { tryCatchWrapper } from '../../utils/try-catch-wrapper.js';
+
+function toIsoString(value: Date | string | number | null | undefined): string {
+  if (!value) return '';
+  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}
 
 export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void> {
   const authenticate = createAuthenticate(fastify);
@@ -57,7 +63,7 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
         const user = await UserService.createUser(
           {
             username: body.username,
-            email: body.email || '',
+            email: body.email,
             password: body.password,
             role: body.role,
             credits: body.credits,
@@ -127,7 +133,8 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
           role: user.role,
           status: user.status,
           credits: user.credits,
-          created_at: user.created_at,
+          created_at: toIsoString(user.created_at),
+          has_api_key: Boolean(user.api_key),
         }));
 
         return sendSuccess(reply, {
@@ -177,7 +184,7 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
         credits: user.credits,
         webhook_url: user.webhook_url,
         api_key: user.api_key,
-        created_at: user.created_at,
+        created_at: toIsoString(user.created_at),
       });
     })
   );
@@ -188,7 +195,7 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
       onRequest: [authenticate],
       schema: {
         params: zodToRequestSchema(idParamSchema),
-        body: zodToRequestSchema(adminUpdateUserRequestSchema),
+        body: zodToRequestSchema(adminUpdateUserInputSchema),
         response: {
           200: zodToJsonSchema(adminUpdateUserResponseSchema),
           400: zodToJsonSchema(errorResponseSchema),
@@ -248,6 +255,7 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
           401: zodToJsonSchema(errorResponseSchema),
           403: zodToJsonSchema(errorResponseSchema),
           404: zodToJsonSchema(errorResponseSchema),
+          409: zodToJsonSchema(errorResponseSchema),
         },
         tags: ['admin'],
       },
@@ -271,6 +279,9 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
         }
         if (message.includes('不存在')) {
           return sendError(reply, message, 404);
+        }
+        if (message.includes('活跃会话')) {
+          return sendError(reply, 'user_has_active_sessions', 409);
         }
         return sendError(reply, '删除用户失败: ' + message, 500);
       }

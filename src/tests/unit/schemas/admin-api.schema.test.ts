@@ -232,14 +232,26 @@ describe('分页查询参数', () => {
     expect(operationLogListQuerySchema.safeParse({ page: 'abc' }).success).toBe(false);
   });
 
-  it('统计接口的 dateRange 取值与原路由 schema 一致', () => {
+  it('统计接口的 dateRange 取值与列表一致，支持 yesterday 和起止日期', () => {
     expect(sessionStatsQuerySchema.parse({ dateRange: 'yesterday', startDate: '2026-12-01' })).toEqual({
       dateRange: 'yesterday',
       startDate: '2026-12-01',
     });
     expect(sessionStatsQuerySchema.safeParse({ dateRange: 'year' }).success).toBe(false);
     expect(operationLogStatsQuerySchema.safeParse({ dateRange: 'month' }).success).toBe(true);
-    expect(operationLogStatsQuerySchema.safeParse({ dateRange: 'yesterday' }).success).toBe(false);
+    expect(
+      operationLogStatsQuerySchema.parse({
+        dateRange: 'yesterday',
+        startDate: '2026-12-01',
+        endDate: '2026-12-05',
+      })
+    ).toEqual({
+      dateRange: 'yesterday',
+      startDate: '2026-12-01',
+      endDate: '2026-12-05',
+    });
+    expect(operationLogStatsQuerySchema.safeParse({ dateRange: 'year' }).success).toBe(false);
+    expect(operationLogStatsQuerySchema.safeParse({ startDate: 'bad-date' }).success).toBe(false);
   });
 
   it('存储统计：缺省第 1 页、每页 20 条，排序字段与页面一致', () => {

@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { UserRole } from '@shared/types/index.js';
-import { successResponseSchema, timestampSchema } from './common.schema.js';
+import { paginatedResponseSchema, successResponseSchema, timestampSchema } from './common.schema.js';
 import { enumOf } from './admin.schema.js';
+import { dateStringSchema } from './admin-api.schema.js';
 
 /** 登录请求：约束与 adminLoginRequestSchema 对齐（用户名 1–50、密码非空），文案换成中文 */
 export const consoleLoginBodySchema = z.object({
@@ -86,3 +87,69 @@ export const consoleSessionReleaseResponseSchema = successResponseSchema(
     end_time: timestampSchema.nullable(),
   })
 );
+
+// ---------- 积分明细与「我的」（B-02） ----------
+
+/** GET /api/admin/credits/history 查询参数（路由用：不复用 schema 实例以避免生成失效 $ref） */
+export const creditHistoryQueryInputSchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  userId: z.coerce.number().int().positive().optional(),
+  action: z.string().max(32).optional(),
+  dateRange: z.enum(['all', 'today', 'yesterday', 'week', 'month']).optional(),
+  startDate: z.string().optional(),
+  endDate: z.string().optional(),
+  sort: z.literal('created_at').optional(),
+  order: z.enum(['asc', 'desc']).default('desc'),
+});
+
+/** GET /api/admin/credits/history 查询参数（handler parse 用：校验日期格式） */
+export const creditHistoryQuerySchema = creditHistoryQueryInputSchema.extend({
+  startDate: dateStringSchema.optional(),
+  endDate: dateStringSchema.optional(),
+});
+
+export const creditHistoryItemSchema = z.object({
+  id: z.number(),
+  user_id: z.number(),
+  username: z.string().nullable(),
+  action: z.string(),
+  amount: z.number(),
+  balance_after: z.number(),
+  description: z.string().nullable(),
+  created_at: z.string(),
+});
+
+export const creditHistoryResponseSchema = paginatedResponseSchema(creditHistoryItemSchema);
+
+/** GET /api/users/me/credits 查询参数 */
+export const myCreditsQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(5),
+});
+
+export const myCreditHistoryItemSchema = creditHistoryItemSchema.omit({ username: true });
+
+export const myCreditsResponseSchema = successResponseSchema(
+  z.object({
+    items: z.array(myCreditHistoryItemSchema),
+  })
+);
+
+/** GET /api/users/me/stats 响应 */
+export const myStatsSchema = z.object({
+  total_sessions: z.number(),
+  total_duration: z.number(),
+  total_credits_used: z.number(),
+});
+
+export const myStatsResponseSchema = successResponseSchema(myStatsSchema);
+
+/** GET /api/users/me/api-key 响应 */
+export const myApiKeyResponseSchema = successResponseSchema(
+  z.object({
+    api_key: z.string().nullable(),
+  })
+);
+
+export type CreditHistoryQuery = z.infer<typeof creditHistoryQuerySchema>;
+export type MyCreditsQuery = z.infer<typeof myCreditsQuerySchema>;

@@ -43,6 +43,7 @@ export const adminLoginResponseSchema = z.object({
 export const dashboardStatsSchema = z.object({
   totalUsers: z.number(),
   activeUsers: z.number(),
+  newUsers: z.number(),
   totalMachines: z.number(),
   onlineMachines: z.number(),
   totalSessions: z.number(),
@@ -78,7 +79,7 @@ export const adminCreateUserResponseSchema = z.object({
   data: z.object({
     id: z.number(),
     username: z.string(),
-    email: z.string().optional(),
+    email: z.string().nullable(),
     role: z.string(),
     status: z.string(),
     credits: z.number(),
@@ -92,21 +93,51 @@ export const adminGetUserResponseSchema = z.object({
   data: z.object({
     id: z.number(),
     username: z.string(),
-    email: z.string().optional(),
+    email: z.string().nullable(),
     role: z.string(),
     status: z.string(),
     credits: z.number(),
-    webhook_url: z.string().optional(),
+    webhook_url: z.string().nullable(),
     created_at: z.string().or(z.date()),
   }),
 });
 
-// 管理员更新用户请求模式
-export const adminUpdateUserRequestSchema = z.object({
-  email: z.string().email().optional(),
+// 管理员更新用户时 email / webhook_url 支持传空串清空（与 PUT /api/users/me 同口径），不传则不修改
+const emptyToNull = (val: string) => (val === '' ? null : val);
+
+const adminEmailInputSchema = z.union([z.literal(''), z.string().max(254).email('邮箱格式不正确')]);
+const adminEmailSchema = adminEmailInputSchema.transform(emptyToNull);
+
+const adminWebhookUrlInputSchema = z.union([
+  z.literal(''),
+  z
+    .string()
+    .max(255, 'webhook_url 最长 255 个字符')
+    .url('webhook_url 必须是合法的 URL')
+    .refine((val) => /^https?:\/\//i.test(val), 'webhook_url 必须是 http(s) 地址'),
+]);
+const adminWebhookUrlSchema = adminWebhookUrlInputSchema.transform(emptyToNull);
+
+// 管理员更新用户请求模式（路由用：不带 transform，放行空串与 null 表示清空）
+export const adminUpdateUserInputSchema = z.object({
+  email: adminEmailInputSchema.nullable().optional(),
   role: z.enum([UserRole.ADMIN, UserRole.USER]).optional(),
   status: z.enum([UserStatus.ACTIVE, UserStatus.INACTIVE]).optional(),
-  webhook_url: z.string().url().optional(),
+  webhook_url: adminWebhookUrlInputSchema.nullable().optional(),
+  password: z
+    .string()
+    .min(8)
+    .max(100)
+    .regex(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/, '密码必须至少8个字符，包含大小写字母和数字')
+    .optional(),
+});
+
+// 管理员更新用户请求模式（handler parse 用：空串归一成 null）
+export const adminUpdateUserRequestSchema = z.object({
+  email: adminEmailSchema.nullable().optional(),
+  role: z.enum([UserRole.ADMIN, UserRole.USER]).optional(),
+  status: z.enum([UserStatus.ACTIVE, UserStatus.INACTIVE]).optional(),
+  webhook_url: adminWebhookUrlSchema.nullable().optional(),
   password: z
     .string()
     .min(8)
@@ -122,11 +153,11 @@ export const adminUpdateUserResponseSchema = z.object({
   data: z.object({
     id: z.number(),
     username: z.string(),
-    email: z.string().optional(),
+    email: z.string().nullable(),
     role: z.string(),
     status: z.string(),
     credits: z.number(),
-    webhook_url: z.string().optional(),
+    webhook_url: z.string().nullable(),
   }),
 });
 
@@ -229,8 +260,8 @@ export const userListQuerySchema = z.object({
   status: z.enum(['active', 'inactive']).optional(),
 });
 
-// 用户列表响应模式：items 收紧为处理器实际返回的 7 个字段（05 第 3.3 节），
-// 不再用 z.record(z.unknown())——否则前端按文档生成的类型里整项都是 unknown
+// 用户列表响应模式：items 收紧为处理器实际返回的具名字段（05 第 3.3 节 + B-02 补 has_api_key），
+// 绝不返回 api_key 本身（01 第 11 节）
 const adminUserListItemSchema = z.object({
   id: z.number(),
   username: z.string(),
@@ -240,6 +271,7 @@ const adminUserListItemSchema = z.object({
   status: z.string(),
   credits: z.number(),
   created_at: z.string(),
+  has_api_key: z.boolean(),
 });
 export const adminGetUsersResponseSchema = paginatedResponseSchema(adminUserListItemSchema);
 

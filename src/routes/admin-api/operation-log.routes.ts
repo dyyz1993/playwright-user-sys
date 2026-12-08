@@ -26,6 +26,40 @@ const operationLogItemSchema = z.object({
   updated_at: timestampSchema,
 });
 
+/** 列表与统计共用的日期区间换算：支持 today / yesterday / week / month，显式起止日期覆盖 dateRange */
+function applyOperationLogDateFilters(
+  filters: Record<string, unknown>,
+  query: { dateRange?: string; startDate?: string; endDate?: string }
+): void {
+  if (!query.startDate && !query.endDate && query.dateRange && query.dateRange !== 'all') {
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+    if (query.dateRange === 'today') {
+      filters.startDate = today;
+    } else if (query.dateRange === 'yesterday') {
+      const yesterday = new Date(today);
+      yesterday.setDate(yesterday.getDate() - 1);
+      filters.startDate = yesterday;
+      filters.endDate = yesterday;
+    } else if (query.dateRange === 'week') {
+      const startOfWeek = new Date(today);
+      startOfWeek.setDate(today.getDate() - today.getDay());
+      filters.startDate = startOfWeek;
+    } else if (query.dateRange === 'month') {
+      const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+      filters.startDate = startOfMonth;
+    }
+  }
+
+  if (query.startDate) {
+    filters.startDate = new Date(query.startDate);
+  }
+  if (query.endDate) {
+    filters.endDate = new Date(query.endDate);
+  }
+}
+
 export async function adminApiOperationLogRoutes(fastify: FastifyInstance): Promise<void> {
   const authenticate = createAuthenticate(fastify);
 
@@ -127,34 +161,11 @@ export async function adminApiOperationLogRoutes(fastify: FastifyInstance): Prom
         if (query.action) {
           filters.action = query.action;
         }
-
-        if (query.dateRange && query.dateRange !== 'all') {
-          const now = new Date();
-          const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-
-          if (query.dateRange === 'today') {
-            filters.startDate = today;
-          } else if (query.dateRange === 'yesterday') {
-            const yesterday = new Date(today);
-            yesterday.setDate(yesterday.getDate() - 1);
-            filters.startDate = yesterday;
-            filters.endDate = yesterday;
-          } else if (query.dateRange === 'week') {
-            const startOfWeek = new Date(today);
-            startOfWeek.setDate(today.getDate() - today.getDay());
-            filters.startDate = startOfWeek;
-          } else if (query.dateRange === 'month') {
-            const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-            filters.startDate = startOfMonth;
-          }
+        if (query.search) {
+          filters.search = query.search;
         }
 
-        if (query.startDate) {
-          filters.startDate = new Date(query.startDate);
-        }
-        if (query.endDate) {
-          filters.endDate = new Date(query.endDate);
-        }
+        applyOperationLogDateFilters(filters, query);
 
         const result = await AdminOpLogService.listOperationLogs(page, limit, filters);
 
@@ -196,21 +207,7 @@ export async function adminApiOperationLogRoutes(fastify: FastifyInstance): Prom
       const query = operationLogStatsQuerySchema.parse(request.query);
       const filters: Record<string, unknown> = {};
 
-      if (query.dateRange && query.dateRange !== 'all') {
-        const now = new Date();
-        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-
-        if (query.dateRange === 'today') {
-          filters.startDate = today;
-        } else if (query.dateRange === 'week') {
-          const startOfWeek = new Date(today);
-          startOfWeek.setDate(today.getDate() - today.getDay());
-          filters.startDate = startOfWeek;
-        } else if (query.dateRange === 'month') {
-          const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-          filters.startDate = startOfMonth;
-        }
-      }
+      applyOperationLogDateFilters(filters, query);
 
       const stats = await AdminOpLogService.getOperationLogStats(filters);
 

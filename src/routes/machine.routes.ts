@@ -13,6 +13,7 @@ import {
   markMachineOfflineResponseSchema,
   errorResponseSchema,
   machineIdParamSchema,
+  machineSessionsQueryInputSchema,
   cleanupMachinesRequestSchema,
   deleteMachineRequestSchema,
 } from '../schemas/index.js';
@@ -90,13 +91,14 @@ export default async function machineRoutes(fastify: FastifyInstance): Promise<v
     machineController.getMachineById
   );
 
-  // 获取机器上的所有会话（管理员）
+  // 获取机器上的所有会话（管理员；可选 ?status=active&limit=50 只看最近的进行中会话）
   fastify.get(
     '/:id/sessions',
     {
       onRequest: [fastify.verifyJWT, fastify.verifyAdmin],
       schema: {
         params: zodToRequestSchema(machineIdParamSchema),
+        querystring: zodToRequestSchema(machineSessionsQueryInputSchema),
         response: {
           200: zodToJsonSchema(getMachineSessionsResponseSchema),
           401: zodToJsonSchema(errorResponseSchema),

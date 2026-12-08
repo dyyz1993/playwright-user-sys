@@ -11,7 +11,7 @@ import {
   getSafeErrorMessage,
   logAndSendError,
 } from '../utils/response.js';
-import { PaginationQuery } from '@shared/types/index.js';
+import { PaginationQuery, SessionStatus } from '@shared/types/index.js';
 import {
   registerMachineRequestSchema,
   updateMachineStatusRequestSchema,
@@ -19,6 +19,7 @@ import {
   batchOperationRequestSchema,
   updateMachineInputSchema,
   cleanupMachinesRequestSchema,
+  machineSessionsQuerySchema,
 } from '../schemas/index.js';
 import { toMachineMemoryDTO } from '@shared/mappers/index.js';
 import { IdParamRoute, CleanupOldMachinesBodyRoute } from '@shared/types/routes.js';
@@ -168,10 +169,11 @@ export async function getMachineById(request: FastifyRequest<IdParamRoute>, repl
   }
 }
 
-// 获取机器上的所有会话
+// 获取机器上的所有会话（可选 ?status=active&limit=50：只看最近的进行中会话）
 export async function getMachineSessions(request: FastifyRequest<IdParamRoute>, reply: FastifyReply) {
   try {
     const machineId = request.params.id;
+    const query = machineSessionsQuerySchema.parse(request.query ?? {});
 
     // 导入内存存储服务
     const { memoryStore } = await import('../services/memory-store.service.js');
@@ -188,19 +190,38 @@ export async function getMachineSessions(request: FastifyRequest<IdParamRoute>, 
       }
     }
 
+    const activeOnly = query.status === 'active';
+    const activeStatuses: SessionStatus[] = [SessionStatus.CREATED, SessionStatus.CONNECTED];
+
     // 从内存中获取会话数据
     const allSessions = memoryStore.getAllSessions();
-    const machineSessions = allSessions.filter((session) => session.machine_id === machineId);
+    let machineSessions = allSessions.filter((session) => session.machine_id === machineId);
+    if (activeOnly) {
+      machineSessions = machineSessions.filter((session) => activeStatuses.includes(session.status as SessionStatus));
+    }
+    if (query.limit !== undefined) {
+      // 内存里的会话没有 created_at，按 start_time 倒序取最近的 N 条（建会话时 start_time 和创建时间相同）
+      machineSessions = [...machineSessions]
+        .sort((a, b) => new Date(b.start_time ?? 0).getTime() - new Date(a.start_time ?? 0).getTime())
+        .slice(0, query.limit);
+    }
 
     if (machineSessions.length > 0) {
       // 如果内存中有数据，则使用内存中的数据
       return sendSuccess(reply, machineSessions);
-    } else {
-      // 如果内存中没有数据，则从数据库获取
-      const sessions = await SessionModel.findByMachineId(machineId);
-      return sendSuccess(reply, sessions);
     }
+
+    // 如果内存中没有数据，则从数据库获取（有 status / limit 时按同一条路过滤）
+    const sessions = await SessionModel.findByMachineId(machineId, {
+      status: activeOnly ? activeStatuses : undefined,
+      limit: query.limit,
+    });
+    return sendSuccess(reply, sessions);
   } catch (error: unknown) {
+    if (error instanceof z.ZodError) {
+      const message = error.issues[0]?.message || '无效的查询参数';
+      return sendError(reply, message, 400);
+    }
     return logAndSendError(request, reply, error, '获取机器会话列表失败');
   }
 }

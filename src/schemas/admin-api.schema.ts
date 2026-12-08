@@ -144,6 +144,8 @@ export const sessionListQueryInputSchema = pageQueryInputSchema.extend({
   startDate: z.string().optional(),
   endDate: z.string().optional(),
   dateRange: z.string().optional(),
+  search: z.string().optional(),
+  machineId: z.string().max(128).optional(),
 });
 
 // 会话列表查询参数：sort / order 取值与 session-paginate 模型的白名单一致，status 与页面下拉框一致
@@ -157,6 +159,9 @@ export const sessionListQuerySchema = sessionListQueryInputSchema.extend({
   startDate: dateStringSchema.optional(),
   endDate: dateStringSchema.optional(),
   dateRange: sessionDateRangeSchema.optional(),
+  // 搜索词：会话 ID 前缀匹配，或所属用户的用户名 / 邮箱包含关键字；空串按「不传」处理（路由层归一）
+  search: z.string().trim().max(64, '搜索词不能超过 64 个字符').optional(),
+  machineId: z.string().max(128).optional(),
 });
 
 // 会话统计查询参数（路由用）

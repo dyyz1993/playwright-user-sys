@@ -5,8 +5,16 @@ import { statsMethods } from './session-stats.model.js';
 import { paginateMethods } from './session-paginate.model.js';
 import { activityMethods } from './session-activity.model.js';
 
-export type { Session, CreateSessionInput, UpdateSessionInput, SessionFilterOptions, Knex } from './types.js';
-export { parseSessionOptions, parseSessionRowWithDates } from './types.js';
+export type {
+  Session,
+  CreateSessionInput,
+  UpdateSessionInput,
+  SessionFilterOptions,
+  SessionRelationColumns,
+  SessionListItemWithMachine,
+  Knex,
+} from './types.js';
+export { parseSessionOptions, parseSessionRowWithDates, attachRelationColumns } from './types.js';
 
 class SessionModel {
   static create = crudMethods.create;

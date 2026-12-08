@@ -1,0 +1,254 @@
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
+import { randomUUID } from 'crypto';
+import type { FastifyInstance } from 'fastify';
+import { buildManager } from '../../../manager/app.js';
+import { generateToken } from '../../../utils/auth.js';
+import { db, initDatabase } from '../../../config/database.js';
+import { UserModel } from '../../../models/user.model.js';
+import { UserRole, SessionStatus } from '../../../shared/types/index.js';
+import { hashPassword } from '../../../utils/auth.js';
+
+// graceful-shutdown 全局只能装一次进程信号处理器，它和这里要测的机器会话列表无关
+vi.mock('fastify-graceful-shutdown', () => ({ default: async () => {} }));
+
+// 内存态由本文件控制：memory 路径与 DB 路径分开断言
+const memoryState = vi.hoisted(() => ({
+  machines: new Map<string, unknown>(),
+  sessions: [] as Array<Record<string, unknown>>,
+}));
+
+vi.mock('../../../services/memory-store.service.js', () => ({
+  memoryStore: {
+    getMachine: (id: string) => memoryState.machines.get(id),
+    getAllMachines: () => Array.from(memoryState.machines.values()),
+    getAllSessions: () => memoryState.sessions,
+    getOnlineMachines: () => [],
+    removeMachine: vi.fn(),
+    addSession: vi.fn(),
+    removeSession: vi.fn(),
+    updateSessionStatus: vi.fn(),
+    loadInitialData: vi.fn(),
+  },
+  MemoryStoreService: { getInstance: vi.fn() },
+  default: {
+    getMachine: () => undefined,
+    getAllMachines: () => [],
+    getAllSessions: () => [],
+    getOnlineMachines: () => [],
+  },
+}));
+
+/**
+ * GET /api/machines/:id/sessions 的可选参数（B-04 七处改动之 6）：
+ * ?status=active（= created + connected）与 ?limit（1..100，取最近）。不带参数时行为不变。
+ */
+describe('GET /api/machines/:id/sessions 的 status / limit 参数', () => {
+  let app: FastifyInstance;
+  let adminToken: string;
+
+  const PASSWORD = 'password123';
+  const TS = Date.now();
+  const MACHINE_ID = `b04-msessions-${TS}`;
+  let userId: number;
+  const dbSessionIds: string[] = [];
+
+  async function insertDbSession(status: SessionStatus, minutesAgo: number) {
+    const id = randomUUID();
+    dbSessionIds.push(id);
+    const startTime = new Date(Date.now() - minutesAgo * 60_000);
+    await db('sessions').insert({
+      id,
+      user_id: userId,
+      machine_id: MACHINE_ID,
+      port: 3000,
+      status,
+      options: null,
+      start_time: startTime,
+      created_at: startTime,
+      updated_at: startTime,
+    });
+    return id;
+  }
+
+  async function getSessions(query = '') {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/machines/${MACHINE_ID}/sessions${query}`,
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    if (res.statusCode !== 200) console.log('MSESSIONS PAYLOAD:', res.payload);
+    return res;
+  }
+
+  beforeAll(async () => {
+    app = await buildManager();
+    await initDatabase();
+    await app.ready();
+
+    const admin = await UserModel.create({
+      username: `b04_msessions_admin_${TS}`,
+      password: await hashPassword(PASSWORD),
+      role: UserRole.ADMIN,
+    });
+    adminToken = generateToken({ id: admin!.id, username: admin!.username, role: UserRole.ADMIN });
+
+    const user = await UserModel.create({
+      username: `b04_msessions_user_${TS}`,
+      password: await hashPassword(PASSWORD),
+      role: UserRole.USER,
+    });
+    userId = user!.id;
+
+    await db('machines').insert({
+      id: MACHINE_ID,
+      hostname: 'b04-msessions-machine',
+      ip: '10.246.0.1',
+      instance_count: 0,
+      max_instances: 10,
+      status: 'offline',
+      last_seen: new Date(),
+      created_at: new Date(),
+      updated_at: new Date(),
+    });
+  });
+
+  beforeEach(async () => {
+    memoryState.machines.clear();
+    memoryState.sessions = [];
+    // 各用例都往同一台机器插会话：先清掉上一条用例的，断言「恰好这几条」才成立
+    await db('sessions').where({ machine_id: MACHINE_ID }).del();
+    dbSessionIds.length = 0;
+  });
+
+  afterAll(async () => {
+    await db('sessions').whereIn('id', dbSessionIds).del();
+    await db('machines').where({ id: MACHINE_ID }).del();
+    await db('users').where('username', `like`, `b04_msessions_%`).del();
+    await app.close();
+  });
+
+  it('?status=active&limit=50 只返回最近的进行中会话（DB 路径，按 created_at 倒序）', async () => {
+    const active1 = await insertDbSession(SessionStatus.CONNECTED, 10);
+    const ended = await insertDbSession(SessionStatus.DISCONNECTED, 20);
+    const active2 = await insertDbSession(SessionStatus.CREATED, 30);
+
+    const res = await getSessions('?status=active&limit=50');
+    expect(res.statusCode).toBe(200);
+    const payload = res.json().data as Array<{ id: string; status: string }>;
+    expect(payload.map((item) => item.id)).toEqual([active1, active2]); // 最近在前，ended 被滤掉
+    expect(payload.every((item) => ['created', 'connected'].includes(item.status))).toBe(true);
+    expect(payload.map((item) => item.id)).not.toContain(ended);
+  });
+
+  it('?status=active 不带 limit 时返回全部进行中会话', async () => {
+    const active1 = await insertDbSession(SessionStatus.CONNECTED, 10);
+    await insertDbSession(SessionStatus.ERROR, 15);
+    const active2 = await insertDbSession(SessionStatus.CREATED, 20);
+
+    const res = await getSessions('?status=active');
+    expect(res.statusCode).toBe(200);
+    const payload = res.json().data as Array<{ id: string }>;
+    // connected 和 created 都是进行中；不带 limit 时保持原有行为（不排序）
+    expect(payload.map((item) => item.id).sort()).toEqual([active1, active2].sort());
+    expect(payload.map((item) => item.id)).not.toContain(dbSessionIds[1]);
+  });
+
+  it('limit 只取最近的 N 条（DB 路径）', async () => {
+    const oldest = await insertDbSession(SessionStatus.CONNECTED, 30);
+    await insertDbSession(SessionStatus.CONNECTED, 20);
+    const newest = await insertDbSession(SessionStatus.CREATED, 10);
+
+    const res = await getSessions('?limit=2');
+    expect(res.statusCode).toBe(200);
+    const payload = res.json().data as Array<{ id: string }>;
+    expect(payload.map((item) => item.id)).toEqual([newest, dbSessionIds[1]]);
+    expect(payload.map((item) => item.id)).not.toContain(oldest);
+  });
+
+  it('不带参数时行为不变：返回该机器全部会话', async () => {
+    const s1 = await insertDbSession(SessionStatus.CONNECTED, 10);
+    const s2 = await insertDbSession(SessionStatus.DISCONNECTED, 20);
+    const s3 = await insertDbSession(SessionStatus.ERROR, 30);
+
+    const res = await getSessions();
+    expect(res.statusCode).toBe(200);
+    const payload = res.json().data as Array<{ id: string }>;
+    expect(payload.map((item) => item.id).sort()).toEqual([s1, s2, s3].sort());
+  });
+
+  it('内存路径同样套用参数：按 start_time 倒序取最近 N 条', async () => {
+    memoryState.machines.set(MACHINE_ID, { id: MACHINE_ID, hostname: 'mem', status: 'online' });
+    const memSession = (id: string, status: SessionStatus, minutesAgo: number) => ({
+      id,
+      user_id: userId,
+      machine_id: MACHINE_ID,
+      port: 3000,
+      status,
+      options: null,
+      start_time: new Date(Date.now() - minutesAgo * 60_000),
+      end_time: null,
+      disconnected_at: null,
+      duration: 0,
+      credits_used: 0,
+      screenshot_url: null,
+      last_activity: null,
+      error_message: null,
+      created_at: new Date(),
+      updated_at: new Date(),
+    });
+    memoryState.sessions = [
+      memSession('mem-old', SessionStatus.CONNECTED, 30),
+      memSession('mem-ended', SessionStatus.DISCONNECTED, 20),
+      memSession('mem-new', SessionStatus.CREATED, 5),
+    ];
+
+    const res = await getSessions('?status=active&limit=1');
+    expect(res.statusCode).toBe(200);
+    const payload = res.json().data as Array<{ id: string }>;
+    expect(payload.map((item) => item.id)).toEqual(['mem-new']);
+  });
+
+  it('入参不合法：status 只认 active；limit 越界 → 400', async () => {
+    const badStatus = await getSessions('?status=ended');
+    expect(badStatus.statusCode).toBe(400);
+
+    const zeroLimit = await getSessions('?limit=0');
+    expect(zeroLimit.statusCode).toBe(400);
+
+    const overLimit = await getSessions('?limit=101');
+    expect(overLimit.statusCode).toBe(400);
+
+    const notNumber = await getSessions('?limit=abc');
+    expect(notNumber.statusCode).toBe(400);
+  });
+
+  it('机器不存在 → 404', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/machines/b04-no-such-machine/sessions`,
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(res.statusCode).toBe(404);
+  });
+
+  it('非管理员 → 403；未登录 → 401', async () => {
+    const user = await UserModel.create({
+      username: `b04_msessions_plain_${TS}`,
+      password: await hashPassword(PASSWORD),
+      role: UserRole.USER,
+    });
+    const userToken = generateToken({ id: user!.id, username: user!.username, role: UserRole.USER });
+
+    const forbidden = await app.inject({
+      method: 'GET',
+      url: `/api/machines/${MACHINE_ID}/sessions`,
+      headers: { authorization: `Bearer ${userToken}` },
+    });
+    expect(forbidden.statusCode).toBe(403);
+
+    const unauthorized = await app.inject({ method: 'GET', url: `/api/machines/${MACHINE_ID}/sessions` });
+    expect(unauthorized.statusCode).toBe(401);
+
+    await db('users').where({ id: user!.id }).del();
+  });
+});

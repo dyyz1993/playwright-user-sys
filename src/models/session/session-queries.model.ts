@@ -75,7 +75,10 @@ export const queryMethods = {
     }
   },
 
-  async findByMachineId(machineId: string, options: { status?: SessionStatus[] } = {}): Promise<Session[]> {
+  async findByMachineId(
+    machineId: string,
+    options: { status?: SessionStatus[]; limit?: number } = {}
+  ): Promise<Session[]> {
     try {
       logger.info(`开始查询机器 ${machineId} 上的会话`);
 
@@ -83,6 +86,11 @@ export const queryMethods = {
 
       if (options.status && options.status.length > 0) {
         query = query.whereIn('status', options.status);
+      }
+
+      // 机器抽屉的「最近的进行中会话」用：按 created_at 倒序取最近的 N 条。不带 limit 时保持原有行为（不排序）
+      if (options.limit !== undefined) {
+        query = query.orderBy('created_at', 'desc').limit(options.limit);
       }
 
       const sessions = await query;

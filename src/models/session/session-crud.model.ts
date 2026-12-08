@@ -2,7 +2,8 @@ import { db } from '../../config/database.js';
 import { v4 as uuidv4 } from 'uuid';
 import { SessionStatus } from '@shared/types/index.js';
 import { logger } from '@shared/utils/logger.js';
-import type { Session, CreateSessionInput, UpdateSessionInput, Knex } from './types.js';
+import type { Session, SessionListItemWithMachine, CreateSessionInput, UpdateSessionInput, Knex } from './types.js';
+import { attachRelationColumns } from './types.js';
 
 export const crudMethods = {
   async create(data: CreateSessionInput): Promise<Session | null> {
@@ -112,16 +113,17 @@ export const crudMethods = {
     return this.findById(id);
   },
 
-  async getDetailById(id: string): Promise<
-    | (Session & {
-        username: string;
-        machine_name?: string;
-      })
-    | null
-  > {
+  async getDetailById(id: string): Promise<SessionListItemWithMachine | null> {
     try {
+      // 与列表接口（paginateSorted）用同一段 select：username + 机器三列，保证详情和列表口径一致
       const session = await db('sessions')
-        .select('sessions.*', 'users.username', 'machines.hostname as machine_name')
+        .select(
+          'sessions.*',
+          'users.username',
+          'machines.hostname as machine_name',
+          'machines.ip as machine_ip',
+          'machines.proxy_port as machine_proxy_port'
+        )
         .leftJoin('users', 'sessions.user_id', 'users.id')
         .leftJoin('machines', 'sessions.machine_id', 'machines.id')
         .where('sessions.id', id)
@@ -129,24 +131,8 @@ export const crudMethods = {
 
       if (!session) return null;
 
-      let parsedOptions = null;
-      if (session.options) {
-        try {
-          if (typeof session.options === 'string') {
-            parsedOptions = JSON.parse(session.options);
-          } else {
-            parsedOptions = session.options;
-          }
-        } catch (error: unknown) {
-          logger.error(`解析会话选项失败 (ID: ${id}):`, error);
-          parsedOptions = null;
-        }
-      }
-
-      return {
-        ...session,
-        options: parsedOptions,
-      };
+      // attachRelationColumns 内部会解析 options（parseSessionOptions 的同一套逻辑）并补齐关联列
+      return attachRelationColumns(session);
     } catch (error: unknown) {
       logger.error('获取会话详情失败:', error);
       return null;

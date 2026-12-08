@@ -39,22 +39,32 @@ function buildApp(): Promise<FastifyInstance> {
   });
 }
 
-describe('admin-machine-api routes - params.id validation', () => {
+const UUID_ID = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
+
+function detailFixture(id: string) {
+  return {
+    id,
+    hostname: 'test',
+    ip: '192.168.1.1',
+    grpcPort: 50051,
+    proxyPort: 8080,
+    instanceCount: 0,
+    maxInstances: 10,
+    status: 'online',
+    lastSeen: null,
+    activeSessions: 0,
+    healthStatus: 'healthy',
+  };
+}
+
+describe('admin-machine-api routes - params.id 放开为字符串 ID', () => {
   let app: FastifyInstance;
 
   beforeEach(async () => {
     vi.clearAllMocks();
     mockAuth.behavior = 'pass';
     mockGetMachineDetail.mockResolvedValue(null);
-    mockUpdateMachineConfig.mockResolvedValue({
-      id: '1',
-      hostname: 'test',
-      ip: '192.168.1.1',
-      grpcPort: 50051,
-      proxyPort: 8080,
-      maxInstances: 10,
-      status: 'offline',
-    });
+    mockUpdateMachineConfig.mockResolvedValue(detailFixture('1'));
     mockHealthCheckMachine.mockResolvedValue({
       machineId: '1',
       status: 'healthy',
@@ -64,74 +74,88 @@ describe('admin-machine-api routes - params.id validation', () => {
     app = await buildApp();
   });
 
-  it('GET /api/admin/machines/:id should reject non-numeric id', async () => {
-    const res = await app.inject({
-      method: 'GET',
-      url: '/api/admin/machines/abc',
-    });
-    expect(res.statusCode).toBe(400);
+  it('GET /api/admin/machines/:id 接受字符串 ID（machine-1），查不到回 404', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/admin/machines/machine-1' });
+    expect(res.statusCode).toBe(404);
+    expect(mockGetMachineDetail).toHaveBeenCalledWith('machine-1');
     const payload = res.json();
     expect(payload.success).toBe(false);
+    expect(payload.error).toBe('机器不存在');
   });
 
-  it('GET /api/admin/machines/:id should reject negative id', async () => {
-    const res = await app.inject({
-      method: 'GET',
-      url: '/api/admin/machines/-1',
-    });
-    expect(res.statusCode).toBe(400);
-    const payload = res.json();
-    expect(payload.success).toBe(false);
-  });
+  it('GET /api/admin/machines/:id 接受 UUID 形式的 ID', async () => {
+    mockGetMachineDetail.mockResolvedValue(detailFixture(UUID_ID));
 
-  it('GET /api/admin/machines/:id should reject zero id', async () => {
-    const res = await app.inject({
-      method: 'GET',
-      url: '/api/admin/machines/0',
-    });
-    expect(res.statusCode).toBe(400);
-    const payload = res.json();
-    expect(payload.success).toBe(false);
-  });
-
-  it('GET /api/admin/machines/:id should accept valid numeric id', async () => {
-    mockGetMachineDetail.mockResolvedValue({
-      id: '1',
-      hostname: 'test',
-      ip: '192.168.1.1',
-      grpcPort: 50051,
-      proxyPort: 8080,
-      instanceCount: 0,
-      maxInstances: 10,
-      status: 'offline',
-      lastSeen: null,
-      activeSessions: 0,
-    });
-    const res = await app.inject({
-      method: 'GET',
-      url: '/api/admin/machines/1',
-    });
+    const res = await app.inject({ method: 'GET', url: `/api/admin/machines/${UUID_ID}` });
     expect(res.statusCode).toBe(200);
+    expect(mockGetMachineDetail).toHaveBeenCalledWith(UUID_ID);
+    expect(res.json().data.id).toBe(UUID_ID);
   });
 
-  it('PUT /api/admin/machines/:id should reject non-numeric id', async () => {
+  it('GET /api/admin/machines/:id 接受纯数字 ID（原有行为保持）', async () => {
+    mockGetMachineDetail.mockResolvedValue(detailFixture('1'));
+
+    const res = await app.inject({ method: 'GET', url: '/api/admin/machines/1' });
+    expect(res.statusCode).toBe(200);
+    expect(mockGetMachineDetail).toHaveBeenCalledWith('1');
+  });
+
+  it('GET /api/admin/machines/:id 拒绝空格等非法字符（400，不查库）', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/admin/machines/machine%201' });
+    expect(res.statusCode).toBe(400);
+    expect(mockGetMachineDetail).not.toHaveBeenCalled();
+  });
+
+  it('GET /api/admin/machines/:id 拒绝超过 64 位的 ID（400）', async () => {
+    const res = await app.inject({ method: 'GET', url: `/api/admin/machines/${'a'.repeat(65)}` });
+    expect(res.statusCode).toBe(400);
+    expect(mockGetMachineDetail).not.toHaveBeenCalled();
+  });
+
+  it('PUT /api/admin/machines/:id 接受字符串 ID（machine-1）', async () => {
     const res = await app.inject({
       method: 'PUT',
-      url: '/api/admin/machines/abc',
+      url: '/api/admin/machines/machine-1',
+      payload: { hostname: 'test' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(mockUpdateMachineConfig).toHaveBeenCalledWith('machine-1', { hostname: 'test' }, 1);
+  });
+
+  it('PUT /api/admin/machines/:id 仍然拒绝非法字符（空格 → 400）', async () => {
+    const res = await app.inject({
+      method: 'PUT',
+      url: '/api/admin/machines/machine%201',
       payload: { hostname: 'test' },
     });
     expect(res.statusCode).toBe(400);
-    const payload = res.json();
-    expect(payload.success).toBe(false);
+    expect(mockUpdateMachineConfig).not.toHaveBeenCalled();
   });
 
-  it('POST /api/admin/machines/:id/health-check should reject non-numeric id', async () => {
-    const res = await app.inject({
-      method: 'POST',
-      url: '/api/admin/machines/abc/health-check',
-    });
+  it('POST /api/admin/machines/:id/health-check 接受字符串 ID（machine-1）', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/admin/machines/machine-1/health-check' });
+    expect(res.statusCode).toBe(200);
+    expect(mockHealthCheckMachine).toHaveBeenCalledWith('machine-1');
+  });
+
+  it('POST /api/admin/machines/:id/health-check 仍然拒绝非法字符（空格 → 400）', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/admin/machines/machine%201/health-check' });
     expect(res.statusCode).toBe(400);
-    const payload = res.json();
-    expect(payload.success).toBe(false);
+    expect(mockHealthCheckMachine).not.toHaveBeenCalled();
+  });
+
+  it('machineIdParamSchema 拒绝空串', async () => {
+    const { machineIdParamSchema } = await import('../../../../schemas/index.js');
+    const result = machineIdParamSchema.safeParse({ id: '' });
+    expect(result.success).toBe(false);
+  });
+});
+
+describe('admin-machine-api routes - auth enforcement', () => {
+  it('GET /api/admin/machines/:id 未登录回 401', async () => {
+    mockAuth.behavior = 'reject';
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: '/api/admin/machines/machine-1' });
+    expect(res.statusCode).toBe(401);
   });
 });

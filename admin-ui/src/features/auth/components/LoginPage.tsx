@@ -183,7 +183,7 @@ export default function LoginPage() {
         </Card>
       )}
 
-      <p data-testid="login-footer" className="mt-4 text-center text-xs text-muted-foreground">
+      <p data-testid="login-footer" className="mt-4 text-center text-xs text-neutral-text">
         © {currentYear} Playwright 用户管理系统. 保留所有权利.
       </p>
     </div>

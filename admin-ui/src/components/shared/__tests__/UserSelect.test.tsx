@@ -45,4 +45,48 @@ describe('UserSelect', () => {
     expect(screen.getByTestId('credits-user-select')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText('charlie')).toBeInTheDocument());
   });
+
+  it('exposes non-empty combobox aria-label containing visible text across states', async () => {
+    let resolveLookup: ((user: { id: number; username: string; credits: number } | null) => void) | undefined;
+    const onLookup = vi.fn().mockImplementation(
+      () =>
+        new Promise<{ id: number; username: string; credits: number } | null>((resolve) => {
+          resolveLookup = resolve;
+        })
+    );
+
+    const { rerender } = renderWithApp(
+      <UserSelect
+        value={null}
+        onChange={vi.fn()}
+        placeholder="请选择目标用户"
+        onSearch={vi.fn().mockResolvedValue([])}
+        onLookup={onLookup}
+      />
+    );
+
+    const emptyTrigger = screen.getByRole('combobox');
+    expect(emptyTrigger).toHaveAttribute('aria-label', '选择用户：请选择目标用户');
+    expect(emptyTrigger.textContent).toContain('请选择目标用户');
+
+    rerender(
+      <UserSelect
+        value={9}
+        onChange={vi.fn()}
+        placeholder="请选择目标用户"
+        onSearch={vi.fn().mockResolvedValue([])}
+        onLookup={onLookup}
+      />
+    );
+    const pendingTrigger = screen.getByRole('combobox');
+    expect(pendingTrigger).toHaveAttribute('aria-label', '选择用户：用户 #9');
+    expect(pendingTrigger.textContent).toContain('用户 #9');
+
+    resolveLookup?.({ id: 9, username: 'charlie', credits: 300 });
+    await waitFor(() => {
+      const resolvedTrigger = screen.getByRole('combobox');
+      expect(resolvedTrigger).toHaveAttribute('aria-label', '选择用户：charlie');
+      expect(resolvedTrigger.textContent).toContain('charlie');
+    });
+  });
 });

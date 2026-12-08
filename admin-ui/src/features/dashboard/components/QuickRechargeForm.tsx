@@ -100,6 +100,7 @@ export function QuickRechargeForm({
                       size="xs"
                       data-testid={`quick-recharge-preset-${preset}`}
                       disabled={inputsDisabled}
+                      onMouseDown={(event) => event.preventDefault()}
                       onClick={() => onPresetClick(preset)}
                     >
                       {preset}

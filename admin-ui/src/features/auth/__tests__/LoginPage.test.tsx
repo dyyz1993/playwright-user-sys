@@ -44,6 +44,8 @@ describe('LoginPage', () => {
     const year = new Date().getFullYear();
     expect(footer).toHaveTextContent(`© ${year} Playwright 用户管理系统. 保留所有权利.`);
     expect(footer.tagName).toBe('P');
+    expect(footer.className).toContain('text-neutral-text');
+    expect(footer.className).not.toContain('text-muted-foreground');
   });
 
   it('renders login-skeleton and footer while checking auth state', () => {

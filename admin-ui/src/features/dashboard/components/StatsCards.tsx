@@ -127,7 +127,7 @@ export function StatsCards({ data, isPending, isRefetching = false, error, onRet
         footer={
           hasCreditQuota ? (
             <div className="flex items-center gap-2 pt-1">
-              <Progress value={clampedCreditPercent} className="h-1.5 flex-1" />
+              <Progress value={clampedCreditPercent} aria-label="积分使用率" className="h-1.5 flex-1" />
               <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
                 {`${creditPercent}%`}
               </span>

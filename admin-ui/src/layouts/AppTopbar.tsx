@@ -45,13 +45,16 @@ export function AppTopbar({ title, onOpenMobileMenu, onOpenCommandPalette }: App
           variant="outline"
           size="sm"
           onClick={onOpenCommandPalette}
-          aria-label="打开命令面板"
+          aria-label="搜索，打开命令面板"
           data-testid="topbar-command-trigger"
           className="h-8 gap-2 px-2.5 text-muted-foreground"
         >
           <Search aria-hidden className="h-4 w-4" />
           <span className="hidden sm:inline">搜索</span>
-          <kbd className="hidden rounded border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground sm:inline">
+          <kbd
+            aria-hidden="true"
+            className="hidden rounded border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-neutral-text sm:inline"
+          >
             ⌘K
           </kbd>
         </Button>

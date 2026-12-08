@@ -9,7 +9,7 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          'bg-[color-mix(in_srgb,var(--primary)_82%,var(--white))] text-[var(--white)] hover:bg-[color-mix(in_srgb,var(--primary)_74%,var(--white))]',
+          'bg-primary text-[var(--white)] hover:bg-[color-mix(in_srgb,var(--primary)_90%,var(--black))] dark:bg-[color-mix(in_srgb,var(--primary)_74%,var(--black))] dark:hover:bg-[color-mix(in_srgb,var(--primary)_82%,var(--black))]',
         destructive:
           'bg-[color-mix(in_srgb,var(--destructive)_72%,var(--black))] text-white hover:bg-[color-mix(in_srgb,var(--destructive)_76%,var(--black))] focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40',
         outline:

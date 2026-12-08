@@ -45,6 +45,7 @@ describe('StatsCards', () => {
     expect(creditsCard).toHaveTextContent('总积分 120,000');
     expect(creditsCard).toHaveTextContent('16%');
     expect(creditsCard.querySelector('[data-slot="progress"]')).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: '积分使用率' })).toBeInTheDocument();
   });
 
   it('在线机器比例按四舍五入显示（3 / 5 → 60%，2 / 4 → 50%）', () => {

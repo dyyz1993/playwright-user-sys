@@ -124,6 +124,7 @@ export function RechargeDialog({ open, onOpenChange, user, onDone }: RechargeDia
                             className="h-7 px-2 text-xs tabular-nums"
                             data-testid={`recharge-preset-${preset}`}
                             disabled={rechargeMutation.isPending}
+                            onMouseDown={(event) => event.preventDefault()}
                             onClick={() => {
                               form.setValue('amount', String(preset), { shouldDirty: true, shouldValidate: true });
                               form.setFocus('amount');

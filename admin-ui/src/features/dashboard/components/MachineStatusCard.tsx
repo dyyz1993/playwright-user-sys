@@ -37,7 +37,7 @@ function MetricRow({ label, value, offline }: { label: string; value: number; of
         <span className="ml-auto text-muted-foreground">—</span>
       ) : (
         <>
-          <Progress value={clamped} className="h-1.5 flex-1" />
+          <Progress value={clamped} aria-label={`${label} 使用率`} className="h-1.5 flex-1" />
           <span
             className={cn(
               'w-9 shrink-0 text-right tabular-nums',

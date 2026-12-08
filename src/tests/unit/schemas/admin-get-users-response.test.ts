@@ -2,8 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { adminGetUsersResponseSchema } from '../../../schemas/admin.schema.js';
 import { zodToJsonSchema } from '../../../utils/json-schema.js';
 
-/** GET /api/admin/users 响应 items 每项实际返回的 7 个字段（05 第 3.3 节），按字母序排好 */
-const ITEM_FIELDS = ['created_at', 'credits', 'email', 'id', 'role', 'status', 'username'];
+/** GET /api/admin/users 响应 items 每项实际返回的 8 个字段（05 第 3.3 节 + B-02 补 has_api_key），按字母序排好 */
+const ITEM_FIELDS = ['created_at', 'credits', 'email', 'has_api_key', 'id', 'role', 'status', 'username'];
 
 /** 构造一个列表响应；api_key 是处理器不会返回的字段，用来证明 schema 不再放行任意字段 */
 function listPayload(overrides: { createdAt?: unknown }) {
@@ -19,6 +19,7 @@ function listPayload(overrides: { createdAt?: unknown }) {
           status: 'active',
           credits: 100,
           created_at: overrides.createdAt ?? '2026-12-08T00:00:00.000Z',
+          has_api_key: true,
           api_key: 'sk-should-not-be-in-list-response',
         },
       ],
@@ -32,11 +33,11 @@ function listPayload(overrides: { createdAt?: unknown }) {
 
 /**
  * 旧实现是 items: z.array(z.record(z.unknown()))——接口文档里整项都是 unknown，
- * 前端按文档生成的类型完全不可用。收紧成 7 个具名字段后（05 第 3.3 节）：
+ * 前端按文档生成的类型完全不可用。收紧成 8 个具名字段后（05 第 3.3 节 + B-02 补 has_api_key）：
  * 生成的 JSON schema 是 additionalProperties: false 的具名 object，解析时剥掉多余字段。
  */
 describe('adminGetUsersResponseSchema 收紧', () => {
-  it('items 的 JSON schema 是 7 个具名字段的 object，不再是 additionalProperties 通配', () => {
+  it('items 的 JSON schema 是 8 个具名字段的 object，不再是 additionalProperties 通配', () => {
     const jsonSchema = zodToJsonSchema(adminGetUsersResponseSchema) as {
       properties: {
         data: {
@@ -50,7 +51,7 @@ describe('adminGetUsersResponseSchema 收紧', () => {
     expect(Object.keys(itemSchema.properties).sort()).toEqual(ITEM_FIELDS);
   });
 
-  it('解析时剥掉多余字段（如 api_key），只留 7 个字段', () => {
+  it('解析时剥掉多余字段（如 api_key），只留 8 个字段', () => {
     const parsed = adminGetUsersResponseSchema.parse(listPayload({}));
 
     expect(Object.keys(parsed.data.items[0]).sort()).toEqual(ITEM_FIELDS);

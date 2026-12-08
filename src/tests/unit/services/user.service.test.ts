@@ -83,12 +83,17 @@ describe('UserService', () => {
     const logsChain = {
       insert: vi.fn().mockResolvedValue([1]),
     };
+    const creditHistoryChain = {
+      insert: vi.fn().mockResolvedValue([1]),
+    };
     const trx = vi.fn().mockImplementation((table: string) => {
       if (table === 'users') return usersChain;
       if (table === 'operation_logs') return logsChain;
+      if (table === 'credit_history') return creditHistoryChain;
       return { where: vi.fn().mockReturnThis(), first: vi.fn().mockResolvedValue(null) };
     });
-    return Object.assign(trx, { usersChain, logsChain });
+    const transaction = vi.fn().mockImplementation(async (fn: (_subTrx: unknown) => Promise<unknown>) => fn(trx));
+    return Object.assign(trx, { usersChain, logsChain, creditHistoryChain, transaction });
   }
 
   beforeEach(async () => {

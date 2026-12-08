@@ -82,8 +82,8 @@ const optionalPositiveInt = (field: string) =>
 /** 日期范围快捷选项：与 sessions.ejs / logs.ejs 下拉框的 option value 一致 */
 const sessionDateRangeSchema = enumOf(['all', 'today', 'yesterday', 'week', 'month'], '无效的日期范围');
 
-/** 操作日志统计的日期范围：原路由 schema 就不区分"昨天"，保持不变 */
-const logStatsDateRangeSchema = enumOf(['all', 'today', 'week', 'month'], '无效的日期范围');
+/** 操作日志统计的日期范围：B-02 起与列表一致，支持 yesterday */
+const logStatsDateRangeSchema = enumOf(['all', 'today', 'yesterday', 'week', 'month'], '无效的日期范围');
 
 export const SESSION_SORT_FIELDS = ['created_at', 'duration', 'credits_used', 'updated_at', 'start_time'] as const;
 
@@ -201,6 +201,7 @@ export const operationLogListQueryInputSchema = pageQueryInputSchema.extend({
   startDate: z.string().optional(),
   endDate: z.string().optional(),
   dateRange: z.string().optional(),
+  search: z.string().optional(),
 });
 
 // 操作日志列表查询参数：page 夹到 ≥1，limit 夹到 1..100（沿用原来的夹紧规则）
@@ -211,16 +212,22 @@ export const operationLogListQuerySchema = operationLogListQueryInputSchema.exte
   startDate: dateStringSchema.optional(),
   endDate: dateStringSchema.optional(),
   dateRange: sessionDateRangeSchema.optional(),
+  // 搜索词：匹配管理员用户名、目标用户名、详情文本；空串按「不传」处理（路由层归一）
+  search: z.string().trim().max(64, '搜索词不能超过 64 个字符').optional(),
 });
 
 // 操作日志统计查询参数（路由用）
 export const operationLogStatsQueryInputSchema = z.object({
   dateRange: z.string().optional(),
+  startDate: z.string().optional(),
+  endDate: z.string().optional(),
 });
 
-// 操作日志统计查询参数：取值沿用原路由 schema（统计不区分"昨天"）
+// 操作日志统计查询参数：B-02 起支持 yesterday 与起止日期，与列表同口径
 export const operationLogStatsQuerySchema = operationLogStatsQueryInputSchema.extend({
   dateRange: logStatsDateRangeSchema.optional(),
+  startDate: dateStringSchema.optional(),
+  endDate: dateStringSchema.optional(),
 });
 
 export type UserLogsQuery = z.infer<typeof userLogsQuerySchema>;

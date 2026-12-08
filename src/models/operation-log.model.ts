@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { Knex } from 'knex';
 import { logger } from '@shared/utils/logger.js';
 import { db } from '../config/database.js';
 import { PaginationQuery, PaginatedResponse } from '@shared/types/index.js';
@@ -222,50 +223,57 @@ export class OperationLogModel {
       action?: string;
       startDate?: Date;
       endDate?: Date;
+      search?: string;
     }
   ): Promise<PaginatedResponse<OperationLog & { username?: string; role?: string }>> {
     try {
       const offset = (page - 1) * limit;
 
-      // 构建基础查询条件
-      let baseQuery = db('operation_logs');
+      // 列表与计数共用同一份筛选条件，确保 total 与分页数据完全一致
+      const applyFilters = (query: Knex.QueryBuilder): void => {
+        if (filters?.action) {
+          query.where('operation_logs.action', filters.action);
+        }
 
-      // 应用筛选条件
-      if (filters?.action) {
-        baseQuery = baseQuery.where('action', filters.action);
-      }
+        if (filters?.startDate) {
+          query.where('operation_logs.created_at', '>=', filters.startDate);
+        }
 
-      if (filters?.startDate) {
-        baseQuery = baseQuery.where('created_at', '>=', filters.startDate);
-      }
+        if (filters?.endDate) {
+          const endDate = new Date(filters.endDate);
+          endDate.setHours(23, 59, 59, 999);
+          query.where('operation_logs.created_at', '<=', endDate);
+        }
 
-      if (filters?.endDate) {
-        const endDate = new Date(filters.endDate);
-        endDate.setHours(23, 59, 59, 999);
-        baseQuery = baseQuery.where('created_at', '<=', endDate);
-      }
+        if (filters?.search) {
+          const kw = `%${filters.search.toLowerCase()}%`;
+          const isMySQL = db.client?.config?.client === 'mysql2';
+          const detailsExpr = isMySQL
+            ? 'LOWER(CAST(operation_logs.details AS CHAR)) LIKE ?'
+            : 'LOWER(CAST(operation_logs.details AS TEXT)) LIKE ?';
+          query.andWhere((b) => {
+            b.whereRaw('LOWER(users.username) LIKE ?', [kw])
+              .orWhereRaw('LOWER(tu.username) LIKE ?', [kw])
+              .orWhereRaw(detailsExpr, [kw]);
+          });
+        }
+      };
 
-      // 先获取总数
-      const totalResult = await baseQuery.clone().count('id as count').first();
+      // 先获取总数（leftJoin 1:1 不会放大行数，且保留 target_user_id 为 null 的记录）
+      const totalResult = await db('operation_logs')
+        .leftJoin('users', 'operation_logs.admin_id', 'users.id')
+        .leftJoin('users as tu', 'operation_logs.target_user_id', 'tu.id')
+        .modify(applyFilters)
+        .count('operation_logs.id as count')
+        .first();
       const total = totalResult ? Number(totalResult.count) : 0;
 
       // 再获取分页数据（带 join）
       const logs = await db('operation_logs')
         .select('operation_logs.*', 'users.username', 'users.role')
         .leftJoin('users', 'operation_logs.admin_id', 'users.id')
-        .modify((query) => {
-          if (filters?.action) {
-            query.where('operation_logs.action', filters.action);
-          }
-          if (filters?.startDate) {
-            query.where('operation_logs.created_at', '>=', filters.startDate);
-          }
-          if (filters?.endDate) {
-            const endDate = new Date(filters.endDate);
-            endDate.setHours(23, 59, 59, 999);
-            query.where('operation_logs.created_at', '<=', endDate);
-          }
-        })
+        .leftJoin('users as tu', 'operation_logs.target_user_id', 'tu.id')
+        .modify(applyFilters)
         .orderBy('operation_logs.created_at', 'desc')
         .limit(limit)
         .offset(offset);

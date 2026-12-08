@@ -266,7 +266,7 @@ describe('管理后台 JSON API 的 Zod 校验（带生产同款 Ajv 配置 + �
       const result = await inject(app, 'POST', '/api/admin/users', { username: 'newuser', password: 'Test1234' });
       expect(result.statusCode).toBe(201);
       expect(UserService.createUser).toHaveBeenCalledWith(
-        { username: 'newuser', email: '', password: 'Test1234', role: undefined, credits: undefined },
+        { username: 'newuser', email: undefined, password: 'Test1234', role: undefined, credits: undefined },
         1
       );
     });
@@ -626,13 +626,20 @@ describe('管理后台 JSON API 的 Zod 校验（带生产同款 Ajv 配置 + �
       expect(AdminOpLogService.listOperationLogs).toHaveBeenLastCalledWith(1, 100, {});
     });
 
-    it('GET /api/admin/operation-logs/stats 的 dateRange 非法回 400', async () => {
-      expect400(await inject(app, 'GET', '/api/admin/operation-logs/stats?dateRange=yesterday'), '无效的日期范围');
+    it('GET /api/admin/operation-logs/stats 的 dateRange 非法回 400，支持 yesterday 与起止日期', async () => {
+      expect400(await inject(app, 'GET', '/api/admin/operation-logs/stats?dateRange=year'), '无效的日期范围');
+      expect400(await inject(app, 'GET', '/api/admin/operation-logs/stats?startDate=banana'), '日期格式无效');
       expect(AdminOpLogService.getOperationLogStats).not.toHaveBeenCalled();
+
+      const yesterday = await inject(app, 'GET', '/api/admin/operation-logs/stats?dateRange=yesterday');
+      expect(yesterday.statusCode).toBe(200);
+      expect(AdminOpLogService.getOperationLogStats).toHaveBeenLastCalledWith(
+        expect.objectContaining({ startDate: expect.any(Date), endDate: expect.any(Date) })
+      );
 
       const ok = await inject(app, 'GET', '/api/admin/operation-logs/stats?dateRange=month');
       expect(ok.statusCode).toBe(200);
-      expect(AdminOpLogService.getOperationLogStats).toHaveBeenCalledWith(
+      expect(AdminOpLogService.getOperationLogStats).toHaveBeenLastCalledWith(
         expect.objectContaining({ startDate: expect.any(Date) })
       );
     });

@@ -25,12 +25,16 @@ export default fp(async function (fastify: FastifyInstance) {
           description: 'HTTPS Server',
         },
       ],
+      // 与路由实际使用的 tags 对齐，另加 console 给新后台接口用（07 第 3 节）
       tags: [
-        { name: 'auth', description: '认证相关接口' },
-        { name: 'admin', description: '管理员相关接口' },
-        { name: 'user', description: '用户相关接口' },
-        { name: 'instance', description: '实例相关接口' },
-        { name: 'session', description: '会话相关接口' },
+        { name: 'auth', description: '认证与登录态' },
+        { name: 'console', description: '管理后台专用接口' },
+        { name: 'admin', description: '管理员接口' },
+        { name: 'users', description: '用户接口（SDK / API Key）' },
+        { name: 'sessions', description: '会话接口（SDK / API Key）' },
+        { name: 'machines', description: '机器接口' },
+        { name: 'storage', description: '存储管理接口' },
+        { name: 'files', description: '文件接口' },
       ],
       components: {
         securitySchemes: {

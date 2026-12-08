@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { UserRole, UserStatus } from '@shared/types/index.js';
-import { successResponseSchema, MAX_RECHARGE_AMOUNT } from './common.schema.js';
+import { successResponseSchema, paginatedResponseSchema, MAX_RECHARGE_AMOUNT } from './common.schema.js';
 
 /** 管理后台批量操作的数量上限（用户 / 机器 ID 列表） */
 export const MAX_BATCH_SIZE = 100;
@@ -229,17 +229,19 @@ export const userListQuerySchema = z.object({
   status: z.enum(['active', 'inactive']).optional(),
 });
 
-// 用户列表响应模式
-export const adminGetUsersResponseSchema = z.object({
-  success: z.boolean(),
-  data: z.object({
-    items: z.array(z.record(z.unknown())),
-    total: z.number(),
-    page: z.number(),
-    limit: z.number(),
-    totalPages: z.number(),
-  }),
+// 用户列表响应模式：items 收紧为处理器实际返回的 7 个字段（05 第 3.3 节），
+// 不再用 z.record(z.unknown())——否则前端按文档生成的类型里整项都是 unknown
+const adminUserListItemSchema = z.object({
+  id: z.number(),
+  username: z.string(),
+  // 列表数据没设置 email 时本来就是 null，如实声明（第 2.2 节）
+  email: z.string().nullable(),
+  role: z.string(),
+  status: z.string(),
+  credits: z.number(),
+  created_at: z.string(),
 });
+export const adminGetUsersResponseSchema = paginatedResponseSchema(adminUserListItemSchema);
 
 export type AdminLoginRequest = z.infer<typeof adminLoginRequestSchema>;
 export type AdminLoginResponse = z.infer<typeof adminLoginResponseSchema>;

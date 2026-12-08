@@ -1,7 +1,7 @@
 import path from 'path';
 import { z } from 'zod';
 import { successResponseSchema, timestampSchema, paginatedResponseSchema } from './common.schema.js';
-import { browserArgsSchema } from '@shared/validation/browser-args.js';
+import { browserArgsSchema, createBrowserArgsSchema } from '@shared/validation/browser-args.js';
 import { requestViewportSchema } from '@shared/validation/browser-options.js';
 import { isValidTimezone } from '@shared/validation/timezone.js';
 
@@ -92,7 +92,8 @@ export const createSessionRequestInputSchema = z
     browserArgs: browserArgsSchema.optional(),
     // browserArgs 的别名。issue #65 之前就有调用方在发顶层 args（那时被静默丢弃）；
     // 顶层改成 strict 之后不收下它的话，这些调用方会从"参数没生效"变成直接 400
-    args: browserArgsSchema.optional(),
+    // 别名 args 用独立实例：与 browserArgs 共用同一个实例会在 JSON Schema 里产生失效的相对 $ref（见 createBrowserArgsSchema）
+    args: createBrowserArgsSchema().optional(),
   })
   .strict();
 

@@ -125,6 +125,19 @@ export class MachineConnectionManager extends EventEmitter {
     return this.commands.reclaimIdleSessions(machineId, params);
   }
 
+  /** 拉取一台机器的用户存储统计（B-09 存储接口的机器端汇总用） */
+  async reportUserStorageUsage(machineId: string) {
+    return this.commands.reportUserStorageUsage(machineId);
+  }
+
+  /** 下发用户数据清理（B-09 存储清理接口用） */
+  async cleanupUserData(
+    machineId: string,
+    params: { userIds?: number[]; type: 'sessions' | 'shared' | 'all'; olderThanDays?: number }
+  ) {
+    return this.commands.cleanupUserData(machineId, params);
+  }
+
   async requestScreenshot(machineId: string, sessionId: string) {
     return this.commands.requestScreenshot(machineId, sessionId);
   }

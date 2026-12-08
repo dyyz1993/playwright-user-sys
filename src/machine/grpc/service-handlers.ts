@@ -13,6 +13,7 @@ import {
   downloadAndInjectFileRequestSchema,
   transferFileRequestSchema,
   reclaimIdleSessionsRequestSchema,
+  cleanupUserDataRequestSchema,
 } from './request.schema.js';
 import type { BrowserLaunchOptions } from '../types.js';
 import type {
@@ -30,6 +31,10 @@ import type {
   TransferFileResponse,
   ReclaimIdleSessionsRequest,
   ReclaimIdleSessionsResponse,
+  ReportUserStorageUsageRequest,
+  ReportUserStorageUsageResponse,
+  CleanupUserDataRequest,
+  CleanupUserDataResponse,
   DownloadAndInjectFileRequest,
   InjectFileRequest,
   FileInjectResponse,
@@ -202,6 +207,87 @@ export const serviceImplementation = {
     } catch (error: unknown) {
       const errMsg = error instanceof Error ? error.message : '提前回收空闲会话失败';
       logger.error(`提前回收空闲会话失败 (请求阈值: ${min_idle_ms}ms, 最多: ${max_count}个):`, error);
+      callback({
+        code: grpc.status.INTERNAL,
+        message: errMsg,
+      });
+    }
+  },
+
+  /**
+   * 存储统计上报（B-09）：manager 拉取本机各用户的磁盘占用。
+   * 目录扫描在 storage-usage.service（真实文件系统），这里只做编排。
+   */
+  ReportUserStorageUsage: async (
+    call: ServerUnaryCall<ReportUserStorageUsageRequest, ReportUserStorageUsageResponse>,
+    callback: sendUnaryData<ReportUserStorageUsageResponse>
+  ) => {
+    void call;
+    try {
+      const { reportUserStorageUsage } = await import('../services/storage-usage.service.js');
+      const report = await reportUserStorageUsage();
+      logger.info(`存储统计上报完成 (${report.users.length} 个用户, 用户数据合计 ${report.totalUserDataSize} 字节)`);
+      callback(null, {
+        users: report.users.map((user) => ({
+          user_id: user.userId,
+          sessions_size: user.sessionsSize,
+          shared_size: user.sharedSize,
+          sessions_count: user.sessionsCount,
+          shared_last_modified_ms: user.sharedLastModifiedMs,
+        })),
+        total_user_data_size: report.totalUserDataSize,
+      });
+    } catch (error: unknown) {
+      const errMsg = error instanceof Error ? error.message : '存储统计上报失败';
+      logger.error('存储统计上报失败:', error);
+      callback({
+        code: grpc.status.INTERNAL,
+        message: errMsg,
+      });
+    }
+  },
+
+  /**
+   * 清理用户数据（B-09）：manager 下发，本机逐用户删除会话 / 共享目录。
+   * type 含 sessions 时跳过有进行中会话的用户并回传（activeSkipped 的来源）。
+   */
+  CleanupUserData: async (
+    call: ServerUnaryCall<CleanupUserDataRequest, CleanupUserDataResponse>,
+    callback: sendUnaryData<CleanupUserDataResponse>
+  ) => {
+    const parsed = cleanupUserDataRequestSchema.safeParse(call.request);
+    if (!parsed.success) {
+      logger.warn(`清理用户数据请求参数无效: ${formatZodIssues(parsed.error)}`);
+      callback(invalidArgument('清理用户数据请求', parsed.error));
+      return;
+    }
+    const { user_ids, type, older_than_days } = parsed.data;
+
+    try {
+      const { cleanupUserData } = await import('../services/storage-usage.service.js');
+      const result = await cleanupUserData({
+        // 空数组 = 所有用户
+        userIds: user_ids.length > 0 ? user_ids : undefined,
+        type,
+        olderThanDays: older_than_days > 0 ? older_than_days : undefined,
+        activeSessionDirs: browserService.getActiveUserDataDirs(),
+      });
+      logger.info(
+        `清理用户数据完成 (type: ${type}, 释放: ${result.freedSpace} 字节, 删除: ${result.deletedCount} 个目录, 跳过: ${result.skippedUserIds.length} 个有进行中会话的用户)`
+      );
+      callback(null, {
+        freed_space: result.freedSpace,
+        deleted_count: result.deletedCount,
+        skipped_user_ids: result.skippedUserIds,
+        details: result.details.map((detail) => ({
+          user_id: detail.userId,
+          freed_space: detail.freedSpace,
+          deleted: detail.deleted,
+        })),
+      });
+    } catch (error: unknown) {
+      const errMsg = error instanceof Error ? error.message : '清理用户数据失败';
+      logger.error('清理用户数据失败:', error);
       callback({
         code: grpc.status.INTERNAL,
         message: errMsg,

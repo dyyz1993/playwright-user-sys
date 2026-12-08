@@ -8,6 +8,7 @@ import { STORAGE_CONFIG } from '../../config/storage.config.js';
 import { isPathInsideRoots, safeFileIdSchema, safeSessionIdSchema } from '../schemas/file.schema.js';
 import { CONFIG } from '../config.js';
 import { getUserDataRoot } from '../browser-utils.js';
+import { orphanUserDataMaxAgeHours } from './storage-usage.service.js';
 
 const DEFAULT_TEMP_DIR = 'data/temp';
 const DEFAULT_SCREENSHOT_DIR = path.join('data', 'screenshots');
@@ -273,11 +274,12 @@ export class FileService {
    *
    * profile 实际落在 getUserDataRoot() 下面（USER_DATA_DIR 管它，不是 DATA_DIR），所以按它扫描；
    * 构造时传了 userDataRoot 的以传入的为准。
+   * 保留时间默认读环境变量 ORPHAN_USERDATA_MAX_AGE_HOURS（不设 6 小时，B-09 之前是常量 24）。
    *
    * @param activeSessionDirs 当前内存中活跃会话的 userDataDir 集合（绝对路径）
    */
   async cleanupOrphanUserData(activeSessionDirs: Set<string>, maxAgeHours?: number): Promise<number> {
-    const hours = maxAgeHours ?? STORAGE_CONFIG.ORPHAN_USERDATA_MAX_AGE_HOURS;
+    const hours = maxAgeHours ?? orphanUserDataMaxAgeHours();
     const cutoff = Date.now() - hours * 60 * 60 * 1000;
     let cleanedCount = 0;
 

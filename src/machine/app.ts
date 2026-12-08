@@ -18,6 +18,74 @@ export enum MachineState {
   STOPPED = 'stopped',
 }
 
+/** 每满多少个每小时 tick 执行一次过期共享目录清理（24 = 每天一次）；天数阈值来自 SHARED_CLEANUP_AGE_DAYS */
+export const SHARED_CLEANUP_EVERY_N_TICKS = 24;
+
+/** 每小时清理 tick 的依赖（注入便于单测把间隔传小验证） */
+export interface FileCleanupDeps {
+  cleanupExpiredFiles: () => Promise<number>;
+  cleanupOldScreenshots: () => Promise<number>;
+  getActiveUserDataDirs: () => Set<string>;
+  cleanupOrphanUserData: (activeDirs: Set<string>) => Promise<number>;
+  cleanupExpiredSharedDirs: (activeDirs: Set<string>) => Promise<{ freedSpace: number; deletedCount: number }>;
+}
+
+/**
+ * 每小时的清理 tick：三个原有清理（临时文件、过期截图、孤儿 user-data），
+ * 另外每 sharedCleanupEveryTicks 次执行一次「过期共享目录清理」（B-09 起归机器端，管理端的 24 小时定时任务已删）。
+ * 单个清理失败只记日志，不影响其它清理。
+ */
+export async function runFileCleanupTick(
+  tick: number,
+  deps: FileCleanupDeps,
+  sharedCleanupEveryTicks: number = SHARED_CLEANUP_EVERY_N_TICKS
+): Promise<void> {
+  try {
+    const count = await deps.cleanupExpiredFiles();
+    if (count > 0) {
+      logger.info(`已清理 ${count} 个过期临时文件目录`);
+    }
+  } catch (error: unknown) {
+    logger.warn('定时清理临时文件失败:', error);
+  }
+
+  // 清理过期截图
+  try {
+    const screenshotCount = await deps.cleanupOldScreenshots();
+    if (screenshotCount > 0) {
+      logger.info(`已清理 ${screenshotCount} 个过期截图文件`);
+    }
+  } catch (error: unknown) {
+    logger.warn('定时清理截图失败:', error);
+  }
+
+  // 清理孤儿 user-data 目录（进程崩溃残留）
+  try {
+    const activeDirs = deps.getActiveUserDataDirs();
+    const orphanCount = await deps.cleanupOrphanUserData(activeDirs);
+    if (orphanCount > 0) {
+      logger.info(`已清理 ${orphanCount} 个孤儿 user-data 目录`);
+    }
+  } catch (error: unknown) {
+    logger.warn('定时清理孤儿 user-data 失败:', error);
+  }
+
+  // 每天一次：清理「N 天没使用」的过期共享目录（最新一个文件的修改时间早于 N 天前）
+  if (sharedCleanupEveryTicks > 0 && tick > 0 && tick % sharedCleanupEveryTicks === 0) {
+    try {
+      const activeDirs = deps.getActiveUserDataDirs();
+      const result = await deps.cleanupExpiredSharedDirs(activeDirs);
+      if (result.deletedCount > 0) {
+        logger.info(`已清理 ${result.deletedCount} 个过期共享目录，释放 ${result.freedSpace} 字节`);
+      } else {
+        logger.info('没有过期共享目录需要清理');
+      }
+    } catch (error: unknown) {
+      logger.warn('定时清理过期共享目录失败:', error);
+    }
+  }
+}
+
 /**
  * 机器端应用类
  * 负责管理机器服务的生命周期
@@ -285,41 +353,21 @@ export class MachineServer {
 
   private cleanupInterval: NodeJS.Timeout | null = null;
 
-  private startFileCleanup(): void {
-    this.cleanupInterval = setInterval(
-      async () => {
-        try {
-          const count = await fileService.cleanupExpiredFiles();
-          if (count > 0) {
-            logger.info(`已清理 ${count} 个过期临时文件目录`);
-          }
-        } catch (error: unknown) {
-          logger.warn('定时清理临时文件失败:', error);
-        }
-
-        // 清理过期截图
-        try {
-          const screenshotCount = await fileService.cleanupOldScreenshots();
-          if (screenshotCount > 0) {
-            logger.info(`已清理 ${screenshotCount} 个过期截图文件`);
-          }
-        } catch (error: unknown) {
-          logger.warn('定时清理截图失败:', error);
-        }
-
-        // 清理孤儿 user-data 目录（进程崩溃残留）
-        try {
-          const activeDirs = browserService.getActiveUserDataDirs();
-          const orphanCount = await fileService.cleanupOrphanUserData(activeDirs);
-          if (orphanCount > 0) {
-            logger.info(`已清理 ${orphanCount} 个孤儿 user-data 目录`);
-          }
-        } catch (error: unknown) {
-          logger.warn('定时清理孤儿 user-data 失败:', error);
-        }
-      },
-      60 * 60 * 1000
-    );
+  private startFileCleanup(intervalMs: number = 60 * 60 * 1000): void {
+    let tick = 0;
+    this.cleanupInterval = setInterval(async () => {
+      tick++;
+      await runFileCleanupTick(tick, {
+        cleanupExpiredFiles: () => fileService.cleanupExpiredFiles(),
+        cleanupOldScreenshots: () => fileService.cleanupOldScreenshots(),
+        getActiveUserDataDirs: () => browserService.getActiveUserDataDirs(),
+        cleanupOrphanUserData: (dirs) => fileService.cleanupOrphanUserData(dirs),
+        cleanupExpiredSharedDirs: async (dirs) => {
+          const { cleanupExpiredSharedDirs } = await import('./services/storage-usage.service.js');
+          return cleanupExpiredSharedDirs(dirs);
+        },
+      });
+    }, intervalMs);
   }
 
   /**

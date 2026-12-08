@@ -131,6 +131,48 @@ export interface ReclaimIdleSessionsResponse {
   skipped: number;
 }
 
+/** 单个用户的磁盘占用（B-09 存储统计上报；int64 字段线上是字符串数字，见各调用方的归一） */
+export interface UserStorageUsage {
+  user_id: number | string;
+  sessions_size: number | string;
+  shared_size: number | string;
+  sessions_count: number;
+  /** 共享目录里最新一个文件的修改时间（Unix 毫秒）；没有共享目录时为 0 */
+  shared_last_modified_ms: number | string;
+}
+
+export interface ReportUserStorageUsageRequest {}
+
+export interface ReportUserStorageUsageResponse {
+  users: UserStorageUsage[];
+  /** 整个用户数据根目录的字节数（含不计入任何用户的兼容布局 <root>/sessions/<sessionId>） */
+  total_user_data_size: number | string;
+}
+
+export interface CleanupUserDataRequest {
+  /** 不传 / 空数组 = 所有用户（「清理超过 N 天没用过的共享目录」用） */
+  user_ids?: Array<number | string>;
+  /** sessions | shared | all */
+  type: string;
+  /** >0 时只删「目录里最新一个文件的修改时间」早于 N 天前的共享目录；0 = 不过滤。int64 → 线上是字符串数字 */
+  older_than_days?: number | string;
+}
+
+export interface CleanupUserDataResponse {
+  freed_space: number | string;
+  deleted_count: number;
+  /** 有进行中会话被整户跳过的用户（type 含 sessions 时才可能出现） */
+  skipped_user_ids: Array<number | string>;
+  /** 按用户的释放明细（管理端清理接口的 details[] 用；旧版机器端不回，按空数组处理） */
+  details?: CleanupUserDetail[];
+}
+
+export interface CleanupUserDetail {
+  user_id: number | string;
+  freed_space: number | string;
+  deleted: boolean;
+}
+
 export interface SessionScreenshot {
   session_id: string;
   screenshot_url: string;
@@ -273,6 +315,16 @@ export interface MachineServiceClient {
     request: ReclaimIdleSessionsRequest,
     metadata: import('@grpc/grpc-js').Metadata,
     callback: (err: import('@grpc/grpc-js').ServiceError | null, response: ReclaimIdleSessionsResponse) => void
+  ): void;
+  ReportUserStorageUsage(
+    request: ReportUserStorageUsageRequest,
+    metadata: import('@grpc/grpc-js').Metadata,
+    callback: (err: import('@grpc/grpc-js').ServiceError | null, response: ReportUserStorageUsageResponse) => void
+  ): void;
+  CleanupUserData(
+    request: CleanupUserDataRequest,
+    metadata: import('@grpc/grpc-js').Metadata,
+    callback: (err: import('@grpc/grpc-js').ServiceError | null, response: CleanupUserDataResponse) => void
   ): void;
 }
 

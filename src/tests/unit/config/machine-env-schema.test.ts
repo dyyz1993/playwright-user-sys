@@ -44,6 +44,40 @@ describe('machine env schema: 缺省值', () => {
       CHROME_PATH: undefined,
       MACHINE_IP: undefined,
       MACHINE_CPU_USAGE_BASIS: 'own',
+      // ---- B-09 存储 / 清理 ----
+      SHARED_CLEANUP_ON_CLOSE: 'true',
+      ORPHAN_USERDATA_MAX_AGE_HOURS: 6,
+      SHARED_CLEANUP_AGE_DAYS: 30,
+    });
+  });
+
+  describe('B-09 存储 / 清理三个环境变量', () => {
+    it('SHARED_CLEANUP_ON_CLOSE：默认开启；只认字面量 true / false；空字符串按未设置处理', () => {
+      expect(parseMachineEnv({}).SHARED_CLEANUP_ON_CLOSE).toBe('true');
+      expect(parseMachineEnv({ SHARED_CLEANUP_ON_CLOSE: '' }).SHARED_CLEANUP_ON_CLOSE).toBe('true');
+      expect(parseMachineEnv({ SHARED_CLEANUP_ON_CLOSE: 'true' }).SHARED_CLEANUP_ON_CLOSE).toBe('true');
+      expect(parseMachineEnv({ SHARED_CLEANUP_ON_CLOSE: 'false' }).SHARED_CLEANUP_ON_CLOSE).toBe('false');
+      for (const value of ['FALSE', '0', '1', 'off']) {
+        expect(() => parseMachineEnv({ SHARED_CLEANUP_ON_CLOSE: value })).toThrow(/SHARED_CLEANUP_ON_CLOSE/);
+      }
+    });
+
+    it('ORPHAN_USERDATA_MAX_AGE_HOURS：不设默认 6，设了按设置值，负数 / 非法值报错', () => {
+      expect(parseMachineEnv({}).ORPHAN_USERDATA_MAX_AGE_HOURS).toBe(6);
+      expect(parseMachineEnv({ ORPHAN_USERDATA_MAX_AGE_HOURS: '' }).ORPHAN_USERDATA_MAX_AGE_HOURS).toBe(6);
+      expect(parseMachineEnv({ ORPHAN_USERDATA_MAX_AGE_HOURS: '12' }).ORPHAN_USERDATA_MAX_AGE_HOURS).toBe(12);
+      for (const value of ['-1', '0', 'abc', '8761']) {
+        expect(machineEnvSchema.safeParse({ ORPHAN_USERDATA_MAX_AGE_HOURS: value }).success, value).toBe(false);
+      }
+    });
+
+    it('SHARED_CLEANUP_AGE_DAYS：不设默认 30，设了按设置值，负数 / 非法值报错', () => {
+      expect(parseMachineEnv({}).SHARED_CLEANUP_AGE_DAYS).toBe(30);
+      expect(parseMachineEnv({ SHARED_CLEANUP_AGE_DAYS: '' }).SHARED_CLEANUP_AGE_DAYS).toBe(30);
+      expect(parseMachineEnv({ SHARED_CLEANUP_AGE_DAYS: '90' }).SHARED_CLEANUP_AGE_DAYS).toBe(90);
+      for (const value of ['-1', '0', 'abc', '3651']) {
+        expect(machineEnvSchema.safeParse({ SHARED_CLEANUP_AGE_DAYS: value }).success, value).toBe(false);
+      }
     });
   });
 

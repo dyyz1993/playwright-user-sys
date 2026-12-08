@@ -19,6 +19,8 @@ const portSchema = z.coerce.number().int().min(1).max(65535);
 const positiveIntSchema = z.coerce.number().int().positive();
 /** 非空字符串 */
 const nonEmptyString = z.string().trim().min(1);
+/** 布尔开关：只认字面量 true / false（沿用管理端 env 的写法，取值时用 !== 'false' 判断） */
+const booleanSchema = z.enum(['true', 'false']);
 
 /**
  * 浏览器 profile 根目录（USER_DATA_DIR）。只能是绝对路径：相对路径按进程工作目录解析，
@@ -98,6 +100,17 @@ export const machineEnvSchema = z.object({
    */
   SESSION_IDLE_RECLAIM_MIN_MS: positiveIntSchema.default(300_000),
 
+  // ---- 存储 / 清理（B-09）----
+  /**
+   * 共享会话结束（该用户最后一个）时清缓存、保留登录状态，默认开启；显式 false 关闭。
+   * 清理清单是代码里的显式数组（storage-usage.service.ts），清单外的一个都不删
+   */
+  SHARED_CLEANUP_ON_CLOSE: unsetIfBlank(booleanSchema.default('true')),
+  /** 孤儿会话目录（进程崩溃残留）保留小时数，默认 6；孤儿清理会跳过活跃会话的目录，缩短不会误删在跑的会话 */
+  ORPHAN_USERDATA_MAX_AGE_HOURS: unsetIfBlank(positiveIntSchema.max(8760, '不能超过 8760（一年）').default(6)),
+  /** 共享目录「N 天没使用」的过期天数（目录里最新一个文件的修改时间早于 N 天前才算过期），默认 30 */
+  SHARED_CLEANUP_AGE_DAYS: unsetIfBlank(positiveIntSchema.max(3650, '不能超过 3650').default(30)),
+
   // ---- 身份与连接 ----
   /**
    * 数据目录, 默认 <cwd>/data。管 storageState 等临时目录、pid 登记表、截图目录和上传临时目录；
@@ -145,7 +158,9 @@ export function parseMachineEnv(source: Record<string, string | undefined>): Mac
 
 const _validated = machineEnvSchema.safeParse(process.env);
 if (!_validated.success) {
-  logger.error('Machine config validation failed:', formatMachineEnvError(_validated.error));
+  // 这里是模块加载期：machine/config → logger → storage.config → machine/config 有加载环，
+  // 可能正处在 logger 还没初始化完的加载序里，必须用 console 打出来（配置无效进程会立刻退出）
+  console.error('Machine config validation failed:', formatMachineEnvError(_validated.error));
   throw new Error('Machine config validation failed');
 }
 export const machineEnv: MachineEnv = _validated.data;

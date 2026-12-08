@@ -315,3 +315,88 @@ export const createTestMachinesBodySchema = z.object({
 
 export type CreateTestSessionsBody = z.infer<typeof createTestSessionsBodySchema>;
 export type CreateTestMachinesBody = z.infer<typeof createTestMachinesBodySchema>;
+
+// ---------- 造数接口（端到端环境专用，见 routes/admin-api/test.routes.ts） ----------
+
+/**
+ * 端到端环境的造数入参：按字段原样插入，没给的字段用缺省值。
+ * 字段口径与 03-验收标准/00-全局.md 第 3.2 节的 SeedData 一致。
+ */
+
+export const seedUserSchema = z.object({
+  username: z.string().min(1).max(50),
+  password: z.string().min(8).max(100).optional(), // 缺省时服务层生成一个合规密码
+  role: z.enum(['admin', 'user']).default('user'),
+  status: z.enum(['active', 'inactive', 'suspended']).default('active'),
+  credits: z.number().int().min(0).default(0),
+  email: z.string().email().nullable().optional(),
+  created_at: z.string().datetime().optional(),
+});
+
+export const seedMachineSchema = z.object({
+  id: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,64}$/)
+    .optional(),
+  hostname: z.string().min(1),
+  ip: z.string().min(1), // 必填：machines.ip 是 NOT NULL、没有默认值，省略会 500
+  status: z.enum(['online', 'offline']).default('offline'), // 不接受 busy：繁忙由列表接口按实例数推导
+  instance_count: z.number().int().min(0).default(0),
+  max_instances: z.number().int().min(0).default(10),
+  last_seen: z.string().datetime().nullable().optional(),
+  cpu_usage: z.number().min(0).max(100).default(0),
+  memory_usage: z.number().min(0).max(100).default(0),
+});
+
+export const seedSessionSchema = z.object({
+  user_id: z.number().int().positive(),
+  machine_id: z.string().nullable().optional(),
+  port: z.number().int().nullable().optional(),
+  status: z.enum(['created', 'connected', 'disconnected', 'expired', 'error', 'completed']),
+  start_time: z.string().datetime().optional(),
+  end_time: z.string().datetime().nullable().optional(),
+  created_at: z.string().datetime().optional(),
+  last_activity: z.string().datetime().nullable().optional(),
+  duration: z.number().int().min(0).default(0),
+  credits_used: z.number().int().min(0).default(0),
+  error_message: z.string().nullable().optional(),
+  options: z.unknown().optional(), // 原样存入的 JSON
+  screenshot_url: z.string().nullable().optional(),
+});
+
+export const seedCreditRowSchema = z.object({
+  user_id: z.number().int().positive(),
+  action: z.enum(['recharge', 'use', 'refund']),
+  amount: z.number().int().positive(),
+  balance_after: z.number().int(),
+  description: z.string().max(500).optional(),
+  created_at: z.string().datetime().optional(),
+});
+
+export const seedLogRowSchema = z.object({
+  action: z.string().min(1).max(100),
+  admin_id: z.number().int().positive().optional(), // 不传 = 当前登录的管理员
+  target_user_id: z.number().int().nullable().optional(),
+  details: z.unknown().optional(),
+  created_at: z.string().datetime().optional(),
+});
+
+export const seedBodySchema = z.object({
+  users: z.array(seedUserSchema).max(100).default([]),
+  machines: z.array(seedMachineSchema).max(20).default([]),
+  sessions: z.array(seedSessionSchema).max(500).default([]),
+  creditHistory: z.array(seedCreditRowSchema).max(1000).default([]),
+  operationLogs: z.array(seedLogRowSchema).max(1000).default([]),
+});
+
+export const seedDeleteQuerySchema = z.object({
+  prefix: z.string().min(1).max(50).default('e2e_'),
+});
+
+export type SeedUserInput = z.infer<typeof seedUserSchema>;
+export type SeedMachineInput = z.infer<typeof seedMachineSchema>;
+export type SeedSessionInput = z.infer<typeof seedSessionSchema>;
+export type SeedCreditRowInput = z.infer<typeof seedCreditRowSchema>;
+export type SeedLogRowInput = z.infer<typeof seedLogRowSchema>;
+export type SeedBody = z.infer<typeof seedBodySchema>;
+export type SeedDeleteQuery = z.infer<typeof seedDeleteQuerySchema>;

@@ -22,7 +22,7 @@ import {
 } from '../schemas/index.js';
 import { formatZodIssues } from '@shared/utils/validation.js';
 import { ZodError } from 'zod';
-import { zodToJsonSchema } from 'zod-to-json-schema';
+import { zodToJsonSchema } from '../utils/json-schema.js';
 import type { z } from 'zod';
 import { zodToRequestSchema } from '../schemas/route-schema.js';
 import * as UserService from '../services/user.service.js';

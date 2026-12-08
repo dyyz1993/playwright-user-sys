@@ -3,7 +3,7 @@ import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { UserRole } from '@shared/types/index.js';
 import { ZodError } from 'zod';
 import { formatZodIssues } from '@shared/utils/validation.js';
-import { zodToJsonSchema } from 'zod-to-json-schema';
+import { zodToJsonSchema } from '../utils/json-schema.js';
 import { zodToRequestSchema } from '../schemas/route-schema.js';
 import {
   adminLoginRequestSchema,

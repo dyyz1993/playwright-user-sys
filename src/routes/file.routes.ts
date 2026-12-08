@@ -1,6 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import fileController from '../controllers/file.controller.js';
-import { zodToJsonSchema } from 'zod-to-json-schema';
+import { zodToJsonSchema } from '../utils/json-schema.js';
 import { errorResponseSchema } from '../schemas/index.js';
 import { zodToRequestSchema } from '../schemas/route-schema.js';
 import { cleanupTempQueryInputSchema } from '../schemas/file.schema.js';

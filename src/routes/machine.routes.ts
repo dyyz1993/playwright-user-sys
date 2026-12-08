@@ -1,6 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import machineController from '../controllers/machine.controller.js';
-import { zodToJsonSchema } from 'zod-to-json-schema';
+import { zodToJsonSchema } from '../utils/json-schema.js';
 import { zodToRequestSchema } from '../schemas/route-schema.js';
 import {
   registerMachineRequestSchema,

@@ -8,9 +8,14 @@ import { cn } from '@/lib/utils';
 import type { RechargeUserOption } from '../types';
 
 export type RechargeUserSelectProps = {
+  id?: string;
+  'aria-describedby'?: string;
+  'aria-invalid'?: boolean;
   value: RechargeUserOption | null;
   onSelect: (user: RechargeUserOption | null) => void;
   onSearch: (keyword: string, signal: AbortSignal) => Promise<RechargeUserOption[]>;
+  dropdownOpen: boolean;
+  onDropdownOpenChange: (open: boolean) => void;
   disabled?: boolean;
   testId?: string;
   inputRef?: RefObject<HTMLInputElement | null>;
@@ -19,15 +24,19 @@ export type RechargeUserSelectProps = {
 const SEARCH_DEBOUNCE_MS = 300;
 
 export function RechargeUserSelect({
+  id,
+  'aria-describedby': ariaDescribedBy,
+  'aria-invalid': ariaInvalid,
   value,
   onSelect,
   onSearch,
+  dropdownOpen,
+  onDropdownOpenChange,
   disabled = false,
   testId = 'quick-recharge-user',
   inputRef,
 }: RechargeUserSelectProps) {
   const [keyword, setKeyword] = useState('');
-  const [dropdownOpen, setDropdownOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [options, setOptions] = useState<RechargeUserOption[]>([]);
@@ -73,7 +82,7 @@ export function RechargeUserSelect({
 
   const scheduleSearch = (nextKeyword: string) => {
     cancelPending();
-    setDropdownOpen(true);
+    onDropdownOpenChange(true);
     setLoadError(false);
     debounceTimerRef.current = window.setTimeout(() => {
       debounceTimerRef.current = null;
@@ -83,7 +92,7 @@ export function RechargeUserSelect({
 
   const handleSelectOption = (item: RechargeUserOption) => {
     cancelPending();
-    setDropdownOpen(false);
+    onDropdownOpenChange(false);
     setKeyword('');
     setOptions([]);
     setActiveIndex(-1);
@@ -96,7 +105,7 @@ export function RechargeUserSelect({
     cancelPending();
     setKeyword('');
     setOptions([]);
-    setDropdownOpen(false);
+    onDropdownOpenChange(false);
     setActiveIndex(-1);
     setLoadError(false);
     setHasSearched(false);
@@ -108,14 +117,14 @@ export function RechargeUserSelect({
       if (dropdownOpen) {
         event.preventDefault();
         event.stopPropagation();
-        setDropdownOpen(false);
+        onDropdownOpenChange(false);
       }
       return;
     }
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       if (!dropdownOpen && options.length > 0) {
-        setDropdownOpen(true);
+        onDropdownOpenChange(true);
       }
       setActiveIndex((prev) => (options.length === 0 ? -1 : (prev + 1) % options.length));
       return;
@@ -163,7 +172,7 @@ export function RechargeUserSelect({
       onBlur={(event) => {
         const nextFocus = event.relatedTarget;
         if (nextFocus instanceof Node && containerRef.current?.contains(nextFocus)) return;
-        setDropdownOpen(false);
+        onDropdownOpenChange(false);
       }}
     >
       <div className="relative">
@@ -172,9 +181,12 @@ export function RechargeUserSelect({
           className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground"
         />
         <Input
+          id={id}
           ref={inputRef}
           value={keyword}
           disabled={disabled}
+          aria-describedby={ariaDescribedBy}
+          aria-invalid={ariaInvalid}
           data-testid={`${testId}-input`}
           role="combobox"
           aria-expanded={dropdownOpen}
@@ -189,7 +201,7 @@ export function RechargeUserSelect({
           }}
           onFocus={() => {
             if (hasSearched || loading || loadError) {
-              setDropdownOpen(true);
+              onDropdownOpenChange(true);
             }
           }}
           onKeyDown={handleKeyDown}
@@ -197,7 +209,7 @@ export function RechargeUserSelect({
       </div>
 
       {dropdownOpen ? (
-        <div className="mt-1.5 max-h-[40vh] overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
+        <div className="absolute inset-x-0 top-full z-20 mt-1.5 max-h-[40vh] overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
           {loading ? (
             <div className="flex items-center justify-center gap-2 py-5 text-xs text-muted-foreground">
               <LoaderCircle aria-hidden className="h-3.5 w-3.5 animate-spin" />

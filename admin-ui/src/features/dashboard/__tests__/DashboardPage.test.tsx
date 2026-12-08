@@ -4,6 +4,8 @@ import { Route, Routes, useLocation } from 'react-router-dom';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/errors';
+import { useCurrentUser } from '@/api/queries';
+import { RequireAdmin, RequireAuth } from '@/features/auth';
 import { renderWithApp } from '@/test/render';
 import {
   lookupUser,
@@ -29,6 +31,10 @@ vi.mock('../api', () => ({
   useMachineHealthCheck: vi.fn(),
   searchUsers: vi.fn(),
   lookupUser: vi.fn(),
+}));
+
+vi.mock('@/api/queries', () => ({
+  useCurrentUser: vi.fn(),
 }));
 
 vi.mock('sonner', () => ({
@@ -205,7 +211,32 @@ const MOCK_MACHINES: DashboardMachine[] = [
     activeSessions: 0,
     healthStatus: 'offline',
   },
+  {
+    id: 'edge-node-02',
+    hostname: 'edge-node-02',
+    ip: '198.51.100.22',
+    grpcPort: 50051,
+    proxyPort: 8080,
+    cpuUsage: 0,
+    memoryUsage: 0,
+    diskUsage: 0,
+    instanceCount: 0,
+    maxInstances: 0,
+    status: 'offline',
+    // 这台在 beforeEach 里会被换成「2 分钟前」，断言相对时间
+    lastSeen: null,
+    activeSessions: 0,
+    healthStatus: 'offline',
+  },
 ];
+
+/** 离线机器 edge-node-02 的最后在线时间：每次取「2 分钟前」，避免模块加载与用例执行之间隔太久让相对时间漂移 */
+function machinesWithRecentLastSeen(): DashboardMachine[] {
+  const twoMinutesAgo = new Date(Date.now() - 2 * 60_000).toISOString();
+  return MOCK_MACHINES.map((machine) =>
+    machine.id === 'edge-node-02' ? { ...machine, lastSeen: twoMinutesAgo } : machine
+  );
+}
 
 function LocationEcho() {
   const location = useLocation();
@@ -219,6 +250,22 @@ function renderDashboard() {
       <Route path="/sessions" element={<LocationEcho />} />
       <Route path="/machines" element={<LocationEcho />} />
       <Route path="/users" element={<LocationEcho />} />
+    </Routes>,
+    { route: '/dashboard' }
+  );
+}
+
+/** 与路由表同一套守卫顺序（RequireAuth → RequireAdmin → /dashboard）；路由表本身归地基任务，这里不直接引用 */
+function renderDashboardBehindGuards() {
+  return renderWithApp(
+    <Routes>
+      <Route path="/login" element={<LocationEcho />} />
+      <Route path="/403" element={<LocationEcho />} />
+      <Route element={<RequireAuth />}>
+        <Route element={<RequireAdmin />}>
+          <Route path="/dashboard" element={<DashboardPage />} />
+        </Route>
+      </Route>
     </Routes>,
     { route: '/dashboard' }
   );
@@ -256,7 +303,7 @@ describe('DashboardPage', () => {
 
     vi.mocked(useDashboardStats).mockReturnValue(mockQueryResult({ data: MOCK_STATS }) as never);
     vi.mocked(useRecentSessions).mockReturnValue(mockQueryResult({ data: MOCK_SESSIONS }) as never);
-    vi.mocked(useDashboardMachines).mockReturnValue(mockQueryResult({ data: MOCK_MACHINES }) as never);
+    vi.mocked(useDashboardMachines).mockReturnValue(mockQueryResult({ data: machinesWithRecentLastSeen() }) as never);
     vi.mocked(useQuickCreateUser).mockReturnValue({ mutateAsync: createUserMutateAsync, isPending: false } as never);
     vi.mocked(useQuickRecharge).mockReturnValue({ mutateAsync: rechargeMutateAsync, isPending: false } as never);
     vi.mocked(useRestartMachine).mockReturnValue({ mutateAsync: restartMutateAsync, isPending: false } as never);
@@ -296,13 +343,50 @@ describe('DashboardPage', () => {
     expect(rows[2]).toHaveTextContent('—');
 
     const machines = screen.getAllByTestId('machine-card');
-    expect(machines).toHaveLength(3);
+    expect(machines).toHaveLength(4);
+    // 在线机器：主机名、徽标、三项指标、会话数 / 上限、两个操作按钮
     expect(machines[0]).toHaveTextContent('gpu-node-01');
+    expect(machines[0]).toHaveTextContent('在线');
+    expect(machines[0]).toHaveTextContent('32%');
+    expect(machines[0]).toHaveTextContent('41%');
+    expect(machines[0]).toHaveTextContent('12%');
     expect(machines[0]).toHaveTextContent('会话 3 / 10');
+    expect(within(machines[0]).getByTestId('machine-health-check')).toBeEnabled();
+    expect(within(machines[0]).getByTestId('machine-restart')).toBeEnabled();
+    // 上限为 0 显示「无上限」；达到 90% 的指标标红
     expect(machines[1]).toHaveTextContent('会话 5 / 无上限');
     expect(machines[1]).toHaveTextContent('91%');
+    expect(within(machines[1]).getByText('91%')).toHaveClass('text-destructive');
+    // 离线且 lastSeen 为 null
+    expect(machines[2]).toHaveTextContent('离线');
     expect(machines[2]).toHaveTextContent('最后在线时间未知');
     expect(within(machines[2]).getByTestId('machine-restart')).toBeDisabled();
+    expect(within(machines[2]).getByTestId('machine-health-check')).toBeEnabled();
+    // 离线机器三项指标都显示「—」，不画进度条
+    expect(machines[2].textContent?.match(/—/g)).toHaveLength(3);
+    expect(machines[2].querySelector('[data-slot="progress"]')).not.toBeInTheDocument();
+    // 离线但有最后在线时间
+    expect(machines[3]).toHaveTextContent('最后在线 2 分钟前');
+  });
+
+  it('未登录访问 /dashboard 跳登录页并带回跳地址；普通用户跳 /403', () => {
+    vi.mocked(useCurrentUser).mockReturnValue({
+      isPending: false,
+      isSuccess: false,
+      error: new ApiError(401, '未授权'),
+    } as never);
+    const anonymous = renderDashboardBehindGuards();
+    expect(screen.getByTestId('location-echo')).toHaveTextContent('/login?returnTo=%2Fdashboard');
+    expect(screen.queryByTestId('dashboard-refresh')).not.toBeInTheDocument();
+    anonymous.unmount();
+
+    vi.mocked(useCurrentUser).mockReturnValue({
+      isSuccess: true,
+      data: { id: 2, username: 'bob', role: 'user' },
+    } as never);
+    renderDashboardBehindGuards();
+    expect(screen.getByTestId('location-echo')).toHaveTextContent('/403');
+    expect(screen.queryByTestId('dashboard-refresh')).not.toBeInTheDocument();
   });
 
   it('三个查询都未成功过时更新时间显示「尚未加载」', () => {
@@ -561,6 +645,93 @@ describe('DashboardPage', () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('机器未连接，无法发送重启命令'));
   });
 
+  it('重启确认框按 Esc 关闭不发请求，焦点回到重启按钮', async () => {
+    const user = userEvent.setup();
+    renderDashboard();
+    const restartBtn = within(screen.getAllByTestId('machine-card')[0]).getByTestId('machine-restart');
+
+    await user.click(restartBtn);
+    expect(screen.getByTestId('restart-confirm')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByTestId('restart-confirm')).not.toBeInTheDocument());
+    expect(restartMutateAsync).not.toHaveBeenCalled();
+    await waitFor(() => expect(restartBtn).toHaveFocus());
+  });
+
+  it('充值下拉展开时 Esc 只收起下拉，再按一次才关闭对话框', async () => {
+    const user = userEvent.setup();
+    renderDashboard();
+
+    await user.click(screen.getByTestId('dashboard-quick-recharge'));
+    await user.type(screen.getByTestId('quick-recharge-user-input'), 'e2e');
+    expect(await screen.findByTestId('quick-recharge-user-option-11')).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByTestId('quick-recharge-user-option-11')).not.toBeInTheDocument());
+    expect(screen.getByTestId('quick-recharge-dialog')).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByTestId('quick-recharge-dialog')).not.toBeInTheDocument());
+  });
+
+  it('充值用户搜索 300ms 防抖：连续输入期间不发请求，停顿后只发一次', async () => {
+    // 每个字符间隔 100ms：远小于 300ms 的防抖窗口
+    const user = userEvent.setup({ delay: 100 });
+    renderDashboard();
+
+    await user.click(screen.getByTestId('dashboard-quick-recharge'));
+    const input = screen.getByTestId('quick-recharge-user-input');
+    await user.type(input, 'e2e');
+    expect(vi.mocked(searchUsers)).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(vi.mocked(searchUsers)).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(searchUsers)).toHaveBeenCalledWith('e2e', expect.any(AbortSignal));
+    expect(await screen.findByTestId('quick-recharge-user-option-11')).toBeInTheDocument();
+  });
+
+  it('对话框关闭后焦点回到触发它的按钮（不依赖浏览器是否在点击时聚焦按钮）', async () => {
+    const user = userEvent.setup();
+    renderDashboard();
+
+    // 先把焦点放在别的控件上，再用不改变焦点的方式打开对话框：
+    // 模拟 Safari 这类点击按钮不会让按钮获得焦点的浏览器
+    screen.getByTestId('dashboard-recent-sessions-all').focus();
+    fireEvent.click(screen.getByTestId('dashboard-quick-create'));
+    expect(screen.getByTestId('quick-create-username')).toHaveFocus();
+    await user.click(screen.getByTestId('quick-create-cancel'));
+    await waitFor(() => expect(screen.queryByTestId('quick-create-user-dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('dashboard-quick-create')).toHaveFocus());
+
+    screen.getByTestId('dashboard-recent-sessions-all').focus();
+    fireEvent.click(screen.getByTestId('dashboard-quick-recharge'));
+    expect(screen.getByTestId('quick-recharge-user-input')).toHaveFocus();
+    await user.click(screen.getByTestId('quick-recharge-cancel'));
+    await waitFor(() => expect(screen.queryByTestId('quick-recharge-dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('dashboard-quick-recharge')).toHaveFocus());
+  });
+
+  it('新建成功后结果对话框容器获得焦点', async () => {
+    const user = userEvent.setup();
+    renderDashboard();
+
+    await user.click(screen.getByTestId('dashboard-quick-create'));
+    await user.type(screen.getByTestId('quick-create-username'), 'e2e_focus_user');
+    createUserMutateAsync.mockResolvedValueOnce({
+      id: 43,
+      username: 'e2e_focus_user',
+      email: null,
+      role: 'user',
+      status: 'active',
+      credits: 0,
+      api_key: 'pk_focus_key',
+    });
+    await user.click(screen.getByTestId('quick-create-submit'));
+
+    expect(await screen.findByTestId('quick-create-result')).toBeInTheDocument();
+    // 直接比较 activeElement：toHaveFocus 对「容器包含了获得焦点的子元素」的情况判定偏松
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('quick-create-user-dialog')));
+  });
+
   it('新建用户对话框：预填 16 位合规密码、换一个、校验、创建结果态与复制、查看用户、未保存放弃确认', async () => {
     const user = userEvent.setup();
     const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
@@ -650,6 +821,7 @@ describe('DashboardPage', () => {
 
     await user.click(screen.getByTestId('dashboard-quick-recharge'));
     const searchInput = screen.getByTestId('quick-recharge-user-input');
+    expect(screen.getByLabelText(/用户/)).toBe(searchInput);
     expect(searchInput).toHaveFocus();
     expect(screen.getByTestId('quick-recharge-amount')).toBeDisabled();
     expect(screen.getByTestId('quick-recharge-reason')).toBeDisabled();

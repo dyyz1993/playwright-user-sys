@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { client } from '@/api/client';
@@ -32,7 +32,8 @@ describe('dashboard api hooks', () => {
   let queryClient: QueryClient;
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    // reset 而不是 clear：上一条用例没消耗完的 mockResolvedValueOnce 不能泄漏到下一条
+    vi.resetAllMocks();
     queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -40,6 +41,123 @@ describe('dashboard api hooks', () => {
 
   afterEach(() => {
     queryClient.clear();
+    vi.useRealTimers();
+  });
+
+  it('统计查询按两档间隔真实轮询，失败后停、重试后恢复；最近会话和机器列表全程不轮询', async () => {
+    vi.useFakeTimers();
+    const statsResponse = (activeSessions: number) => ({
+      data: {
+        success: true,
+        data: {
+          activeSessions,
+          totalSessions: 5,
+          onlineMachines: 1,
+          totalMachines: 2,
+          totalUsers: 10,
+          activeUsers: 4,
+          newUsers: 1,
+          usedCredits: 100,
+          totalCredits: 1000,
+        },
+      },
+      error: undefined,
+      response: new Response(null, { status: 200 }),
+    });
+    const emptyList = {
+      data: { success: true, data: { items: [], total: 0 } },
+      error: undefined,
+      response: new Response(null, { status: 200 }),
+    };
+    const serverError = {
+      data: undefined,
+      error: { success: false, error: '服务异常' },
+      response: new Response(null, { status: 500 }),
+    };
+
+    // 按路径分发模拟响应，避免三个首屏并发请求抢队列
+    const statsQueue: unknown[] = [statsResponse(2), statsResponse(3), statsResponse(0), serverError];
+    // client.GET 是重载函数，mock.calls 的元素类型推不出来，请求路径在实现里自己记
+    const requestedPaths: string[] = [];
+    vi.mocked(client.GET).mockImplementation((async (path: string) => {
+      requestedPaths.push(path);
+      if (path === '/api/admin/dashboard/stats') {
+        const next = statsQueue.shift();
+        if (!next) throw new Error('unexpected stats call');
+        return next;
+      }
+      return emptyList;
+    }) as never);
+
+    const { result, unmount } = renderHook(
+      () => {
+        const stats = useDashboardStats();
+        useRecentSessions();
+        useDashboardMachines();
+        // 与 DashboardPage 一致读取 data / error / status，让 TanStack Query 的 tracked props 订阅错误切换
+        return {
+          activeSessions: stats.data?.activeSessions,
+          error: stats.error,
+          status: stats.status,
+          refetch: stats.refetch,
+        };
+      },
+      { wrapper: createWrapper(queryClient) }
+    );
+    const callsTo = (path: string) => requestedPaths.filter((requestPath) => requestPath === path).length;
+    const advance = async (ms: number) => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+        await Promise.resolve();
+        await vi.advanceTimersByTimeAsync(1);
+      });
+    };
+
+    await advance(0);
+    expect(result.current.activeSessions).toBe(2);
+    expect(callsTo('/api/admin/dashboard/stats')).toBe(1);
+    expect(callsTo('/api/admin/sessions')).toBe(1);
+    expect(callsTo('/api/admin/machines')).toBe(1);
+
+    // 有进行中的会话：15 秒一档
+    await advance(14_000);
+    expect(callsTo('/api/admin/dashboard/stats')).toBe(1);
+    await advance(1_000);
+    expect(callsTo('/api/admin/dashboard/stats')).toBe(2);
+    expect(result.current.activeSessions).toBe(3);
+
+    // 再过 15 秒请求一次，这次结果里没有进行中的会话 → 之后 59 秒内不再请求，满 60 秒请求一次
+    await advance(15_000);
+    expect(callsTo('/api/admin/dashboard/stats')).toBe(3);
+    expect(result.current.activeSessions).toBe(0);
+    await advance(58_000);
+    expect(callsTo('/api/admin/dashboard/stats')).toBe(3);
+    await advance(2_000);
+    expect(callsTo('/api/admin/dashboard/stats')).toBe(4);
+    expect(result.current.error).toBeInstanceOf(Error);
+    expect(result.current.status).toBe('error');
+
+    // 失败就停：之后两分钟内没有任何统计请求
+    await advance(120_000);
+    expect(callsTo('/api/admin/dashboard/stats')).toBe(4);
+
+    // 点「重试」成功后恢复 15 秒一档
+    statsQueue.push(statsResponse(2), statsResponse(2));
+    await act(async () => {
+      await result.current.refetch();
+    });
+    await advance(0);
+    expect(result.current.activeSessions).toBe(2);
+    expect(result.current.error).toBeNull();
+    await advance(14_000);
+    expect(callsTo('/api/admin/dashboard/stats')).toBe(5);
+    await advance(1_000);
+    expect(callsTo('/api/admin/dashboard/stats')).toBe(6);
+
+    // 全程只有统计在轮询
+    expect(callsTo('/api/admin/sessions')).toBe(1);
+    expect(callsTo('/api/admin/machines')).toBe(1);
+    unmount();
   });
 
   it('useDashboardStats 走两档轮询间隔并在失败后停止轮询', async () => {

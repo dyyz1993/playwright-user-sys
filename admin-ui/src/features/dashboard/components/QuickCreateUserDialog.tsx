@@ -1,16 +1,16 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { X } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { type RefObject, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { toApiError } from '@/api/errors';
-import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { ignoreToastOutside } from '@/components/ui/toast-outside';
 import { generateRandomPassword } from '@/lib/password';
 import { quickCreateUserFormSchema, type QuickCreateUserFormData, type QuickCreateUserFormInput } from '../schemas';
 import type { QuickCreateUserPayload, QuickCreateUserResponseData } from '../types';
 import { buildCreateUserBody } from '../utils';
+import { DiscardChangesDialog } from './DiscardChangesDialog';
 import { QuickCreateUserForm } from './QuickCreateUserForm';
 import { QuickCreateUserResult } from './QuickCreateUserResult';
 
@@ -19,6 +19,7 @@ export type QuickCreateUserDialogProps = {
   onOpenChange: (open: boolean) => void;
   onSubmit: (payload: QuickCreateUserPayload) => Promise<QuickCreateUserResponseData>;
   onViewUser: (userId: number) => void;
+  returnFocusRef?: RefObject<HTMLButtonElement | null>;
 };
 
 type CreatedState = {
@@ -34,16 +35,24 @@ function makeInitialValues(): QuickCreateUserFormInput {
     password: generateRandomPassword(),
     email: '',
     role: 'user',
-    credits: 0,
+    credits: '0',
   };
 }
 
-export function QuickCreateUserDialog({ open, onOpenChange, onSubmit, onViewUser }: QuickCreateUserDialogProps) {
+export function QuickCreateUserDialog({
+  open,
+  onOpenChange,
+  onSubmit,
+  onViewUser,
+  returnFocusRef,
+}: QuickCreateUserDialogProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [created, setCreated] = useState<CreatedState | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
   const usernameInputRef = useRef<HTMLInputElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const skipReturnFocusRef = useRef(false);
 
   const form = useForm<QuickCreateUserFormInput, unknown, QuickCreateUserFormData>({
     resolver: zodResolver(quickCreateUserFormSchema),
@@ -91,6 +100,9 @@ export function QuickCreateUserDialog({ open, onOpenChange, onSubmit, onViewUser
         apiKey: data.api_key,
       });
       toast.success(`用户「${data.username}」已创建`);
+      window.setTimeout(() => {
+        contentRef.current?.focus();
+      }, 0);
     } catch (err) {
       toast.error(toApiError(undefined, err).message);
     } finally {
@@ -102,12 +114,23 @@ export function QuickCreateUserDialog({ open, onOpenChange, onSubmit, onViewUser
     <>
       <Dialog open={open} onOpenChange={handleOpenChange}>
         <DialogContent
+          ref={contentRef}
           data-testid="quick-create-user-dialog"
           showCloseButton={false}
           onOpenAutoFocus={(event) => {
             if (!created) {
               event.preventDefault();
               usernameInputRef.current?.focus();
+            }
+          }}
+          onCloseAutoFocus={(event) => {
+            if (skipReturnFocusRef.current) {
+              skipReturnFocusRef.current = false;
+              return;
+            }
+            if (returnFocusRef?.current) {
+              event.preventDefault();
+              returnFocusRef.current.focus();
             }
           }}
           onPointerDownOutside={(event) => {
@@ -135,6 +158,7 @@ export function QuickCreateUserDialog({ open, onOpenChange, onSubmit, onViewUser
               password={created.password}
               apiKey={created.apiKey}
               onViewUser={(id) => {
+                skipReturnFocusRef.current = true;
                 resetAll();
                 onOpenChange(false);
                 onViewUser(id);
@@ -158,19 +182,13 @@ export function QuickCreateUserDialog({ open, onOpenChange, onSubmit, onViewUser
         </DialogContent>
       </Dialog>
 
-      <ConfirmDialog
+      <DiscardChangesDialog
         open={discardOpen}
         onOpenChange={setDiscardOpen}
-        title="放弃未保存的修改？"
-        description="关闭后已填写的内容不会保存。"
-        cancelText="继续编辑"
-        confirmText="放弃"
-        destructive
         onConfirm={() => {
           resetAll();
           onOpenChange(false);
         }}
-        testId="discard-dialog"
       />
     </>
   );

@@ -47,7 +47,7 @@ export function useDashboardStats() {
     },
     placeholderData: keepPreviousData,
     refetchInterval: (query) => {
-      if (query.state.status === 'error') return false;
+      if (query.state.status === 'error' || query.state.error !== null) return false;
       return getStatsPollInterval(query.state.data?.activeSessions);
     },
     refetchIntervalInBackground: false,

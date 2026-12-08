@@ -38,9 +38,9 @@ export function RecentSessionDesktopTable({
         <TableHead className="px-1.5 pl-0">用户</TableHead>
         <TableHead className="px-1.5">会话 ID</TableHead>
         <TableHead className="px-1.5">状态</TableHead>
-        <TableHead className="hidden px-1.5 lg:table-cell">机器</TableHead>
+        <TableHead className="hidden px-1.5 min-[1380px]:table-cell">机器</TableHead>
         <TableHead className="px-1.5">时长</TableHead>
-        <TableHead className="hidden px-1.5 text-right lg:table-cell">已用积分</TableHead>
+        <TableHead className="hidden px-1.5 text-right min-[1380px]:table-cell">已用积分</TableHead>
         <TableHead className="px-1.5">创建时间</TableHead>
         <TableHead className="px-1.5 pr-0 text-right">操作</TableHead>
       </TableRow>
@@ -69,13 +69,13 @@ export function RecentSessionDesktopTable({
                 <TableCell className="px-1.5">
                   <Skeleton className="h-5 w-14" />
                 </TableCell>
-                <TableCell className="hidden px-1.5 lg:table-cell">
+                <TableCell className="hidden px-1.5 min-[1380px]:table-cell">
                   <Skeleton className="h-4 w-20" />
                 </TableCell>
                 <TableCell className="px-1.5">
                   <Skeleton className="h-4 w-12" />
                 </TableCell>
-                <TableCell className="hidden px-1.5 lg:table-cell">
+                <TableCell className="hidden px-1.5 min-[1380px]:table-cell">
                   <Skeleton className="ml-auto h-4 w-10" />
                 </TableCell>
                 <TableCell className="px-1.5">
@@ -163,13 +163,13 @@ export function RecentSessionDesktopTable({
                 <TableCell className="px-1.5">
                   <StatusBadge tone={view.tone}>{view.label}</StatusBadge>
                 </TableCell>
-                <TableCell className="hidden max-w-[115px] truncate px-1.5 text-foreground lg:table-cell">
+                <TableCell className="hidden max-w-[115px] truncate px-1.5 text-foreground min-[1380px]:table-cell">
                   {session.machine_name ?? '—'}
                 </TableCell>
                 <TableCell className="px-1.5 tabular-nums text-foreground">
                   {formatDuration(session.duration ?? 0)}
                 </TableCell>
-                <TableCell className="hidden px-1.5 text-right tabular-nums text-foreground lg:table-cell">
+                <TableCell className="hidden px-1.5 text-right tabular-nums text-foreground min-[1380px]:table-cell">
                   {formatNumber(session.credits_used ?? 0)}
                 </TableCell>
                 <TableCell className="px-1.5 text-xs tabular-nums text-muted-foreground">

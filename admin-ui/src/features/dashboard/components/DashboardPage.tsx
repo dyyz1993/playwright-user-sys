@@ -36,6 +36,8 @@ export default function DashboardPage() {
   const [activeDialog, setActiveDialog] = useState<ActiveDialog>(null);
   const [isManualRefreshing, setIsManualRefreshing] = useState(false);
   const refreshButtonRef = useRef<HTMLButtonElement | null>(null);
+  const createTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const rechargeTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const latestUpdatedAt = Math.max(statsQuery.dataUpdatedAt, sessionsQuery.dataUpdatedAt, machinesQuery.dataUpdatedAt);
 
@@ -60,6 +62,7 @@ export default function DashboardPage() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button
+              ref={rechargeTriggerRef}
               type="button"
               variant="outline"
               size="sm"
@@ -71,6 +74,7 @@ export default function DashboardPage() {
             </Button>
 
             <Button
+              ref={createTriggerRef}
               type="button"
               size="sm"
               data-testid="dashboard-quick-create"
@@ -142,12 +146,14 @@ export default function DashboardPage() {
           onOpenChange={(next) => setActiveDialog(next ? 'create' : null)}
           onSubmit={(payload) => createUserMutation.mutateAsync(payload)}
           onViewUser={(userId) => navigate(`/users?user=${userId}`)}
+          returnFocusRef={createTriggerRef}
         />
 
         <QuickRechargeDialog
           open={activeDialog === 'recharge'}
           onOpenChange={(next) => setActiveDialog(next ? 'recharge' : null)}
           onSubmit={(params) => rechargeMutation.mutateAsync(params)}
+          returnFocusRef={rechargeTriggerRef}
         />
       </AppPage>
     </TooltipProvider>

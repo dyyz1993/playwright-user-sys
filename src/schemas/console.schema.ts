@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { UserRole } from '@shared/types/index.js';
-import { successResponseSchema } from './common.schema.js';
+import { successResponseSchema, timestampSchema } from './common.schema.js';
+import { enumOf } from './admin.schema.js';
 
 /** 登录请求：约束与 adminLoginRequestSchema 对齐（用户名 1–50、密码非空），文案换成中文 */
 export const consoleLoginBodySchema = z.object({
@@ -34,3 +35,54 @@ export const consoleConfigSchema = z.object({
 });
 
 export const consoleConfigResponseSchema = successResponseSchema(consoleConfigSchema);
+
+// ---------- 机器列表（GET /api/admin/machines） ----------
+
+/** 机器数量少，不分页：status 与 search 两个可选筛选，search 匹配主机名 / IP、不区分大小写 */
+export const machineListQueryInputSchema = z.object({
+  status: z.string().optional(),
+  search: z.string().optional(),
+});
+
+/** 空串表示「全部」（页面下拉框的缺省项），路由层归一成 undefined */
+const MACHINE_LIST_STATUSES = ['', 'online', 'offline', 'busy'] as const;
+
+export const machineListQuerySchema = z.object({
+  status: enumOf(MACHINE_LIST_STATUSES, '无效的机器状态').optional(),
+  search: z.string().trim().max(100, '搜索词不能超过 100 个字符').optional(),
+});
+
+/**
+ * 列表项与 GET /api/admin/machines/{id} 的详情用同一个数据源，字段口径完全一致；
+ * 差别只有两处：列表的 status 按「在线且实例满 → busy」推导，healthStatus 可为 null（数据不足时不猜测）。
+ */
+export const machineItemSchema = z.object({
+  id: z.string(),
+  hostname: z.string(),
+  ip: z.string(),
+  grpcPort: z.number().nullable(),
+  proxyPort: z.number().nullable(),
+  cpuUsage: z.number(),
+  memoryUsage: z.number(),
+  diskUsage: z.number(),
+  instanceCount: z.number(),
+  maxInstances: z.number(),
+  status: z.enum(['online', 'offline', 'busy']),
+  lastSeen: z.string().nullable(),
+  activeSessions: z.number(),
+  healthStatus: z.enum(['healthy', 'warning', 'offline', 'unknown']).nullable(),
+});
+
+export const machineListResponseSchema = successResponseSchema(
+  z.object({ items: z.array(machineItemSchema), total: z.number() })
+);
+
+// ---------- 单条结束会话（POST /api/admin/sessions/:id/release） ----------
+
+export const consoleSessionReleaseResponseSchema = successResponseSchema(
+  z.object({
+    id: z.string(),
+    status: z.string(),
+    end_time: timestampSchema.nullable(),
+  })
+);

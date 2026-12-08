@@ -90,13 +90,11 @@ export async function createTestMachine(overrides: Partial<any> = {}): Promise<a
 
   const defaultMachine = {
     id: generateMachineId(),
-    name: '测试机器',
     hostname: `test-machine-${Date.now()}`,
     ip: '127.0.0.1',
     grpcPort: grpcPort,
     proxyPort: proxyPort,
-    max_instances: 5,
-    status: 'online',
+    status: 'online' as const,
   };
 
   const machineData = { ...defaultMachine, ...overrides };

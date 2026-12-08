@@ -116,6 +116,27 @@ export interface UpdateMachineInput {
   lastSeen?: Date;
 }
 
+/**
+ * 管理后台机器列表项：字段口径与 GET /api/admin/machines/{id} 的详情一致，
+ * 差别只有两处——端口未配置时是 null（详情里是可选、键可缺省），status 是推导后的展示状态。
+ */
+export interface AdminMachineListItem {
+  id: string;
+  hostname: string;
+  ip: string;
+  grpcPort: number | null;
+  proxyPort: number | null;
+  cpuUsage: number;
+  memoryUsage: number;
+  diskUsage: number;
+  instanceCount: number;
+  maxInstances: number;
+  status: 'online' | 'offline' | 'busy';
+  lastSeen: Date;
+  activeSessions: number;
+  healthStatus: 'healthy' | 'warning' | 'offline' | 'unknown';
+}
+
 export class MachineModel {
   // 注册新机器
   static async register(data: CreateMachineInput): Promise<MachineInfo | null> {
@@ -658,15 +679,7 @@ export class MachineModel {
    */
   static async getAdminList(
     filters: { status?: 'online' | 'offline' | 'busy'; search?: string } = {}
-  ): Promise<
-    Array<
-      MachineInfo & {
-        activeSessions: number;
-        healthStatus: 'healthy' | 'warning' | 'offline' | 'unknown';
-        status: 'online' | 'offline' | 'busy';
-      }
-    >
-  > {
+  ): Promise<AdminMachineListItem[]> {
     try {
       let query = db('machines').orderBy('hostname', 'asc');
       if (filters.search) {

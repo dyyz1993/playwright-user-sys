@@ -120,11 +120,8 @@ export const machineSessionsQueryInputSchema = z.object({
 
 // GET /api/machines/:id/sessions 的查询参数：status 只认 active（= created + connected）；limit 1..100，页面用 50
 export const machineSessionsQuerySchema = z.object({
-  status: z
-    .enum(['active'], { errorMap: () => ({ message: 'status 只支持 active' }) })
-    .optional(),
-  limit: z
-    .coerce
+  status: z.enum(['active'], { errorMap: () => ({ message: 'status 只支持 active' }) }).optional(),
+  limit: z.coerce
     .number({ invalid_type_error: 'limit 必须是整数' })
     .int('limit 必须是整数')
     .min(1, 'limit 必须在 1-100 之间')

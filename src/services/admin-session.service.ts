@@ -1,6 +1,8 @@
 import { SessionModel } from '../models/session/index.js';
 import { UserModel } from '../models/user.model.js';
 import { SessionStatus, WebhookEventType } from '@shared/types/index.js';
+import type { Session } from '../models/session/index.js';
+import { logger } from '@shared/utils/logger.js';
 import { createWebhookEvent } from '../utils/webhook.js';
 import { connectionManager } from './machine-grpc/index.js';
 
@@ -8,6 +10,10 @@ export interface BatchReleaseResult {
   released: string[];
   failed: Array<{ sessionId: string; error: string }>;
 }
+
+/** 单条结束的三种结果：路由把它们映射成 404 / 409 / 200 */
+export type ReleaseOneResult =
+  { outcome: 'not_found' } | { outcome: 'already_finished' } | { outcome: 'ok'; session: Session };
 
 // 管理端接口不回传登录态（2026-12-08 热修）：options.storageState / cookies / localStorage 是
 // 明文的登录凭据，管理后台的页面（EJS 不渲染 options）和接口都用不到它们；机器端要真值，
@@ -89,6 +95,46 @@ export async function batchReleaseSessions(sessionIds: string[]): Promise<BatchR
   return { released, failed };
 }
 
+/**
+ * 单条结束（与批量结束行为不同，不要合并）：
+ * - completed / expired 已经是终态：回 409（session_already_finished），不通知机器也不改库；
+ *   批量方法会把这两种也算进 released（只去关浏览器），单条接口必须给出明确的「已结束」语义。
+ * - created / connected / disconnected / error 都可以结束：尽力通知机器关浏览器（失败只记日志）→
+ *   markDisconnected（created / connected 在它的事务里结算；disconnected / error 被终态守卫拦下，状态不变）→
+ *   回读写入的那一行，返回的 status / end_time 都是回读值。
+ */
+export async function releaseOne(sessionId: string): Promise<ReleaseOneResult> {
+  const session = await SessionModel.findById(sessionId);
+  if (!session) {
+    return { outcome: 'not_found' };
+  }
+
+  if (session.status === SessionStatus.COMPLETED || session.status === SessionStatus.EXPIRED) {
+    return { outcome: 'already_finished' };
+  }
+
+  if (session.machine_id) {
+    try {
+      await connectionManager.closeBrowser(session.machine_id, sessionId);
+    } catch (error: unknown) {
+      // 数据库还没进终态，关浏览器失败不阻塞结算（机器可能已经不在线）
+      logger.warn(`结束会话时通知机器释放失败，继续结算 (sessionId: ${sessionId})`, { err: error });
+    }
+  }
+
+  const now = new Date();
+  const startTime = session.start_time ? new Date(session.start_time) : new Date(session.created_at);
+  const duration = Math.floor((now.getTime() - startTime.getTime()) / 1000);
+
+  // markDisconnected 的返回值就是回读的会话；返回 null 说明会话在这一步之前被删了，按不存在处理
+  const updated = await SessionModel.markDisconnected(sessionId, duration);
+  if (!updated) {
+    return { outcome: 'not_found' };
+  }
+
+  return { outcome: 'ok', session: updated };
+}
+
 export async function getUserSessions(userId: number, options: { page: string; limit: string }) {
   const sessions = await SessionModel.findByUserId(userId, options);
   return { ...sessions, items: (sessions.items ?? []).map(redactLoginState) };
@@ -108,13 +154,22 @@ export async function listSessions(query: {
   startDate?: string;
   endDate?: string;
   dateRange?: string;
+  search?: string;
+  machineId?: string;
 }) {
   const page = parseInt(query.page || '1');
   const limit = parseInt(query.limit || '20');
   const sort = query.sort || 'created_at';
   const order = (query.order || 'desc') as 'asc' | 'desc';
 
-  const filters: { status?: string; userId?: number; startDate?: Date; endDate?: Date } = {};
+  const filters: {
+    status?: string;
+    userId?: number;
+    startDate?: Date;
+    endDate?: Date;
+    search?: string;
+    machineId?: string;
+  } = {};
 
   if (query.status) {
     filters.status = query.status;
@@ -122,6 +177,14 @@ export async function listSessions(query: {
 
   if (query.userId) {
     filters.userId = parseInt(query.userId);
+  }
+
+  if (query.search) {
+    filters.search = query.search;
+  }
+
+  if (query.machineId) {
+    filters.machineId = query.machineId;
   }
 
   if (query.dateRange && query.dateRange !== 'all') {

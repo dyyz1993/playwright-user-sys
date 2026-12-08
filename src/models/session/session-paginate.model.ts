@@ -14,11 +14,7 @@ function applySessionFilters(builder: Knex.QueryBuilder, filters?: SessionFilter
     if (status === 'active') {
       builder.whereIn('sessions.status', [SessionStatus.CREATED, SessionStatus.CONNECTED]);
     } else if (status === 'ended') {
-      builder.whereIn('sessions.status', [
-        SessionStatus.DISCONNECTED,
-        SessionStatus.EXPIRED,
-        SessionStatus.COMPLETED,
-      ]);
+      builder.whereIn('sessions.status', [SessionStatus.DISCONNECTED, SessionStatus.EXPIRED, SessionStatus.COMPLETED]);
     } else if (status === 'error') {
       builder.where('sessions.status', SessionStatus.ERROR);
     } else {

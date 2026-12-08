@@ -151,11 +151,18 @@ export const statsMethods = {
         .max({ username: 'users.username' })
         .groupBy('sessions.user_id');
 
-      const byUser = byUserRows
+      interface ByUserRow {
+        user_id: string | number;
+        username: string | null;
+        sessionCount?: string | number;
+        creditsUsed?: string | number;
+      }
+
+      const byUser = (byUserRows as ByUserRow[])
         .map((row) => ({
           user_id: Number(row.user_id),
           username: row.username as string,
-          sessionCount: Number(row.sessionCount),
+          sessionCount: Number(row.sessionCount ?? 0),
           creditsUsed: Number(row.creditsUsed ?? 0),
         }))
         .sort((a, b) => b.sessionCount - a.sessionCount || a.user_id - b.user_id)

@@ -197,17 +197,12 @@ export async function getMachineSessions(request: FastifyRequest<IdParamRoute>, 
     const allSessions = memoryStore.getAllSessions();
     let machineSessions = allSessions.filter((session) => session.machine_id === machineId);
     if (activeOnly) {
-      machineSessions = machineSessions.filter((session) =>
-        activeStatuses.includes(session.status as SessionStatus)
-      );
+      machineSessions = machineSessions.filter((session) => activeStatuses.includes(session.status as SessionStatus));
     }
     if (query.limit !== undefined) {
       // 内存里的会话没有 created_at，按 start_time 倒序取最近的 N 条（建会话时 start_time 和创建时间相同）
       machineSessions = [...machineSessions]
-        .sort(
-          (a, b) =>
-            new Date(b.start_time ?? 0).getTime() - new Date(a.start_time ?? 0).getTime()
-        )
+        .sort((a, b) => new Date(b.start_time ?? 0).getTime() - new Date(a.start_time ?? 0).getTime())
         .slice(0, query.limit);
     }
 

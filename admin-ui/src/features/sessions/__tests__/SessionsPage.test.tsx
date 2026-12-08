@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { toast } from 'sonner';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/errors';
 import { useRuntimeConfig } from '@/api/queries';
 import type { UserSelectProps } from '@/components/shared/UserSelect';
@@ -170,6 +170,18 @@ describe('SessionsPage', () => {
   const refreshMutateAsync = vi.fn();
   const statsRefetch = vi.fn();
   const listRefetch = vi.fn();
+
+  beforeAll(() => {
+    // jsdom 没有 ResizeObserver，Radix Tooltip/Popper 打开时需要它
+    if (typeof globalThis.ResizeObserver === 'undefined') {
+      class ResizeObserverStub {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+      globalThis.ResizeObserver = ResizeObserverStub;
+    }
+  });
 
   beforeEach(() => {
     vi.clearAllMocks();

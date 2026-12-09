@@ -234,4 +234,95 @@ describe('admin-api storage routes - B-09 响应 schema 契约（新字段全部
     expect(body.data.users[0]).not.toHaveProperty('machines');
     expect(body.data).not.toHaveProperty('offlineMachines');
   });
+
+  it('failedMachines 是可选字段：zod 校验通过、不在 required 数组里', async () => {
+    const { storageStatsResponseDataSchema, storageSystemStatsResponseDataSchema } =
+      await import('../../../../routes/admin-api/storage.routes.js');
+    const { zodToJsonSchema } = await import('../../../../utils/json-schema.js');
+
+    expect(
+      storageStatsResponseDataSchema.safeParse({
+        users: [oldShapeUser],
+        total: 1,
+        page: 1,
+        limit: 20,
+        offlineMachines: 0,
+        failedMachines: 1,
+      }).success
+    ).toBe(true);
+    expect(
+      storageSystemStatsResponseDataSchema.safeParse({
+        totalUsers: 1,
+        totalStorageSize: 100,
+        uploadsSize: 0,
+        screenshotsSize: 0,
+        tempSize: 0,
+        userStorageSize: 100,
+        failedMachines: 2,
+      }).success
+    ).toBe(true);
+
+    // 旧代码上红的就是这两条：旧 schema 没有这个字段，生成的 JSON Schema 里没有它的 property
+    const statsJson = zodToJsonSchema(storageStatsResponseDataSchema) as {
+      properties: Record<string, unknown>;
+      required?: string[];
+    };
+    expect(statsJson.properties.failedMachines).toBeDefined();
+    expect(statsJson.required ?? []).not.toContain('failedMachines');
+
+    const systemJson = zodToJsonSchema(storageSystemStatsResponseDataSchema) as {
+      properties: Record<string, unknown>;
+      required?: string[];
+    };
+    expect(systemJson.properties.failedMachines).toBeDefined();
+    expect(systemJson.required ?? []).not.toContain('failedMachines');
+  });
+
+  it('响应序列化：一台在线机器没统计到 → 两个接口都带 failedMachines；服务不回时不出现', async () => {
+    mockAuth.behavior = 'pass';
+    mockAdminStorage.getStorageStats.mockResolvedValue({
+      users: [oldShapeUser],
+      total: 1,
+      page: 1,
+      limit: 20,
+      offlineMachines: 0,
+      failedMachines: 1,
+    });
+    mockAdminStorage.getSystemStorageStats.mockResolvedValue({
+      totalUsers: 1,
+      totalStorageSize: 100,
+      uploadsSize: 0,
+      screenshotsSize: 0,
+      tempSize: 0,
+      userStorageSize: 100,
+      failedMachines: 1,
+    });
+
+    const app = await buildApp();
+
+    // 旧代码上红的就是这两条：响应 schema 没有这个字段时 fastify 序列化会把它剥掉
+    const statsRes = await app.inject({ method: 'GET', url: '/api/admin/storage/stats' });
+    expect(statsRes.statusCode).toBe(200);
+    expect(statsRes.json().data.failedMachines).toBe(1);
+
+    const systemRes = await app.inject({ method: 'GET', url: '/api/admin/storage/system-stats' });
+    expect(systemRes.statusCode).toBe(200);
+    expect(systemRes.json().data.failedMachines).toBe(1);
+
+    // 服务不回（没有统计失败的机器）→ 响应里不出现
+    mockAdminStorage.getStorageStats.mockResolvedValue({ users: [oldShapeUser], total: 1, page: 1, limit: 20 });
+    mockAdminStorage.getSystemStorageStats.mockResolvedValue({
+      totalUsers: 1,
+      totalStorageSize: 100,
+      uploadsSize: 0,
+      screenshotsSize: 0,
+      tempSize: 0,
+      userStorageSize: 100,
+    });
+    const appWithoutField = await buildApp();
+    const statsRes2 = await appWithoutField.inject({ method: 'GET', url: '/api/admin/storage/stats' });
+    expect(statsRes2.json().data).not.toHaveProperty('failedMachines');
+    const systemRes2 = await appWithoutField.inject({ method: 'GET', url: '/api/admin/storage/system-stats' });
+    expect(systemRes2.json().data).not.toHaveProperty('failedMachines');
+  });
 });

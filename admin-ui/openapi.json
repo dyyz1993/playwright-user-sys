@@ -12168,6 +12168,9 @@
                         },
                         "offlineMachines": {
                           "type": "number"
+                        },
+                        "failedMachines": {
+                          "type": "number"
                         }
                       },
                       "required": [
@@ -12652,6 +12655,9 @@
                           "type": "number"
                         },
                         "offlineMachines": {
+                          "type": "number"
+                        },
+                        "failedMachines": {
                           "type": "number"
                         }
                       },

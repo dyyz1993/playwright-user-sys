@@ -361,6 +361,25 @@ describe('StoragePage', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['storage'] });
   });
 
+  it('在线但没统计到的提示在 failedMachines > 0 时出现；两个接口给的值不一样时取较大值', () => {
+    setQueryDefaults(
+      { data: { ...SAMPLE_SYSTEM_STATS, failedMachines: 1 } },
+      { data: { ...SAMPLE_LIST_DATA, failedMachines: 3 } }
+    );
+    renderStoragePage('/storage');
+
+    const note = screen.getByTestId('storage-failed-note');
+    expect(note).toHaveTextContent('3 台机器在线但没能统计到（机器端版本过旧或响应超时），下面的数字不含它们的占用');
+  });
+
+  it('failedMachines 为 0 或字段缺省时不出现提示；offline 与 failed 两条提示互不影响', () => {
+    setQueryDefaults({ data: { ...SAMPLE_SYSTEM_STATS, offlineMachines: 1 } }, { data: { ...SAMPLE_LIST_DATA } });
+    renderStoragePage('/storage');
+
+    expect(screen.getByTestId('storage-offline-note')).toBeInTheDocument();
+    expect(screen.queryByTestId('storage-failed-note')).not.toBeInTheDocument();
+  });
+
   it('行内清理与批量清理打开对话框、切换类型、确认成功打开结果对话框（含两条可选提示）', async () => {
     const user = userEvent.setup();
     cleanupMutateAsync.mockResolvedValue({

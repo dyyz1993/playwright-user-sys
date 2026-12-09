@@ -66,6 +66,7 @@ export default function StoragePage() {
   const limit = userList.data?.limit ?? params.pageSize;
   const totalPages = computeStorageTotalPages(total, limit);
   const offlineMachines = Math.max(systemStats.data?.offlineMachines ?? 0, userList.data?.offlineMachines ?? 0);
+  const failedMachines = Math.max(systemStats.data?.failedMachines ?? 0, userList.data?.failedMachines ?? 0);
   const isRefreshing = systemStats.isFetching || userList.isFetching;
   const hasSearch = Boolean(params.q);
 
@@ -199,6 +200,7 @@ export default function StoragePage() {
         isPending={systemStats.isPending}
         error={systemStats.error ?? null}
         offlineMachines={offlineMachines}
+        failedMachines={failedMachines}
         isRefreshing={isRefreshing}
         onRetryOverview={() => void systemStats.refetch()}
         onRefreshAll={handleRefreshAll}

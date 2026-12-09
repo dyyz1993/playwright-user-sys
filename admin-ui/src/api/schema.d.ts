@@ -5861,6 +5861,7 @@ export interface paths {
                                 page: number;
                                 limit: number;
                                 offlineMachines?: number;
+                                failedMachines?: number;
                             };
                         };
                     };
@@ -6131,6 +6132,7 @@ export interface paths {
                                 tempSize: number;
                                 userStorageSize: number;
                                 offlineMachines?: number;
+                                failedMachines?: number;
                             };
                         };
                     };

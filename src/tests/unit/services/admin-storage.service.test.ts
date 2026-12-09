@@ -384,4 +384,40 @@ describe('AdminStorageService（B-09 机器端汇总）', () => {
 
     expect(result).not.toHaveProperty('offlineMachines');
   });
+
+  // ========================================
+  // failedMachines（在线但这次没统计到的机器数）
+  // ========================================
+  it('一台在线机器没统计到（旧版机器端 UNIMPLEMENTED / 超时）：两个接口都带 failedMachines: 1，offlineMachines 不变', async () => {
+    const cluster = fakeCluster();
+    cluster.failedMachines = [
+      { machineId: 'machine-3', machineName: 'machine-three', error: 'Method ReportUserStorageUsage unimplemented' },
+    ];
+    mockCollectStats.mockResolvedValue(cluster);
+
+    const stats = await getStorageStats({ userId: 7 });
+    expect(stats.offlineMachines).toBe(1);
+    // 旧代码上红的就是这条：旧实现把 cluster.failedMachines 丢掉了
+    expect(stats.failedMachines).toBe(1);
+
+    const system = await getSystemStorageStats();
+    expect(system.offlineMachines).toBe(1);
+    expect(system.failedMachines).toBe(1);
+  });
+
+  it('多台失败取台数；没有统计失败的机器时两个接口都不带 failedMachines 字段', async () => {
+    const cluster = fakeCluster();
+    cluster.failedMachines = [
+      { machineId: 'machine-3', machineName: 'machine-three', error: 'deadline exceeded' },
+      { machineId: 'machine-4', machineName: 'machine-four', error: 'unavailable' },
+    ];
+    mockCollectStats.mockResolvedValue(cluster);
+
+    expect((await getStorageStats({ userId: 7 })).failedMachines).toBe(2);
+    expect((await getSystemStorageStats()).failedMachines).toBe(2);
+
+    mockCollectStats.mockResolvedValue(fakeCluster());
+    expect(await getStorageStats({ userId: 7 })).not.toHaveProperty('failedMachines');
+    expect(await getSystemStorageStats()).not.toHaveProperty('failedMachines');
+  });
 });

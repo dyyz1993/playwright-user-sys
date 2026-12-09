@@ -111,7 +111,8 @@ export default async function userRoutes(fastify: FastifyInstance) {
       schema: {
         body: zodToRequestSchema(updateProfileInputSchema),
         response: {
-          200: zodToJsonSchema(successResponseSchema(userDetailSchema.omit({ status: true }))),
+          // api_key 不再随 /api/users/me 下发（旧个人资料页已下线，新后台按需取回）
+          200: zodToJsonSchema(successResponseSchema(userDetailSchema.omit({ status: true, api_key: true }))),
           400: zodToJsonSchema(errorResponseSchema),
           401: zodToJsonSchema(errorResponseSchema),
         },
@@ -152,7 +153,7 @@ export default async function userRoutes(fastify: FastifyInstance) {
         role: updatedUser.role,
         credits: updatedUser.credits,
         webhook_url: updatedUser.webhook_url,
-        api_key: updatedUser.api_key,
+        // api_key 不再随 PUT /api/users/me 下发（F-13）
         created_at: toISO(updatedUser.created_at),
       });
     })

@@ -1,9 +1,10 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
+import type { paths } from '../schema';
 import { client } from '../client';
-import { useCurrentUser, useLogout, useRuntimeConfig } from '../queries';
+import { useCurrentUser, useLogout, useRuntimeConfig, type CurrentUser } from '../queries';
 
 vi.mock('../client', () => ({
   client: {
@@ -11,6 +12,9 @@ vi.mock('../client', () => ({
     DELETE: vi.fn(),
   },
 }));
+
+/** 与 queries.ts 内部同一个类型表达式：接口文档里 /api/auth/me 的用户对象 */
+type MeUser = paths['/api/auth/me']['get']['responses'][200]['content']['application/json']['data']['user'];
 
 function createWrapper() {
   const queryClient = new QueryClient({
@@ -29,7 +33,12 @@ describe('api/queries', () => {
     vi.clearAllMocks();
   });
 
-  it('useCurrentUser strips api_key from the returned user', async () => {
+  it('CurrentUser 类型就是接口响应类型，且里面没有 api_key（F-13 起后端不再下发，前端也不再剥字段）', async () => {
+    // 类型层守门：CurrentUser 必须和 /api/auth/me 的用户类型完全一致，且里面没有 api_key。
+    // 后端文档若恢复下发 api_key（MeUser 多出字段）而前端忘了处理，这条在 typecheck 就红
+    expectTypeOf<CurrentUser>().toEqualTypeOf<MeUser>();
+    expectTypeOf<'api_key' extends keyof CurrentUser ? true : false>().toEqualTypeOf<false>();
+
     vi.mocked(client.GET).mockResolvedValueOnce({
       data: {
         success: true,
@@ -41,7 +50,6 @@ describe('api/queries', () => {
             role: 'admin',
             status: 'active',
             credits: 1000,
-            api_key: 'sk-secret-key-must-not-leak',
             created_at: '2026-01-01T00:00:00Z',
           },
         },

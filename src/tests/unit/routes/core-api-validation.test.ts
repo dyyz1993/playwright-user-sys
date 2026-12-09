@@ -423,6 +423,9 @@ describe('users 路由（真实 handler）', () => {
     });
     expect(res.statusCode).toBe(200);
     expect(service).toHaveBeenLastCalledWith(7, { email: 'b@example.com', webhook_url: 'https://hooks.example.com/t' });
+    // api_key 不再随 PUT /api/users/me 的响应下发（F-13：旧个人资料页已下线）
+    const body = res.json() as { data: Record<string, unknown> };
+    expect(body.data).not.toHaveProperty('api_key');
 
     const cleared = await app.inject({
       method: 'PUT',

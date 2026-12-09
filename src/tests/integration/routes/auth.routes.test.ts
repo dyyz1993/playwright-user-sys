@@ -160,7 +160,7 @@ describe('Auth Routes集成测试', () => {
       const result = JSON.parse(response.payload);
 
       expect(result.success).toBe(true);
-      expect(result.data.username).toBe('authuser');
+      expect(result.data.user.username).toBe('authuser');
     });
 
     // AR-04: 已认证用户应该获取用户信息
@@ -176,17 +176,20 @@ describe('Auth Routes集成测试', () => {
       expect(response.statusCode).toBe(200);
       const result = JSON.parse(response.payload);
 
-      // 验证返回的用户信息完整
-      expect(result.data).toHaveProperty('id', testUserId);
-      expect(result.data).toHaveProperty('username', 'authuser');
-      expect(result.data).toHaveProperty('credits');
-      expect(result.data).toHaveProperty('api_key');
-      expect(result.data).toHaveProperty('role');
-      expect(result.data).toHaveProperty('email');
+      // 验证返回的用户信息完整（响应是 { success, data: { user } }，字段都在 user 里；
+      // 以前这里直接读 result.data 的顶层字段，GET /api/auth/me 套上 user 包装后就一直没跑到）
+      expect(result.data.user).toHaveProperty('id', testUserId);
+      expect(result.data.user).toHaveProperty('username', 'authuser');
+      expect(result.data.user).toHaveProperty('credits');
+      expect(result.data.user).toHaveProperty('role');
+      expect(result.data.user).toHaveProperty('email');
+
+      // api_key 不再随 /api/auth/me 下发（F-13：旧个人资料页已下线，按需走 GET /api/users/me/api-key）
+      expect(result.data.user).not.toHaveProperty('api_key');
 
       // 敏感字段不应返回
-      expect(result.data).not.toHaveProperty('password');
-      expect(result.data).not.toHaveProperty('status');
+      expect(result.data.user).not.toHaveProperty('password');
+      expect(result.data.user).not.toHaveProperty('status');
     });
 
     // 未认证应该返回401

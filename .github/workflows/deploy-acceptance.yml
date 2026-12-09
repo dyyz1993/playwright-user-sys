@@ -14,7 +14,8 @@ on:
 
 jobs:
   acceptance:
-    runs-on: ubuntu-latest
+    # 不用 ubuntu-latest：它现在已经是 26.04，仓库锁定的 Playwright 没有这个系统的 Chromium 包，浏览器装不上（同 e2e-smoke-test.yml，2026-12-09 踩到）
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
 
     steps:

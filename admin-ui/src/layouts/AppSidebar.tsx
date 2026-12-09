@@ -1,7 +1,7 @@
 import { ChevronsUpDown, LogOut, MonitorPlay, PanelLeftClose, PanelLeftOpen, UserRound } from 'lucide-react';
 import { useState } from 'react';
-import { NavLink, useMatch, useNavigate, useResolvedPath } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
+import { NavLink, useMatch, useNavigate, useResolvedPath } from 'react-router-dom';
 import { useCurrentUser, useLogout } from '@/api/queries';
 import { NAV_ITEMS, type NavGroup, type NavItem } from '@/app/nav';
 import { StatusBadge } from '@/components/shared/StatusBadge';
@@ -75,9 +75,9 @@ function SidebarContent({
   onNavigate?: () => void;
 }) {
   const { data: user } = useCurrentUser();
+  const navigate = useNavigate();
   const logout = useLogout();
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
 
   const isAdmin = user?.role === 'admin';
   const visibleItems = NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin);
@@ -90,12 +90,18 @@ function SidebarContent({
 
   const handleLogout = () => {
     onNavigate?.();
+    // 把全部查询标记失效但「不自动重拉」（refetchType:'none'）：
+    // - 挂载中的观察者（包括还挂在受保护路由上的 RequireAuth）继续看到已有数据，不会
+    //   因重拉拿到 401 → null 而抢先重定向到 /login?returnTo=…（AC-auth-21；实测卸载
+    //   cleanup 里 clear() 也会在提交窗口内触发同样的竞态）
+    // - 登录页挂载时数据已 stale，会重新拉取拿到未登录，不会显示上一个账号
+    // - 再次登录后 login mutation 会再 invalidate(['auth'])，各页挂载即重拉，无陈旧数据
+    // 只失效 current-user：登录页挂载时会重新拉取（拿到未登录），不会复用上一个账号。
+    // refetchType:'none' 保证失效本身不触发重拉，守卫全程看到已有数据。其它查询的残留
+    // 缓存在会话真正失效后由 query-client.ts 的 401 onError 兜底清理并跳转
+    void queryClient.invalidateQueries({ queryKey: ['auth'], refetchType: 'none' });
     void navigate('/login', { replace: true });
-    logout.mutate(undefined, {
-      onSettled: () => {
-        queryClient.clear();
-      },
-    });
+    logout.mutate();
   };
 
   return (

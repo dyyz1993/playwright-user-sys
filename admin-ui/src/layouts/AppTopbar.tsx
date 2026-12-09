@@ -45,7 +45,7 @@ export function AppTopbar({ title, onOpenMobileMenu, onOpenCommandPalette }: App
           variant="outline"
           size="sm"
           onClick={onOpenCommandPalette}
-          aria-label="搜索，打开命令面板"
+          aria-label="搜索 ⌘K，打开命令面板"
           data-testid="topbar-command-trigger"
           className="h-8 gap-2 px-2.5 text-muted-foreground"
         >

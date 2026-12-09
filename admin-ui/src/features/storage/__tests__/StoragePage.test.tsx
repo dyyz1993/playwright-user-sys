@@ -630,8 +630,10 @@ describe('StoragePage', () => {
     await user.click(screen.getByTestId('storage-refresh'));
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['storage'] });
 
-    const carolLink = screen.getByRole('link', { name: 'carol' });
-    expect(carolLink).toHaveAttribute('href', '/users?user=9');
+    // 头像链接和用户名文字链接都叫 carol；两者都指向该用户的详情
+    const carolLinks = screen.getAllByRole('link', { name: 'carol' });
+    expect(carolLinks).toHaveLength(2);
+    for (const link of carolLinks) expect(link).toHaveAttribute('href', '/users?user=9');
 
     await user.click(screen.getByRole('button', { name: '更多：carol' }));
     const popoverCleanup = screen

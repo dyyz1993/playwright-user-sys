@@ -18,7 +18,7 @@ import { homePathFor } from '../utils';
 
 export default function LoginPage() {
   const [searchParams] = useSearchParams();
-  const { data: user, isSuccess, isPending } = useCurrentUser();
+  const { data: user, isSuccess, isPending, isFetching } = useCurrentUser();
   const login = useLogin();
   const [showPassword, setShowPassword] = useState(false);
 
@@ -31,7 +31,10 @@ export default function LoginPage() {
     document.title = '登录 · 管理后台';
   }, []);
 
-  if (isSuccess && user) {
+  // 自动跳转前必须等 current-user 的重新验证结束（isFetching）：登出后这里可能还读到
+  // 失效标记前的旧缓存，立刻弹回受保护页会让守卫重新拉取拿到 401，抢在 /login 落地前
+  // 带上 returnTo 重定向（AC-auth-21）
+  if (isSuccess && user && !isFetching) {
     return <Navigate to={homePathFor(user, searchParams)} replace />;
   }
 

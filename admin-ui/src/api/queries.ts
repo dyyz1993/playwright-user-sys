@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { client } from './client';
 import { toApiError } from './errors';
 import type { paths } from './schema';
@@ -41,13 +41,15 @@ export function useRuntimeConfig() {
 }
 
 export function useLogout() {
-  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async () => {
       const { error, response } = await client.DELETE('/api/auth/session');
       if (error) throw toApiError(response, error);
       return null;
     },
-    onSuccess: () => queryClient.clear(),
+    // 注意：这里不能 queryClient.clear()。导航去 /login 走 React Router 的 transition，负载高时
+    // 迟迟不落地；缓存在登出响应一回来就清掉，会让还挂在受保护路由上的 RequireAuth 立刻观察到
+    // 未登录、抢先重定向到 /login?returnTo=…（AC-auth-21）。清缓存的时机由调用方定：侧栏在
+    // 路由离开受保护壳、守卫已卸载后清（AppSidebar 的卸载清理）
   });
 }

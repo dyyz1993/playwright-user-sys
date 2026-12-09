@@ -78,7 +78,7 @@ describe('api/queries', () => {
     expect(result.current.data).toMatchObject({ version: '1.0.0' });
   });
 
-  it('useLogout calls DELETE /api/auth/session and clears query cache', async () => {
+  it('useLogout calls DELETE /api/auth/session and leaves cache clearing to the caller', async () => {
     vi.mocked(client.DELETE).mockResolvedValueOnce({
       data: { success: true, data: null },
       error: undefined,
@@ -92,6 +92,8 @@ describe('api/queries', () => {
     await result.current.mutateAsync();
 
     expect(client.DELETE).toHaveBeenCalledWith('/api/auth/session');
-    expect(queryClient.getQueryData(['auth', 'me'])).toBeUndefined();
+    // 清缓存不在 hook 里做（见 queries.ts useLogout 的注释）：时机由调用方（侧栏卸载）决定，
+    // 否则守卫会在导航落地前抢先重定向到 /login?returnTo=…
+    expect(queryClient.getQueryData(['auth', 'me'])).toEqual({ id: 1, username: 'admin', role: 'admin' });
   });
 });

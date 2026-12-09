@@ -38,18 +38,10 @@ export function UserMobileCard({
   const isAdmin = user.role === 'admin';
 
   return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={() => onRowClick(user)}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          onRowClick(user);
-        }
-      }}
-      className="space-y-2.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-    >
+    /* 卡片本身不再挂 role="button" / tabIndex：里面本来就有勾选框、按钮和菜单，
+       嵌套交互控件是 axe nested-interactive；键盘入口由下面的「查看详情」按钮承担，
+       鼠标点卡片其余区域打开详情的行为保留 */
+    <div onClick={() => onRowClick(user)} className="space-y-2.5 rounded-md">
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5">
           <div onClick={(event) => event.stopPropagation()}>
@@ -77,6 +69,17 @@ export function UserMobileCard({
       <p className="text-xs text-muted-foreground tabular-nums">{formatDateTime(user.created_at)}</p>
 
       <div className="flex flex-wrap items-center gap-1.5 pt-1" onClick={(event) => event.stopPropagation()}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-8 gap-1 px-2.5 text-xs"
+          aria-label={`查看 ${user.username} 详情`}
+          data-testid="user-row-view"
+          onClick={() => onRowClick(user)}
+        >
+          详情
+        </Button>
         <Button
           type="button"
           variant="outline"

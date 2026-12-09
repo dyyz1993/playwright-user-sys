@@ -1,5 +1,6 @@
 import fs from 'fs/promises';
 import path from 'path';
+import type { Dirent } from 'fs';
 import { logger } from '@shared/utils/logger.js';
 import { machineEnv } from '../config.js';
 import { getUserDataRoot } from '../browser-utils.js';
@@ -82,88 +83,248 @@ export function orphanUserDataMaxAgeHours(): number {
 }
 
 /**
- * 计算目录的总字节数（递归）。目录不存在 / 不可访问返回 0，不让统计失败。
+ * 存储扫描的并发上限：一次扫描里同时在途的 fs 操作数（文件 stat 与目录遍历共用同一个信号量）。
+ * 大目录有几万个条目，一次性全发出去会同时占几万个文件句柄；全部串行又太慢（几万个文件要 10 秒以上，
+ * 管理端 30 秒就会超时）。几十个在途既把单次 stat 的耗时摊平，又不会把句柄数打满。
+ * 递归子目录走的是同一个信号量，所以整体在途的操作数任何时刻都不超过这个上限。
  */
-export async function getDirectorySize(dirPath: string): Promise<number> {
+export const STORAGE_SCAN_MAX_CONCURRENT_STATS = 32;
+
+/** 一次遍历同时收集的目录信息：总字节数、最新一个文件的修改时间、直接子目录数 */
+interface DirectoryScanResult {
+  size: number;
+  newestMtimeMs: number;
+  dirCount: number;
+}
+
+const EMPTY_SCAN: DirectoryScanResult = { size: 0, newestMtimeMs: 0, dirCount: 0 };
+
+/** 计数信号量：限制同时在途的 fs 操作数（acquire → 操作 → release） */
+class FsLimiter {
+  private readonly limit: number;
+  private active = 0;
+  private waiters: Array<() => void> = [];
+
+  constructor(limit: number) {
+    this.limit = limit;
+  }
+
+  acquire(): Promise<void> | void {
+    if (this.active < this.limit) {
+      this.active++;
+      return;
+    }
+    return new Promise<void>((resolve) => {
+      this.waiters.push(resolve);
+    });
+  }
+
+  release(): void {
+    const next = this.waiters.shift();
+    if (next) {
+      // 槽位直接移交给下一个等待者（active 不变，避免两个等待者同时持槽）
+      next();
+      return;
+    }
+    this.active--;
+  }
+}
+
+/** 受限并发地 stat 一个文件；文件在扫描过程中被删掉时返回 null（跳过，不让统计失败） */
+async function statFileLimited(fullPath: string, limiter: FsLimiter): Promise<DirectoryScanResult | null> {
+  await limiter.acquire();
+  try {
+    const stats = await fs.stat(fullPath);
+    return { size: stats.size, newestMtimeMs: stats.mtimeMs, dirCount: 0 };
+  } catch (error: unknown) {
+    logger.warn(`统计文件大小失败 ${fullPath}: ${error}`);
+    return null;
+  } finally {
+    limiter.release();
+  }
+}
+
+/**
+ * 一次遍历目录树，同时得到总字节数、最新一个文件的修改时间和直接子目录数。
+ * 只看文件的 mtime，不看目录本身——目录 mtime 只反映直接子项的增删，Chrome 在深层子目录
+ * 写文件不动它，用它判过期会漏。目录不存在 / 不可访问返回全 0，不让统计失败；
+ * 扫描过程中被删掉的文件跳过。所有 stat 与子目录遍历共用同一个 limiter：
+ * 任何时刻整体在途的操作数不超过 STORAGE_SCAN_MAX_CONCURRENT_STATS。
+ */
+async function scanDirectoryTree(dirPath: string, limiter: FsLimiter): Promise<DirectoryScanResult> {
+  await limiter.acquire();
   let entries;
   try {
     entries = await fs.readdir(dirPath, { withFileTypes: true });
   } catch {
-    return 0;
+    return EMPTY_SCAN;
+  } finally {
+    limiter.release();
   }
 
-  let total = 0;
+  const childTasks: Array<Promise<DirectoryScanResult | null>> = [];
   for (const entry of entries) {
     const fullPath = path.join(dirPath, entry.name);
     if (entry.isDirectory()) {
-      total += await getDirectorySize(fullPath);
+      childTasks.push(scanDirectoryTree(fullPath, limiter));
     } else if (entry.isFile()) {
-      try {
-        const stats = await fs.stat(fullPath);
-        total += stats.size;
-      } catch (error: unknown) {
-        // 文件可能在扫描过程中被删掉，跳过
-        logger.warn(`统计文件大小失败 ${fullPath}: ${error}`);
-      }
+      childTasks.push(statFileLimited(fullPath, limiter));
     }
   }
-  return total;
+
+  let size = 0;
+  let newestMtimeMs = 0;
+  if (childTasks.length > 0) {
+    const results = await Promise.all(childTasks);
+    for (const result of results) {
+      if (!result) continue;
+      size += result.size;
+      if (result.newestMtimeMs > newestMtimeMs) newestMtimeMs = result.newestMtimeMs;
+    }
+  }
+  return { size, newestMtimeMs, dirCount: entries.filter((entry) => entry.isDirectory()).length };
+}
+
+/**
+ * 计算目录的总字节数（递归、受限并发）。目录不存在 / 不可访问返回 0，不让统计失败。
+ * 清理路径在用（removeDirMeasured）：语义与旧串行版一致，不缓存。
+ */
+export async function getDirectorySize(dirPath: string): Promise<number> {
+  return (await scanDirectoryTree(dirPath, new FsLimiter(STORAGE_SCAN_MAX_CONCURRENT_STATS))).size;
 }
 
 /**
  * 目录里最新一个文件的修改时间（递归取 mtime 最大值）。只看文件，不看目录本身——
  * 目录 mtime 只反映直接子项的增删，Chrome 在深层子目录写文件不动它，用它判过期会漏。
- * 目录不存在 / 没有文件返回 0。
+ * 目录不存在 / 没有文件返回 0。清理路径在用（过期判定）：语义与旧串行版一致，不缓存。
  */
 export async function getNewestFileMtimeMs(dirPath: string): Promise<number> {
-  let entries;
-  try {
-    entries = await fs.readdir(dirPath, { withFileTypes: true });
-  } catch {
-    return 0;
-  }
-
-  let newest = 0;
-  for (const entry of entries) {
-    const fullPath = path.join(dirPath, entry.name);
-    if (entry.isDirectory()) {
-      newest = Math.max(newest, await getNewestFileMtimeMs(fullPath));
-    } else if (entry.isFile()) {
-      try {
-        const stats = await fs.stat(fullPath);
-        newest = Math.max(newest, stats.mtimeMs);
-      } catch {
-        // 文件可能在扫描过程中被删掉，跳过
-      }
-    }
-  }
-  return newest;
+  return (await scanDirectoryTree(dirPath, new FsLimiter(STORAGE_SCAN_MAX_CONCURRENT_STATS))).newestMtimeMs;
 }
 
-/** sessions/ 下的会话目录个数（只数目录） */
-async function countSessionDirs(sessionsDir: string): Promise<number> {
-  try {
-    const entries = await fs.readdir(sessionsDir, { withFileTypes: true });
-    return entries.filter((entry) => entry.isDirectory()).length;
-  } catch {
-    return 0;
+/** 用户目录里一个条目的统计结果（折叠进用户的各字段或「其它占用」） */
+type UserDirPartResult =
+  | { part: 'sessions'; size: number; sessionDirCount: number }
+  | { part: 'shared'; size: number; newestFileMtimeMs: number }
+  | { part: 'other'; size: number }
+  | null;
+
+/** 扫描用户目录下的一个条目：sessions/（大小 + 会话目录数）、shared/（大小 + 最新文件 mtime）、其余条目的大小 */
+async function scanUserDirEntry(userDir: string, entry: Dirent, limiter: FsLimiter): Promise<UserDirPartResult> {
+  const fullPath = path.join(userDir, entry.name);
+  if (entry.isDirectory() && entry.name === 'sessions') {
+    const scan = await scanDirectoryTree(fullPath, limiter);
+    return { part: 'sessions', size: scan.size, sessionDirCount: scan.dirCount };
   }
+  if (entry.isDirectory() && entry.name === 'shared') {
+    const scan = await scanDirectoryTree(fullPath, limiter);
+    return { part: 'shared', size: scan.size, newestFileMtimeMs: scan.newestMtimeMs };
+  }
+  if (entry.isDirectory()) {
+    const scan = await scanDirectoryTree(fullPath, limiter);
+    return { part: 'other', size: scan.size };
+  }
+  if (entry.isFile()) {
+    const stats = await statFileLimited(fullPath, limiter);
+    return stats ? { part: 'other', size: stats.size } : null;
+  }
+  return null;
 }
 
 /**
- * 路径安全：由 userId 推导出它在用户数据根目录下的目录，并确认解析后仍在根目录之内。
- * userId 会被拼进递归删除的路径，绝不能让调用方借它指到根目录之外。越界返回 null（调用方拒绝并留日志）。
+ * 扫描一个用户目录：sessions/（大小 + 会话目录数）、shared/（大小 + 最新文件 mtime）、其余条目的大小。
  */
-export function resolveUserDirInsideRoot(root: string, userId: string | number): string | null {
-  const candidate = path.resolve(root, String(userId));
-  return resolvePathInsideRoots(candidate, [root]);
+async function scanUserDirectory(
+  userId: number,
+  userDir: string,
+  limiter: FsLimiter
+): Promise<{ entry: UserStorageUsageEntry; userTotalSize: number }> {
+  let entries;
+  try {
+    entries = await fs.readdir(userDir, { withFileTypes: true });
+  } catch {
+    // 用户目录不可读：全 0（与逐个子路径拿不到时的结果一致），不让统计失败
+    const entry: UserStorageUsageEntry = {
+      userId,
+      sessionsSize: 0,
+      sharedSize: 0,
+      sessionsCount: 0,
+      sharedLastModifiedMs: 0,
+    };
+    return { entry, userTotalSize: 0 };
+  }
+
+  const tasks: Array<Promise<UserDirPartResult>> = [];
+  for (const entry of entries) {
+    tasks.push(scanUserDirEntry(userDir, entry, limiter));
+  }
+
+  let sessionsSize = 0;
+  let sharedSize = 0;
+  let sessionsCount = 0;
+  let sharedLastModifiedMs = 0;
+  let otherSize = 0;
+  if (tasks.length > 0) {
+    const results = await Promise.all(tasks);
+    for (const result of results) {
+      if (!result) continue;
+      if (result.part === 'sessions') {
+        sessionsSize = result.size;
+        // sessionsCount 的口径：sessions/ 下实际存在的会话目录个数（进行中的和崩溃残留的都算）
+        sessionsCount = result.sessionDirCount;
+      } else if (result.part === 'shared') {
+        sharedSize = result.size;
+        sharedLastModifiedMs = result.newestFileMtimeMs;
+      } else {
+        otherSize += result.size;
+      }
+    }
+  }
+
+  return {
+    entry: { userId, sessionsSize, sharedSize, sessionsCount, sharedLastModifiedMs },
+    // 用户目录的总字节数（= 它对系统合计的贡献）
+    userTotalSize: sessionsSize + sharedSize + otherSize,
+  };
 }
 
-/** 扫描用户数据根目录，按用户汇总磁盘占用 */
-export async function reportUserStorageUsage(): Promise<UserStorageReport> {
+/** 根目录下一个条目的统计结果：要么是某用户的统计，要么是只进系统合计的占用 */
+type RootEntryResult =
+  | { part: 'systemOnly'; size: number }
+  | { part: 'user'; userEntry: UserStorageUsageEntry; userTotalSize: number }
+  | null;
+
+/** 扫描根目录下的一个条目（并发单位）：用户目录 / 兼容布局 sessions/ / 非数字目录 / 根文件 */
+async function scanRootEntry(root: string, entry: Dirent, limiter: FsLimiter): Promise<RootEntryResult> {
+  const fullPath = path.join(root, entry.name);
+  if (entry.isDirectory()) {
+    // 兼容布局 <root>/sessions/<sessionId>：不属于任何用户，只计入系统合计
+    if (entry.name === 'sessions') {
+      const scan = await scanDirectoryTree(fullPath, limiter);
+      return { part: 'systemOnly', size: scan.size };
+    }
+    const userId = Number.parseInt(entry.name, 10);
+    if (!Number.isFinite(userId)) {
+      // 名字不是数字的目录：不属于任何用户，只计入系统合计（旧实现由整树扫描覆盖到）
+      const scan = await scanDirectoryTree(fullPath, limiter);
+      return { part: 'systemOnly', size: scan.size };
+    }
+    const { entry: userEntry, userTotalSize } = await scanUserDirectory(userId, fullPath, limiter);
+    return { part: 'user', userEntry, userTotalSize };
+  }
+  if (entry.isFile()) {
+    const stats = await statFileLimited(fullPath, limiter);
+    return stats ? { part: 'systemOnly', size: stats.size } : null;
+  }
+  return null;
+}
+
+/**
+ * 扫描用户数据根目录，按用户汇总磁盘占用：整棵树只走一遍（每个文件 stat 一次），
+ * 文件的 stat 与目录遍历受限并发（STORAGE_SCAN_MAX_CONCURRENT_STATS）。
+ */
+async function scanUserStorageUsage(): Promise<UserStorageReport> {
   const root = getUserDataRoot();
-  const users: UserStorageUsageEntry[] = [];
-  let totalUsers = 0;
 
   let entries;
   try {
@@ -173,30 +334,59 @@ export async function reportUserStorageUsage(): Promise<UserStorageReport> {
     return { users: [], totalUserDataSize: 0, totalUsers: 0 };
   }
 
+  const limiter = new FsLimiter(STORAGE_SCAN_MAX_CONCURRENT_STATS);
+  const users: UserStorageUsageEntry[] = [];
+  let totalUserDataSize = 0;
+  let totalUsers = 0;
+
+  const tasks: Array<Promise<RootEntryResult>> = [];
   for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    // 兼容布局 <root>/sessions/<sessionId>：不属于任何用户，只计入系统合计
-    if (entry.name === 'sessions') continue;
-    const userId = Number.parseInt(entry.name, 10);
-    if (!Number.isFinite(userId)) continue;
-    totalUsers++;
+    tasks.push(scanRootEntry(root, entry, limiter));
+  }
 
-    const userDir = path.join(root, entry.name);
-    const sessionsDir = path.join(userDir, 'sessions');
-    const sharedDir = path.join(userDir, 'shared');
-    const [sessionsSize, sharedSize, sessionsCount, sharedLastModifiedMs] = await Promise.all([
-      getDirectorySize(sessionsDir),
-      getDirectorySize(sharedDir),
-      countSessionDirs(sessionsDir),
-      getNewestFileMtimeMs(sharedDir),
-    ]);
-
-    users.push({ userId, sessionsSize, sharedSize, sessionsCount, sharedLastModifiedMs });
+  if (tasks.length > 0) {
+    const results = await Promise.all(tasks);
+    for (const result of results) {
+      if (!result) continue;
+      if (result.part === 'user') {
+        totalUsers++;
+        users.push(result.userEntry);
+        totalUserDataSize += result.userTotalSize;
+      } else {
+        totalUserDataSize += result.size;
+      }
+    }
   }
 
   users.sort((a, b) => a.userId - b.userId);
-  const totalUserDataSize = await getDirectorySize(root);
+  // 定义不变：totalUserDataSize = 整个用户数据根目录的字节数（含不计入任何用户的条目）
   return { users, totalUserDataSize, totalUsers };
+}
+
+/**
+ * 扫描用户数据根目录，按用户汇总磁盘占用。
+ *
+ * 同一时间只有一个扫描在跑（B-09 修复）：扫描进行中时后来的调用等同一个结果；
+ * **不缓存**——一次扫描结束后再来调用就重新扫（用户点「清理」以后页面会刷新，必须立刻反映新数字）。
+ * 扫描出错时所有等待者拿到同一个错误，状态在 finally 里清掉，下一次调用能正常重新扫描。
+ */
+let inFlightReport: Promise<UserStorageReport> | null = null;
+
+export function reportUserStorageUsage(): Promise<UserStorageReport> {
+  if (inFlightReport) return inFlightReport;
+  inFlightReport = scanUserStorageUsage().finally(() => {
+    inFlightReport = null;
+  });
+  return inFlightReport;
+}
+
+/**
+ * 路径安全：由 userId 推导出它在用户数据根目录下的目录，并确认解析后仍在根目录之内。
+ * userId 会被拼进递归删除的路径，绝不能让调用方借它指到根目录之外。越界返回 null（调用方拒绝并留日志）。
+ */
+export function resolveUserDirInsideRoot(root: string, userId: string | number): string | null {
+  const candidate = path.resolve(root, String(userId));
+  return resolvePathInsideRoots(candidate, [root]);
 }
 
 /** 这个用户是否有进行中的会话（活跃目录集合里有没有落在该用户目录之下的） */

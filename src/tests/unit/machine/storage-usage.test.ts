@@ -46,6 +46,9 @@ import {
   resolveUserDirInsideRoot,
   SHARED_CACHE_CLEANUP_SUBDIRS,
 } from '../../../machine/services/storage-usage.service.js';
+import type { UserStorageReport } from '../../../machine/services/storage-usage.service.js';
+import { getUserDataRoot } from '../../../machine/browser-utils.js';
+import { logger } from '@shared/utils/logger.js';
 
 let tmpRoot: string;
 
@@ -364,5 +367,172 @@ describe('共享缓存清理清单（验收第 6 条：清单外一个都不删�
 
   it('共享目录还不存在时不抛错', async () => {
     await expect(cleanupSharedProfileCaches(path.join(tmpRoot, '404', 'shared'))).resolves.toBeUndefined();
+  });
+});
+
+// ======================================================================
+// 回归守卫（专属验收第 1 条）：参照实现 = HEAD 版本的串行实现原样拷贝（只有函数名
+// 加了 Ref 后缀、fs 引用换成测试文件里的 fsPromises）。新实现（一遍扫完 + 受限并发）
+// 在同一棵目录树上必须逐项返回同样的数字。本用例在旧代码上本来就是绿的，它是回归守卫。
+// ======================================================================
+
+/** HEAD 版 getDirectorySize（对每个文件串行 stat），原样拷贝 */
+async function getDirectorySizeRef(dirPath: string): Promise<number> {
+  let entries;
+  try {
+    entries = await fsPromises.readdir(dirPath, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+
+  let total = 0;
+  for (const entry of entries) {
+    const fullPath = path.join(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      total += await getDirectorySizeRef(fullPath);
+    } else if (entry.isFile()) {
+      try {
+        const stats = await fsPromises.stat(fullPath);
+        total += stats.size;
+      } catch (error: unknown) {
+        // 文件可能在扫描过程中被删掉，跳过
+        logger.warn(`统计文件大小失败 ${fullPath}: ${error}`);
+      }
+    }
+  }
+  return total;
+}
+
+/** HEAD 版 getNewestFileMtimeMs（串行），原样拷贝 */
+async function getNewestFileMtimeMsRef(dirPath: string): Promise<number> {
+  let entries;
+  try {
+    entries = await fsPromises.readdir(dirPath, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+
+  let newest = 0;
+  for (const entry of entries) {
+    const fullPath = path.join(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      newest = Math.max(newest, await getNewestFileMtimeMsRef(fullPath));
+    } else if (entry.isFile()) {
+      try {
+        const stats = await fsPromises.stat(fullPath);
+        newest = Math.max(newest, stats.mtimeMs);
+      } catch {
+        // 文件可能在扫描过程中被删掉，跳过
+      }
+    }
+  }
+  return newest;
+}
+
+/** HEAD 版 countSessionDirs，原样拷贝 */
+async function countSessionDirsRef(sessionsDir: string): Promise<number> {
+  try {
+    const entries = await fsPromises.readdir(sessionsDir, { withFileTypes: true });
+    return entries.filter((entry) => entry.isDirectory()).length;
+  } catch {
+    return 0;
+  }
+}
+
+/** HEAD 版 reportUserStorageUsage（串行），原样拷贝 */
+async function reportUserStorageUsageRef(): Promise<UserStorageReport> {
+  const root = getUserDataRoot();
+  const users: UserStorageReport['users'] = [];
+  let totalUsers = 0;
+
+  let entries;
+  try {
+    entries = await fsPromises.readdir(root, { withFileTypes: true });
+  } catch {
+    // 根目录还不存在（还没有任何会话跑过）：全是 0，不是错误
+    return { users: [], totalUserDataSize: 0, totalUsers: 0 };
+  }
+
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    // 兼容布局 <root>/sessions/<sessionId>：不属于任何用户，只计入系统合计
+    if (entry.name === 'sessions') continue;
+    const userId = Number.parseInt(entry.name, 10);
+    if (!Number.isFinite(userId)) continue;
+    totalUsers++;
+
+    const userDir = path.join(root, entry.name);
+    const sessionsDir = path.join(userDir, 'sessions');
+    const sharedDir = path.join(userDir, 'shared');
+    const [sessionsSize, sharedSize, sessionsCount, sharedLastModifiedMs] = await Promise.all([
+      getDirectorySizeRef(sessionsDir),
+      getDirectorySizeRef(sharedDir),
+      countSessionDirsRef(sessionsDir),
+      getNewestFileMtimeMsRef(sharedDir),
+    ]);
+
+    users.push({ userId, sessionsSize, sharedSize, sessionsCount, sharedLastModifiedMs });
+  }
+
+  users.sort((a, b) => a.userId - b.userId);
+  const totalUserDataSize = await getDirectorySizeRef(root);
+  return { users, totalUserDataSize, totalUsers };
+}
+
+describe('reportUserStorageUsage —— 新旧实现数字一致（回归守卫，验收第 1 条）', () => {
+  /** 造一棵覆盖所有口径分支的目录树：两个用户、多级子目录、兼容布局、非数字目录、根文件，文件数超过并发上限 */
+  function buildMixedTree(): void {
+    const oldMs = now - 40 * DAY;
+    const recentMs = now - 5 * 60 * 1000;
+
+    // 用户 101：sessions/ 下 3 个会话目录（s1 带多级子目录和 40 个文件，超过并发上限 32）
+    for (let i = 0; i < 40; i++) {
+      writeFile(path.join(tmpRoot, '101', 'sessions', 's1', 'sub1', 'sub2', `f${i}.bin`), 10 + i);
+    }
+    writeFile(path.join(tmpRoot, '101', 'sessions', 's2', 'a.bin'), 111);
+    writeFile(path.join(tmpRoot, '101', 'sessions', 's3', 'nested', 'b.bin'), 222);
+    // shared/：「目录修改时间很旧、文件很新」的样本
+    writeOldDirNewFile(path.join(tmpRoot, '101', 'shared', 'Default', 'Cache'), 300, oldMs, recentMs);
+    writeFile(path.join(tmpRoot, '101', 'shared', 'Cookies'), 20, recentMs);
+    // 用户目录下多一个别的子目录和一个文件
+    writeFile(path.join(tmpRoot, '101', 'notes', 'memo.bin'), 500);
+    writeFile(path.join(tmpRoot, '101', 'note.txt'), 7);
+
+    // 用户 202：小一点的树
+    writeFile(path.join(tmpRoot, '202', 'sessions', 's1', 'c.bin'), 333);
+    writeFile(path.join(tmpRoot, '202', 'shared', 'd.bin'), 444, now - 2 * DAY);
+
+    // 根目录：名字不是数字的目录、一个文件、兼容布局 sessions/<id>
+    writeFile(path.join(tmpRoot, 'not-a-user', 'e.bin'), 555);
+    writeFile(path.join(tmpRoot, 'readme.txt'), 66);
+    writeFile(path.join(tmpRoot, 'sessions', 'legacy-sid', 'g.bin'), 777);
+  }
+
+  it('同一棵目录树上与 HEAD 串行实现逐项相等（每用户四项 + totalUserDataSize + totalUsers）', async () => {
+    const oldMs = now - 40 * DAY;
+    buildMixedTree();
+
+    const reference = await reportUserStorageUsageRef();
+    const actual = await reportUserStorageUsage();
+
+    expect(actual).toEqual(reference);
+    // 关键字段单独列出，失败时更好定位（toEqual 全等已覆盖，这里是可读性兜底）
+    expect(actual.totalUsers).toBe(2);
+    expect(actual.users.map((user) => user.userId)).toEqual([101, 202]);
+    expect(actual.users[0].sessionsCount).toBe(3);
+    // s1 的 40 个文件是 10+i 字节（10..49，合计 1180）+ s2 111 + s3 222
+    expect(actual.users[0].sessionsSize).toBe(1180 + 111 + 222);
+    expect(actual.users[0].sharedLastModifiedMs).toBeGreaterThan(oldMs + 10 * DAY);
+    expect(actual.totalUserDataSize).toBe(
+      actual.users[0].sessionsSize +
+        actual.users[0].sharedSize +
+        500 +
+        7 +
+        actual.users[1].sessionsSize +
+        actual.users[1].sharedSize +
+        555 +
+        66 +
+        777
+    );
   });
 });

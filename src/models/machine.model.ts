@@ -367,6 +367,14 @@ export class MachineModel {
         );
       }
 
+      // 会话亲和：先在「未过载的候选」里认领偏好机器——必须在下面的过载兜底之前取。
+      // rejectWhenOverloaded=false 时兜底会把过载机器塞回 candidates，之后再看偏好就会
+      // 「偏好机器哪怕过载、哪怕实例数最多也被选中」，与「目标机器不可用就回退按负载分配」
+      // 不一致，还在全部过载时往最熟的那台压。塞回来的过载机器不认偏好
+      const preferredCandidate = options.preferMachineId
+        ? candidates.find((candidate) => candidate.id === options.preferMachineId)
+        : undefined;
+
       if (candidates.length === 0) {
         if (rejectWhenOverloaded) {
           const reasonList = overloaded.map((item) => `${item.id} (${item.reason})`).join(', ');
@@ -393,18 +401,17 @@ export class MachineModel {
         );
       }
 
-      // 会话亲和：偏好机器通过了全部过滤（在线 / 并发槽 / 熔断 / 过载）就直接选它，
-      // 不看实例数 / 宿主机 CPU 排序——登录态在本地盘的会话优先回到那台机器；
-      // 不在候选里就回退为按负载分配，亲和绝不绕过保护
+      // 会话亲和：偏好机器通过了全部过滤（在线 / 并发槽 / 熔断 / 过载，见上面的提前认领）就
+      // 直接选它，不看实例数 / 宿主机 CPU 排序——登录态在本地盘的会话优先回到那台机器；
+      // 未过载候选里没有它（离线 / 满 / 熔断 / 过载）就回退为按负载分配，亲和绝不绕过保护
       if (options.preferMachineId) {
-        const preferred = candidates.find((candidate) => candidate.id === options.preferMachineId);
-        if (preferred) {
+        if (preferredCandidate) {
           logger.info(
-            `会话亲和: 目标机器 ${preferred.id} 可用，优先分配 (${preferred.instance_count}/${preferred.max_instances})`
+            `会话亲和: 目标机器 ${preferredCandidate.id} 可用，优先分配 (${preferredCandidate.instance_count}/${preferredCandidate.max_instances})`
           );
-          return mapMachineRow(preferred);
+          return mapMachineRow(preferredCandidate);
         }
-        logger.info(`会话亲和: 目标机器 ${options.preferMachineId} 不在可用候选里，回退为按负载分配`);
+        logger.info(`会话亲和: 目标机器 ${options.preferMachineId} 不在未过载的可用候选里，回退为按负载分配`);
       }
 
       const machine = candidates[0];

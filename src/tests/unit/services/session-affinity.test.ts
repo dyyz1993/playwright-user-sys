@@ -250,4 +250,59 @@ describe('findLoginStateHomeMachineId 推断', () => {
       'aff-machine-path-home'
     );
   });
+
+  it('AFF-Q8: 混用用户——匹配行前面有 30 条不匹配的新行，仍能推断到（SQL 先按字段名粗筛）', async () => {
+    await seedUser(10);
+    // 30 条更新的非匹配行：其中 3 条带 sharedUserData:false（LIKE 命中键名、逐行判断时被
+    // 精确条件排除），其余是普通会话。旧实现只看「最近 20 条」，匹配行早被挤出窗口，
+    // 混用用户的亲和静默失效
+    for (let i = 0; i < 30; i++) {
+      const options = i % 10 === 0 ? { sharedUserData: false } : { userAgent: `plain-${i}` };
+      await seedSession({
+        userId: 10,
+        machineId: `aff-machine-plain-${i}`,
+        status: SessionStatus.DISCONNECTED,
+        options,
+        createdAt: minutesAgo(60 + i),
+      });
+    }
+    await seedSession({
+      userId: 10,
+      machineId: 'aff-machine-home',
+      status: SessionStatus.DISCONNECTED,
+      options: { sharedUserData: true },
+      createdAt: minutesAgo(90),
+    });
+
+    expect(await findLoginStateHomeMachineId(10, { sharedUserData: true })).toBe('aff-machine-home');
+  });
+
+  it('历史行 options 存成空串 / 字符串 null：安全跳过不抛错（空串不是 NULL，whereNotNull 查得出来）', async () => {
+    // MySQL 的 JSON 列插不进空串（非法 JSON），这类行只可能出现在 sqlite / 历史 TEXT 列；
+    // 逐行 parse 对它们返回 null，按无线索跳过
+    await seedUser(11);
+    await seedSession({
+      userId: 11,
+      machineId: 'aff-machine-empty-opts',
+      status: SessionStatus.DISCONNECTED,
+      options: '',
+      createdAt: minutesAgo(5),
+    });
+    await seedSession({
+      userId: 11,
+      machineId: 'aff-machine-null-opts',
+      status: SessionStatus.DISCONNECTED,
+      options: 'null',
+      createdAt: minutesAgo(6),
+    });
+    await seedSession({
+      userId: 11,
+      machineId: 'aff-machine-home',
+      status: SessionStatus.DISCONNECTED,
+      options: { sharedUserData: true },
+      createdAt: minutesAgo(60),
+    });
+
+    expect(await findLoginStateHomeMachineId(11, { sharedUserData: true })).toBe('aff-machine-home');
+  });
 });

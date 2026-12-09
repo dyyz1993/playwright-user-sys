@@ -225,4 +225,20 @@ describe('会话亲和集成测试', () => {
     expect(await countCreatedSessionsOn(userId, MACHINE_A)).toBe(1);
     expect(await countCreatedSessionsOn(userId, MACHINE_B)).toBe(0);
   });
+
+  it('AFF-I6: 混用用户——30 条更新的非共享会话行之后，仍能推断到早期的共享会话机器', async () => {
+    const { userId, token } = await setupUserAndMachines();
+    // 30 条更新的非共享行把旧实现的「最近 20 条」窗口填满（都是 machine-a），
+    // 共享目录其实在 machine-b——SQL 字段名粗筛必须把它捞出来
+    for (let i = 0; i < 30; i++) {
+      await seedPastSession(userId, MACHINE_A, { userAgent: `plain-${i}` }, 60 + i);
+    }
+    await seedPastSession(userId, MACHINE_B, { sharedUserData: true }, 90);
+
+    const response = await createSession(token, { sharedUserData: true });
+
+    expect(response.statusCode).toBe(201);
+    expect(await countCreatedSessionsOn(userId, MACHINE_B)).toBe(1);
+    expect(await countCreatedSessionsOn(userId, MACHINE_A)).toBe(0);
+  });
 });

@@ -172,4 +172,22 @@ describe('MachineModel.findAvailable - preferMachineId（会话亲和）', () =>
 
     expect(available?.id).toBe('aff-machine-b');
   });
+
+  it('AFF-M7: 全部过载且 rejectWhenOverloaded=false → 过载兜底塞回的候选不认偏好，选实例数最少的', async () => {
+    // 生产环境跑 MACHINE_REJECT_WHEN_OVERLOADED=false：全部过载时 findAvailable 会把过载机器
+    // 兜底塞回候选。偏好必须在兜底「之前」从未过载候选里认领——兜底塞回来的过载机器不算
+    // 「可用」，否则偏好机器哪怕过载、哪怕实例数最多也会被选中，全部过载时还往最熟的那台压
+    await connectedMachines(['aff-machine-prefer', 'aff-machine-mid', 'aff-machine-least']);
+    await seedMachine('aff-machine-prefer', { cpu: 95, instanceCount: 8, maxInstances: 10 });
+    await seedMachine('aff-machine-mid', { cpu: 96, instanceCount: 4, maxInstances: 10 });
+    await seedMachine('aff-machine-least', { cpu: 97, instanceCount: 1, maxInstances: 10 });
+
+    const available = await MachineModel.findAvailable({
+      ...options,
+      preferMachineId: 'aff-machine-prefer',
+      rejectWhenOverloaded: false,
+    });
+
+    expect(available?.id).toBe('aff-machine-least');
+  });
 });

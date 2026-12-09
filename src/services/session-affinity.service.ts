@@ -21,6 +21,9 @@ import { SessionStatus, type SessionCreateOptions } from '@shared/types/index.js
  *
  * 这里只负责「推断」，选机器时的保护（在线 / 并发槽 / 熔断 / 过载）一概在
  * MachineModel.findAvailable 里照常生效：偏好机器不可用就回退按负载分配，亲和绝不绕过保护。
+ * 「不可用」包含过载——生产环境跑 MACHINE_REJECT_WHEN_OVERLOADED=false，全部过载时
+ * findAvailable 会把过载机器兜底塞回候选，但偏好只在「未过载的候选」里认领（见那里的注释），
+ * 过载的偏好机器不会被选中，避免全部过载时还往最熟的那台压。
  */
 
 /** 该会话的登录态是否只存在于某台机器的本地盘（需要亲和） */
@@ -69,17 +72,27 @@ async function hasActiveSharedSession(userId: number): Promise<boolean> {
 }
 
 /**
- * 该用户最近一条匹配会话行的 machine_id：created_at 倒序扫最近 20 条（走 idx_sessions_user_id），
- * options 匹配的第一条即返回。用户 id 没有索引以外的过滤可用——匹配逻辑（options 的 JSON 内容）
- * 无法下推到 SQL，靠 limit + 逐行 parse。
+ * 该用户最近一条匹配会话行的 machine_id。
+ *
+ * 两层过滤：
+ * 1. SQL 里按 options 的「字段名」LIKE 粗筛——混用用户（大部分会话不带登录态选项、偶尔带一次）
+ *    的匹配行会被「created_at 倒序 limit 20」挤出窗口，亲和静默失效，粗筛解决这个。
+ *    只用键名、不带冒号和值：CI 的 MySQL 里这一列是 JSON 类型，序列化会规范化格式
+ *    （冒号后加空格），键名本身不受影响；sqlite 的 TEXT 列原样存 JSON，键名同样命中。
+ * 2. JS 逐行精确判断（sharedUserData === true / 路径全等），LIKE 误命中（如 sharedUserData:false）
+ *    在这里被排除。
+ *
+ * 行数上限 20 仍然保留（粗筛后的匹配行也应该有个界），走 idx_sessions_user_id。
  */
 async function findLastMachineMatching(
   userId: number,
+  optionsKey: 'sharedUserData' | 'storageStatePath',
   matches: (options: Record<string, unknown>) => boolean
 ): Promise<string | null> {
   const rows = await db('sessions')
     .where({ user_id: userId })
     .whereNotNull('machine_id')
+    .where('options', 'like', `%${optionsKey}%`)
     .orderBy('created_at', 'desc')
     .limit(20)
     .select('machine_id', 'options');
@@ -106,12 +119,16 @@ export async function findLoginStateHomeMachineId(
     if (await hasActiveSharedSession(userId)) {
       return null;
     }
-    return findLastMachineMatching(userId, (stored) => stored.sharedUserData === true);
+    return findLastMachineMatching(userId, 'sharedUserData', (stored) => stored.sharedUserData === true);
   }
 
   if (typeof options.storageStatePath === 'string') {
     const storageStatePath = options.storageStatePath;
-    return findLastMachineMatching(userId, (stored) => stored.storageStatePath === storageStatePath);
+    return findLastMachineMatching(
+      userId,
+      'storageStatePath',
+      (stored) => stored.storageStatePath === storageStatePath
+    );
   }
 
   return null;

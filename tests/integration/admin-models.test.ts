@@ -335,7 +335,7 @@ describe('管理端读写模型集成测试（升级改过的 SQL）', () => {
     const machine = await MachineModel.register({
       id: machineId,
       hostname: 'adm-batch-01',
-      ip: '10.30.0.41',
+      ip: '198.51.100.41',
       grpcPort: 51001,
       proxyPort: 51002,
       maxInstances: 6,
@@ -348,7 +348,7 @@ describe('管理端读写模型集成测试（升级改过的 SQL）', () => {
 
     const row = await db('machines').where({ id: machineId }).first();
     expect(row.hostname).toBe('adm-batch-01');
-    expect(row.ip).toBe('10.30.0.41');
+    expect(row.ip).toBe('198.51.100.41');
     expect(Number(row.grpc_port)).toBe(51001);
     expect(Number(row.proxy_port)).toBe(51002);
     expect(Number(row.max_instances)).toBe(6);
@@ -611,9 +611,9 @@ describe('管理端读写模型集成测试（升级改过的 SQL）', () => {
   });
 
   it('MachineModel.getAdminList: search 命中主机名与 IP、活跃会话数按 machine_id 分组正确；getDetailById 与列表口径一致', async () => {
-    const m1 = await createTestMachine({ hostname: 'alpha-node', ip: '10.20.0.11', status: 'online' });
-    const m2 = await createTestMachine({ hostname: 'beta-node', ip: '10.20.0.22', status: 'online' });
-    const m3 = await createTestMachine({ hostname: 'gamma-node', ip: '10.20.0.33', status: 'offline' });
+    const m1 = await createTestMachine({ hostname: 'alpha-node', ip: '192.0.2.11', status: 'online' });
+    const m2 = await createTestMachine({ hostname: 'beta-node', ip: '192.0.2.22', status: 'online' });
+    const m3 = await createTestMachine({ hostname: 'gamma-node', ip: '192.0.2.33', status: 'offline' });
     const user = await createTestUser({});
 
     // m1: 2 个进行中 + 1 个已结束；m2: 1 个进行中；m3: 无
@@ -645,7 +645,7 @@ describe('管理端读写模型集成测试（升级改过的 SQL）', () => {
     expect(byHostname[0].id).toBe(m1.id);
 
     // search 按 IP
-    const byIp = await MachineModel.getAdminList({ search: '10.20.0.22' });
+    const byIp = await MachineModel.getAdminList({ search: '192.0.2.22' });
     expect(byIp).toHaveLength(1);
     expect(byIp[0].id).toBe(m2.id);
 

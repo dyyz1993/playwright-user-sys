@@ -19,11 +19,11 @@ on:
 
 jobs:
   test-integration:
-    # 5.7 腿（block-merge=true）失败只标红不拦合并，8.0 保持硬门禁
-    name: Integration MySQL ${{ matrix.mysql-version }} - ${{ matrix.test-case.name }}${{ matrix.block-merge && ' (non-blocking)' || '' }}
+    # non-blocking=true 的那条腿（5.7）失败只标红不拦合并；8.0 是硬门禁
+    name: Integration MySQL ${{ matrix.mysql-version }} - ${{ matrix.test-case.name }}${{ matrix.non-blocking && ' (non-blocking)' || '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    continue-on-error: ${{ matrix.block-merge }}
+    continue-on-error: ${{ matrix.non-blocking }}
 
     services:
       mysql:
@@ -69,9 +69,9 @@ jobs:
             file: tests/integration/admin-models.test.ts
         include:
           - mysql-version: "8.0"
-            block-merge: false
+            non-blocking: false
           - mysql-version: "5.7"
-            block-merge: true
+            non-blocking: true
 
     steps:
       - name: Checkout repository

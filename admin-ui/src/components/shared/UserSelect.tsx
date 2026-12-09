@@ -315,7 +315,9 @@ export function UserSelect({
               variant="outline"
               aria-label="清除选择"
               disabled={disabled}
-              onClick={() => onChange(null)}
+              // 点下去 value 变 null、本按钮马上从 DOM 里消失：同步把焦点交给触发按钮（放进
+              // effect 就晚了，焦点会丢到页面上去）。单行写法是守住本文件 300 行代码上限
+              onClick={() => (onChange(null), triggerRef.current?.focus())}
               className="-ml-px h-9 w-8 shrink-0 rounded-l-none px-0 text-muted-foreground hover:text-foreground"
             >
               <X aria-hidden className="h-3.5 w-3.5" />

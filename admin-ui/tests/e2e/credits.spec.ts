@@ -113,6 +113,8 @@ TEST.describe('积分明细（credits）', () => {
     //    清除按钮是与触发按钮并排的独立按钮（#160），在 testId 容器里、combobox 外面
     const userSelectBox = adminPage.getByTestId('credits-user-select');
     await userSelectBox.getByRole('button', { name: '清除选择' }).click();
+    // 清除按钮点了就卸载：焦点要回到触发按钮（combobox），不能丢到 body
+    await expect(userSelectBox.getByRole('combobox')).toBeFocused();
     await expect(adminPage).not.toHaveURL(/userId=/);
     await expect(userSelect).toHaveAccessibleName(/全部用户/);
     const withoutUserReq = waitForApi(adminPage, HISTORY, (url) => !url.searchParams.has('userId'));

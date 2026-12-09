@@ -114,6 +114,35 @@ TEST.describe('仪表盘（dashboard）', () => {
     const rechargeRes = await rechargeReq;
     expect(rechargeRes.status()).toBe(200);
     await expect(adminPage.getByTestId('quick-recharge-dialog')).toHaveCount(0);
+
+    // 清除已选用户：重新打开对话框选好人再点「清除选择」，焦点回到触发按钮（不能丢到 body），
+    // 金额 / 提交回到禁用、触发按钮回到占位文案
+    await adminPage.getByTestId('dashboard-quick-recharge').click();
+    await expect(adminPage.getByTestId('quick-recharge-dialog')).toBeVisible();
+    const clearTrigger = adminPage.getByTestId('quick-recharge-user').getByRole('combobox');
+    await expect(clearTrigger).toBeFocused();
+    const reSearchReq = adminPage.waitForResponse(
+      (res) =>
+        res.url().includes('/api/admin/users') &&
+        res.url().includes(`search=${encodeURIComponent(seeded.users.activePrimary.username)}`)
+    );
+    await clearTrigger.click();
+    const clearInput = adminPage.getByTestId('quick-recharge-user-input');
+    await expect(clearInput).toBeFocused();
+    await clearInput.fill(seeded.users.activePrimary.username);
+    await reSearchReq;
+    await adminPage.getByTestId(`quick-recharge-user-option-${seeded.users.activePrimary.id}`).click();
+    await expect(adminPage.getByTestId('quick-recharge-amount')).toBeFocused();
+
+    await adminPage.getByTestId('quick-recharge-user').getByRole('button', { name: '清除选择' }).click();
+    await expect(clearTrigger).toBeFocused();
+    await expect(clearTrigger).toHaveAccessibleName(/输入用户名或邮箱搜索/);
+    await expect(adminPage.getByTestId('quick-recharge-amount')).toBeDisabled();
+    await expect(adminPage.getByTestId('quick-recharge-submit')).toBeDisabled();
+
+    // 清除后表单已重置：直接关得掉，不弹「放弃修改」确认
+    await adminPage.getByTestId('quick-recharge-dialog').getByRole('button', { name: '关闭' }).click();
+    await expect(adminPage.getByTestId('quick-recharge-dialog')).toHaveCount(0);
   });
 
   TEST('仪表盘浅色与深色模式 axe 可访问性零严重违规', async ({ adminPage, consoleBaseURL, seeded }) => {

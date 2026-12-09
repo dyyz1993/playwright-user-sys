@@ -356,6 +356,25 @@ describe('UserSelect', () => {
     expect(onChange).toHaveBeenCalledWith(null);
   });
 
+  it('点「清除选择」后 onChange 收到 null，焦点回到触发按钮而不是丢到 body', async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    renderWithApp(
+      <UserSelect
+        value={9}
+        onChange={onChange}
+        onSearch={vi.fn()}
+        onLookup={vi.fn().mockResolvedValue({ id: 9, username: 'charlie', credits: 300 })}
+      />
+    );
+    await waitFor(() => expect(screen.getByRole('combobox')).toHaveTextContent('charlie'));
+
+    // 清除按钮点了就卸载（value 变 null）：焦点必须由 onClick 同步交给触发按钮
+    await user.click(screen.getByRole('button', { name: '清除选择' }));
+    expect(onChange).toHaveBeenCalledWith(null);
+    expect(screen.getByRole('combobox')).toHaveFocus();
+  });
+
   it('展开态的无障碍结构：弹层和 listbox 都有名称，option 直接挂在 listbox 下（axe 的 aria-dialog-name 等 5 条）', async () => {
     const onSearch = vi.fn().mockResolvedValue([
       { id: 1, username: 'alice', credits: 1200 },

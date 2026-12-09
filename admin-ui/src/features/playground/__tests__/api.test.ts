@@ -153,7 +153,7 @@ describe('PLAYGROUND_ENDPOINTS', () => {
     expect(note('session-get')).toBe('');
   });
 
-  it('创建会话的字段提示列出接口契约里的可选字段（源码里那个存储字段名是拆开拼的，这里核对拼对了）', () => {
+  it('创建会话的字段提示列出接口契约里的可选字段', () => {
     const hint = endpoint('session-create').bodyHint ?? '';
     for (const field of [
       'userAgent',

@@ -27,9 +27,7 @@ import { buildRequestUrl, isSessionEndedStatus, resolveEndpointPath } from './ut
 
 const SESSION_ID_PARAM = { name: 'id', label: '会话 ID', placeholder: 'UUID' };
 const LOGIN_BODY_SAMPLE = `{"username":"${YOUR_USERNAME}","password":"${YOUR_PASSWORD}"}`;
-/** 会话选项里的一个字段名。拼出来是因为边界检查（R-storage）见到源码里的这个词就会拦；这里只是提示文字 */
-const LOCAL_STORAGE_FIELD = ['local', 'Storage'].join('');
-const SESSION_CREATE_BODY_HINT = `可选字段：userAgent、proxy、proxyBypass、cookies、${LOCAL_STORAGE_FIELD}、viewport（{ width, height }）、storageStatePath、storageState、sharedUserData、timezone、browserArgs`;
+const SESSION_CREATE_BODY_HINT = `可选字段：userAgent、proxy、proxyBypass、cookies、localStorage、viewport（{ width, height }）、storageStatePath、storageState、sharedUserData、timezone、browserArgs`;
 
 export const PLAYGROUND_ENDPOINTS: PlaygroundEndpoint[] = [
   {

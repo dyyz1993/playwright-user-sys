@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 // npm script（pnpm test）保证 cwd 是 admin-ui 包根；vitest 里 import.meta.url 不是 file 协议，不能用 fileURLToPath 推路径
 const PKG_ROOT = process.cwd();
@@ -47,6 +47,29 @@ afterEach(() => {
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+type RunResult = { status: number; output: string; files: string[] };
+
+/**
+ * 把一组样例各写成一个文件，放进同一个临时目录，只起一个子进程；返回的 files 和 snippets 一一对应。
+ * 每起一个子进程都要重新加载一次 typescript，能合批的就合批：一条样例一个子进程的话，这份自测要起 46 个子进程，
+ * 全量跑的时候光这个文件就占一分多钟。
+ * 同一个路径出现多次时给文件名加序号（A.tsx、A.2.tsx、A.3.tsx）：目录和扩展名不变，
+ * 区域、放行清单、结构规则的判断也就不变。
+ */
+function runSnippets(snippets: readonly { rel: string; content: string }[]): RunResult {
+  const src = makeSrc();
+  tempDirs.push(src);
+  const used = new Map<string, number>();
+  const files = snippets.map((snippet) => {
+    const count = (used.get(snippet.rel) ?? 0) + 1;
+    used.set(snippet.rel, count);
+    const file = count === 1 ? snippet.rel : snippet.rel.replace(/(\.[jt]sx?)$/, `.${count}$1`);
+    write(src, file, snippet.content);
+    return file;
+  });
+  return { ...run(src), files };
+}
 
 // 06 第 14.4 节的坏样例清单：每一条都必须被脚本拦下，输出里带对应的规则名。
 // emoji 那条的字符在测试里用 String.fromCodePoint 生成，源码里不直接写。
@@ -245,14 +268,260 @@ const BAD_SAMPLES: { name: string; rel: string; content: string; rules: string[]
   },
 ];
 
-describe.each(BAD_SAMPLES)('坏样例：$name', ({ rel, content, rules }) => {
-  it(`被拦下（${rules.join('、')}），退出码 1 且输出带规则名`, () => {
-    const { src } = withTempSrc(rel, content);
+describe('坏样例（06 第 14.4 节的清单）', () => {
+  // 全部写进同一个临时目录、只起一个子进程；每条样例占一个文件，按「文件:行号 [规则]」逐条对。
+  // 样例要报的位置都在第 1 行（R-文件行数、R-feature-文件名、R-feature-结构 也报在第 1 行）。
+  let result: RunResult;
+  beforeAll(() => {
+    result = runSnippets(BAD_SAMPLES);
+  });
+
+  it('整批写进去，退出码是 1', () => {
+    expect(result.status, result.output).toBe(1);
+  });
+
+  for (const [index, sample] of BAD_SAMPLES.entries()) {
+    describe(sample.name, () => {
+      it(`被拦下（${sample.rules.join('、')}），输出里有「文件:行号 [规则]」`, () => {
+        const file = result.files[index];
+        for (const rule of sample.rules) {
+          expect(result.output, `${file} 应命中 ${rule}`).toContain(`${file}:1 [${rule}]`);
+        }
+      });
+    });
+  }
+});
+
+// 01 第 8.1 节、A0 第 0.2 节的示例都把 paths['/api/…'] 写在 types.ts 里：那是类型索引，不是运行时请求。
+// 放行的只有 features/<域>/types.ts 这一个文件；运行时调用仍然由 R-client调用 管。
+describe('R-/api/字面量 放行 features/<域>/types.ts', () => {
+  it("types.ts 里写 paths['/api/users']… 不报", () => {
+    const { src } = withTempSrc(
+      'features/users/types.ts',
+      [
+        "import type { paths } from '@/api/schema';",
+        '',
+        "export type UserListResponse = paths['/api/users']['get']['responses'][200]['content']['application/json'];",
+        "export type UserListItem = UserListResponse['data']['items'][number];",
+      ].join('\n')
+    );
     const result = run(src);
-    expect(result.status).toBe(1);
-    for (const rule of rules) {
-      expect(result.output).toContain(`[${rule}]`);
+    expect(result.status, result.output).toBe(0);
+    expect(result.output).toContain('边界检查通过');
+  });
+
+  it("types.ts 里 client.GET('/api/x') 仍被 R-client调用 报（/api/ 字面量本身不报）；constants.ts、子目录里的 types.ts 出现 '/api/x' 仍被 R-/api/字面量 报", () => {
+    const result = runSnippets([
+      { rel: 'features/users/types.ts', content: "export const data = client.GET('/api/x');\n" },
+      { rel: 'features/users/constants.ts', content: "export const X = '/api/x';\n" },
+      { rel: 'features/users/components/types.ts', content: "export const X = '/api/x';\n" },
+    ]);
+    expect(result.status, result.output).toBe(1);
+    expect(result.output).toContain('features/users/types.ts:1 [R-client调用]');
+    expect(result.output).not.toContain('features/users/types.ts:1 [R-/api/字面量]');
+    expect(result.output).toContain('features/users/constants.ts:1 [R-/api/字面量]');
+    expect(result.output).toContain('features/users/components/types.ts:1 [R-/api/字面量]');
+  });
+});
+
+// R-storage、R-fetch 看语法树：只有代码里的真实引用才算，文字里的同名词不算。下面每一条都是一个文件的全部内容，
+// 文件都放在业务域里（两条规则都不放行的位置）；要报的样例带上应该出现在输出里的行号。
+type Snippet = { name: string; rel: string; content: string; line?: number };
+
+// 文字里的同名词：字符串字面量、模板字符串、注释、对象字面量的键、['localStorage'] 这种属性名、类型里的字段名
+const STORAGE_TEXT_SNIPPETS: Snippet[] = [
+  {
+    name: '字符串字面量',
+    rel: 'features/users/utils.ts',
+    content:
+      "const STORAGE_NAME = 'localStorage';\nexport const READ_ME = 'see sessionStorage docs';\nexport const NAME = STORAGE_NAME;\n",
+  },
+  {
+    name: '模板字符串的文字部分',
+    rel: 'features/logs/utils.ts',
+    content: 'export const HINT = `保存在 localStorage 和 sessionStorage 里`;\n',
+  },
+  {
+    name: '行注释',
+    rel: 'features/logs/constants.ts',
+    content: '// 不要直接用 localStorage，也不要读 sessionStorage\nexport const PAGE_SIZE = 20;\n',
+  },
+  {
+    name: 'JSDoc 注释',
+    rel: 'features/credits/constants.ts',
+    content: '/** 直接调 localStorage.getItem() 会绕过 @/lib/storage */\nexport const PAGE_SIZE = 20;\n',
+  },
+  {
+    name: '对象字面量的键',
+    rel: 'features/sessions/utils.ts',
+    content:
+      'const SENSITIVE_KEYS = { cookies: true, localStorage: true, sessionStorage: true };\nexport const KEYS = SENSITIVE_KEYS;\n',
+  },
+  {
+    name: "['localStorage'] 这种属性名",
+    rel: 'features/sessions/constants.ts',
+    content: [
+      'const options: Record<string, unknown> = {};',
+      "export const VALUE = options['localStorage'];",
+      'export const HAS = Object.hasOwn(options, `sessionStorage`);',
+    ].join('\n'),
+  },
+  {
+    name: '类型里的字段名',
+    rel: 'features/sessions/types.ts',
+    content: [
+      'export type SessionOptions = {',
+      '  cookies?: unknown;',
+      '  localStorage?: unknown;',
+      '  sessionStorage?: unknown;',
+      '};',
+    ].join('\n'),
+  },
+];
+
+const FETCH_TEXT_SNIPPETS: Snippet[] = [
+  {
+    name: '行注释',
+    rel: 'features/users/utils.ts',
+    content: "// 不要在组件里 fetch('/x')\nexport const A = 1;\n",
+  },
+  {
+    name: '模板字符串里的代码示例文字',
+    rel: 'features/playground/utils.ts',
+    content:
+      "const URL = 'https://console.example.com/sessions';\nexport const LINE = `const res = await fetch('${URL}', {`;\n",
+  },
+  {
+    name: '对象字面量的键',
+    rel: 'features/logs/utils.ts',
+    content:
+      'const DEPS = { fetch: () => 1 };\nconst OBJ = {\n  fetch() {\n    return 2;\n  },\n};\nexport const X = [DEPS, OBJ];\n',
+  },
+  {
+    name: "x['fetch'](…) 这种属性名",
+    rel: 'features/logs/constants.ts',
+    content: "const OBJ: Record<string, () => number> = {};\nexport const N = OBJ['fetch']();\n",
+  },
+];
+
+// 代码里的引用，每个文件正好报一处。跨行写法、调用前夹注释、可选调用、转义过的标识符是逐行正则看不到、
+// 语法树看得到的情况；最后一行样例说明同一行出现两次只报一次。
+const STORAGE_CODE_SNIPPETS: Snippet[] = [
+  {
+    name: 'localStorage.getItem',
+    rel: 'features/users/utils.ts',
+    content: "export const READ = () => localStorage.getItem('x');\n",
+    line: 1,
+  },
+  {
+    name: 'const x = sessionStorage',
+    rel: 'features/users/constants.ts',
+    content: 'export const X = sessionStorage;\n',
+    line: 1,
+  },
+  {
+    name: 'window.localStorage',
+    rel: 'features/logs/utils.ts',
+    content: "window.localStorage.getItem('x');\n",
+    line: 1,
+  },
+  {
+    name: '简写属性 { localStorage }',
+    rel: 'features/logs/constants.ts',
+    content: 'export const O = { localStorage };\n',
+    line: 1,
+  },
+  { name: '跨行写法', rel: 'features/credits/utils.ts', content: "localStorage\n  .setItem('a', 'b');\n", line: 1 },
+  {
+    name: '转义过的标识符',
+    rel: 'features/credits/constants.ts',
+    content: "l\\u006FcalStorage.getItem('x');\n",
+    line: 1,
+  },
+  {
+    name: '第 3 行才出现',
+    rel: 'features/storage/utils.ts',
+    content: 'const A = 1;\nconst B = 2;\nexport const C = sessionStorage.length;\n',
+    line: 3,
+  },
+  {
+    name: 'class extends 后面的表达式',
+    rel: 'features/storage/constants.ts',
+    content: 'class A extends createStore(localStorage) {}\n',
+    line: 1,
+  },
+  {
+    name: '同一行出现两次，只报一次',
+    rel: 'features/machines/constants.ts',
+    content: "export const COPY = () => localStorage.setItem('k', localStorage.getItem('k') ?? '');\n",
+    line: 1,
+  },
+];
+
+const FETCH_CODE_SNIPPETS: Snippet[] = [
+  { name: "fetch('/x')", rel: 'features/users/utils.ts', content: "fetch('/x');\n", line: 1 },
+  { name: 'window.fetch', rel: 'features/users/constants.ts', content: "window.fetch('/x');\n", line: 1 },
+  { name: 'globalThis.fetch', rel: 'features/logs/utils.ts', content: "globalThis.fetch('/x');\n", line: 1 },
+  { name: '其它对象上的 fetch 调用', rel: 'features/logs/constants.ts', content: "OBJ.fetch('/x');\n", line: 1 },
+  { name: '跨行写法', rel: 'features/credits/utils.ts', content: "fetch\n  ('/x');\n", line: 1 },
+  {
+    name: '调用前夹一段注释',
+    rel: 'features/credits/constants.ts',
+    content: "fetch /* 原生请求 */ ('/x');\n",
+    line: 1,
+  },
+  { name: '可选调用 fetch?.()', rel: 'features/storage/utils.ts', content: "fetch?.('/x');\n", line: 1 },
+  { name: '转义过的标识符', rel: 'features/storage/constants.ts', content: "\\u0066etch('/x');\n", line: 1 },
+  {
+    name: '第 1 行字符串里的 fetch( 不算，第 2 行真的调用才报',
+    rel: 'features/machines/utils.ts',
+    content: "const DOC = \"call fetch('/x') yourself\";\nconst RES = fetch('/x');\n",
+    line: 2,
+  },
+];
+
+describe('R-storage / R-fetch 只看语法树里的真实引用', () => {
+  it.each<[string, Snippet[]]>([
+    ['R-storage', STORAGE_TEXT_SNIPPETS],
+    ['R-fetch', FETCH_TEXT_SNIPPETS],
+  ])('%s：文字里的同名词不算', (_rule, snippets) => {
+    const result = runSnippets(snippets);
+    expect(result.status, result.output).toBe(0);
+    expect(result.output).toContain('边界检查通过');
+  });
+
+  it.each<[string, Snippet[]]>([
+    ['R-storage', STORAGE_CODE_SNIPPETS],
+    ['R-fetch', FETCH_CODE_SNIPPETS],
+  ])('%s：代码里的引用都报，行号对得上，每个文件只报一次', (rule, snippets) => {
+    const result = runSnippets(snippets);
+    expect(result.status, result.output).toBe(1);
+    for (const snippet of snippets) {
+      expect(result.output, snippet.name).toContain(`${snippet.rel}:${snippet.line} [${rule}]`);
     }
+    expect(result.output.match(new RegExp(`\\[${rule}\\]`, 'g'))?.length, result.output).toBe(snippets.length);
+  });
+});
+
+describe('文件不是合法的 TypeScript 时报错，不静默放行', () => {
+  it('坏的 .ts、坏的 .tsx、没闭合的模板字符串都记 R-解析失败，退出码 1，不打印「通过」', () => {
+    const result = runSnippets([
+      { rel: 'features/logs/utils.ts', content: 'export function broken( {\n' },
+      { rel: 'features/users/components/Broken.tsx', content: 'export const Broken = () => <div><span></div>;\n' },
+      // 模板字符串没闭合：fetch( 落在一段没解析完的文字里，不能因为「看起来在字符串里」而放行
+      { rel: 'features/sessions/utils.ts', content: "export const A = `fetch('/x')\n" },
+    ]);
+    expect(result.status, result.output).toBe(1);
+    expect(result.output).toContain('features/logs/utils.ts:2 [R-解析失败]');
+    expect(result.output).toContain('features/users/components/Broken.tsx:1 [R-解析失败]');
+    expect(result.output).toContain('features/sessions/utils.ts:2 [R-解析失败]');
+    expect(result.output).not.toContain('边界检查通过');
+  });
+
+  it('写坏的 JSDoc 只是注释，不算解析失败', () => {
+    const { src } = withTempSrc('features/users/utils.ts', '/** @type {{ */\nexport const A = 1;\n');
+    const result = run(src);
+    expect(result.status, result.output).toBe(0);
   });
 });
 
@@ -554,6 +823,11 @@ describe('合法样例整体通过', () => {
       ].join('\n')
     );
     write(src, 'lib/reload.ts', 'export function reloadPage(): void {\n  window.location.reload();\n}\n');
+    write(
+      src,
+      'lib/pick.ts',
+      'export function first<T>(items: readonly T[]): T | undefined {\n  return items[0];\n}\n\nexport const second = <T>(items: readonly T[]): T | undefined => items[1];\n'
+    );
     write(
       src,
       'lib/viewer.ts',

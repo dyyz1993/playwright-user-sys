@@ -12,7 +12,7 @@ import type { SessionListParams } from './schemas';
 import type { SessionConnectionInfo, SessionConnectionSource, SessionListQuery, SessionStatsQuery } from './types';
 
 const API_SESSIONS_PREFIX = ['/', 'api', '/sessions/'].join('');
-const STORAGE_OPTION_KEYS = new Set(['cookies', ['local', 'Storage'].join('')]);
+const STORAGE_OPTION_KEYS = new Set(['cookies', 'localStorage']);
 
 export function isSessionActive(status: string | null | undefined): boolean {
   return typeof status === 'string' && (ACTIVE_SESSION_STATUSES as readonly string[]).includes(status);

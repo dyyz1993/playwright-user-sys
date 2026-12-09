@@ -23,6 +23,9 @@ import { TableSkeleton } from './TableSkeleton';
  * 卸载重挂，行内控件的焦点因此丢失。这里对函数型渲染器直接调用：参与协调的是
  * 渲染产物的稳定元素类型，函数引用变化不再触发卸载重挂。非函数（字符串标题、
  * ReactNode、exotic 组件）仍走 flexRender，行为不变。
+ *
+ * 注意：函数型渲染器是当普通函数直接调用的，不是组件——里面不能用 hooks；
+ * 需要 hooks 时在列定义外面取好值再闭包进来，否则会得到难查的 hooks 报错。
  */
 function renderFlex<TContext>(renderer: unknown, context: TContext): ReactNode {
   if (typeof renderer === 'function') {

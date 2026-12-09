@@ -1,5 +1,5 @@
 import { LoaderCircle } from 'lucide-react';
-import { type ReactNode, useRef } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 import {
   AlertDialog,
   AlertDialogContent,
@@ -64,6 +64,31 @@ export function ConfirmDialog({
   getReturnFocusRef.current = getReturnFocus;
 
   const confirmIsDisabled = loading || confirmDisabled;
+
+  /**
+   * 点遮罩关闭：Radix 的 AlertDialogContent 会在内部把「外部按下」整个拦下（其源码直接覆盖
+   * onPointerDownOutside 为 preventDefault，调用方传入的同名 handler 根本不会执行），所以遮罩
+   * 点击在这里用 document 捕获监听实现：按在遮罩（ui 层的 data-slot="alert-dialog-overlay"）
+   * 上就关闭，「取消 / Esc / 点遮罩」三种方式等效（06 §11.6、AC-storage-22）。提交中照旧拦住。
+   * 关闭后的焦点回归走 onCloseAutoFocus 的现有规则。
+   */
+  const openRef = useRef(open);
+  openRef.current = open;
+  const loadingRef = useRef(loading);
+  loadingRef.current = loading;
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+  useEffect(() => {
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (!target.closest('[data-slot="alert-dialog-overlay"]')) return;
+      if (loadingRef.current || !openRef.current) return;
+      onOpenChangeRef.current(false);
+    };
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    return () => document.removeEventListener('pointerdown', handlePointerDown, true);
+  }, []);
 
   return (
     <AlertDialog

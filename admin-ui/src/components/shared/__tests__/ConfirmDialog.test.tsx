@@ -263,4 +263,32 @@ describe('ConfirmDialog', () => {
     await user.keyboard('{Escape}');
     expect(dialog).toBeInTheDocument();
   });
+
+  it('点遮罩：非提交中在遮罩上按下指针就关闭，焦点回到打开它的按钮（06 §11.6 / AC-storage-22）', async () => {
+    const user = userEvent.setup();
+    renderWithApp(<Harness />);
+
+    await user.click(screen.getByTestId('trigger'));
+    await waitFor(() => expect(screen.getByTestId('confirm-dialog-confirm')).toHaveFocus());
+
+    const overlay = document.querySelector('[data-slot="alert-dialog-overlay"]');
+    expect(overlay).not.toBeNull();
+    fireEvent.pointerDown(overlay as Element);
+    await waitFor(() => expect(screen.queryByTestId('confirm-dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('trigger')).toHaveFocus());
+  });
+
+  it('提交中在遮罩上按下指针不关闭', async () => {
+    const user = userEvent.setup();
+    renderWithApp(<Harness loading />);
+
+    await user.click(screen.getByTestId('trigger'));
+    const dialog = screen.getByTestId('confirm-dialog');
+    await waitFor(() => expect(document.activeElement).toBe(dialog));
+
+    const overlay = document.querySelector('[data-slot="alert-dialog-overlay"]');
+    expect(overlay).not.toBeNull();
+    fireEvent.pointerDown(overlay as Element);
+    expect(screen.getByTestId('confirm-dialog')).toBeInTheDocument();
+  });
 });

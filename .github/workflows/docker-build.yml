@@ -109,9 +109,24 @@ jobs:
       - name: Export image tarball
         if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
         run: |
-          IMAGE_TAG=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)
+          # 按不可变的 sha 标签（<分支>-<短 sha>）导出。不能拿标签清单的第一个（分支名那个，例如 :main）：
+          # 它是可变的——连着推送几次时，后一次构建会先把它覆盖掉，这里 docker pull 到的就是别人的镜像，
+          # 工件里的镜像和本次运行的提交对不上（2026-12-09 连着合并三个提交时实测到）。
+          # 拉下来之后再核对镜像的 revision 标签就是本次提交，对不上直接让这一步失败。
+          SHORT_SHA="${GITHUB_SHA::7}"
+          IMAGE_TAG=$(echo "${{ steps.meta.outputs.tags }}" | grep -E -- "-${SHORT_SHA}$" | head -n1)
+          if [ -z "$IMAGE_TAG" ]; then
+            echo "::error::标签清单里找不到以 -${SHORT_SHA} 结尾的 sha 标签"
+            exit 1
+          fi
           echo "exporting $IMAGE_TAG"
           docker pull "$IMAGE_TAG"
+          REVISION=$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE_TAG")
+          echo "image revision label: ${REVISION}（本次提交 ${GITHUB_SHA}）"
+          if [ "$REVISION" != "$GITHUB_SHA" ]; then
+            echo "::error::拉下来的镜像 revision 标签不是本次提交，工件会装错镜像，停止"
+            exit 1
+          fi
           docker save "$IMAGE_TAG" | gzip -1 > image-manager.tar.gz
           ls -lh image-manager.tar.gz
 
@@ -175,9 +190,24 @@ jobs:
       - name: Export image tarball
         if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
         run: |
-          IMAGE_TAG=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)
+          # 按不可变的 sha 标签（<分支>-<短 sha>）导出。不能拿标签清单的第一个（分支名那个，例如 :main）：
+          # 它是可变的——连着推送几次时，后一次构建会先把它覆盖掉，这里 docker pull 到的就是别人的镜像，
+          # 工件里的镜像和本次运行的提交对不上（2026-12-09 连着合并三个提交时实测到）。
+          # 拉下来之后再核对镜像的 revision 标签就是本次提交，对不上直接让这一步失败。
+          SHORT_SHA="${GITHUB_SHA::7}"
+          IMAGE_TAG=$(echo "${{ steps.meta.outputs.tags }}" | grep -E -- "-${SHORT_SHA}$" | head -n1)
+          if [ -z "$IMAGE_TAG" ]; then
+            echo "::error::标签清单里找不到以 -${SHORT_SHA} 结尾的 sha 标签"
+            exit 1
+          fi
           echo "exporting $IMAGE_TAG"
           docker pull "$IMAGE_TAG"
+          REVISION=$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE_TAG")
+          echo "image revision label: ${REVISION}（本次提交 ${GITHUB_SHA}）"
+          if [ "$REVISION" != "$GITHUB_SHA" ]; then
+            echo "::error::拉下来的镜像 revision 标签不是本次提交，工件会装错镜像，停止"
+            exit 1
+          fi
           docker save "$IMAGE_TAG" | gzip -1 > image-machine.tar.gz
           ls -lh image-machine.tar.gz
 

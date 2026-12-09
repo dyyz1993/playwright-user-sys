@@ -43,10 +43,10 @@ describe('admin-ui 静态托管插件', () => {
   }
 
   describe('行为验证 1-3：入口页、单页回退、资源 404（注入临时产物目录）', () => {
-    it('GET /console/ 返回 index.html：200、text/html、CSP 头、Cache-Control: no-cache', async () => {
+    it('GET /admin/ 返回 index.html：200、text/html、CSP 头、Cache-Control: no-cache', async () => {
       const app = await buildStandalone({ distDir: fixtureDir });
       try {
-        const res = await app.inject({ method: 'GET', url: '/console/' });
+        const res = await app.inject({ method: 'GET', url: '/admin/' });
         expect(res.statusCode).toBe(200);
         expect(res.headers['content-type']).toContain('text/html');
         expect(res.headers['cache-control']).toBe('no-cache');
@@ -57,10 +57,10 @@ describe('admin-ui 静态托管插件', () => {
       }
     });
 
-    it('单页应用回退：GET /console/users（不存在的前端路由路径）同样返回 index.html', async () => {
+    it('单页应用回退：GET /admin/users（不存在的前端路由路径）同样返回 index.html', async () => {
       const app = await buildStandalone({ distDir: fixtureDir });
       try {
-        const res = await app.inject({ method: 'GET', url: '/console/users' });
+        const res = await app.inject({ method: 'GET', url: '/admin/users' });
         expect(res.statusCode).toBe(200);
         expect(res.headers['content-type']).toContain('text/html');
         expect(res.headers['cache-control']).toBe('no-cache');
@@ -71,10 +71,10 @@ describe('admin-ui 静态托管插件', () => {
       }
     });
 
-    it('资源文件不存在就老实返回 404：GET /console/assets/no-such-file.js', async () => {
+    it('资源文件不存在就老实返回 404：GET /admin/assets/no-such-file.js', async () => {
       const app = await buildStandalone({ distDir: fixtureDir });
       try {
-        const res = await app.inject({ method: 'GET', url: '/console/assets/no-such-file.js' });
+        const res = await app.inject({ method: 'GET', url: '/admin/assets/no-such-file.js' });
         expect(res.statusCode).toBe(404);
         // 不能把 HTML 当成 js/css 发出去
         expect(res.headers['content-type']).not.toContain('text/html');
@@ -83,10 +83,10 @@ describe('admin-ui 静态托管插件', () => {
       }
     });
 
-    it('带内容哈希的静态文件永久缓存；前缀可以经 ADMIN_UI_BASE_PATH 改变', async () => {
-      const app = await buildStandalone({ distDir: fixtureDir, basePath: '/admin/' });
+    it('带内容哈希的静态文件永久缓存；前缀可以经 ADMIN_UI_BASE_PATH 改变（注入非默认的 /console/）', async () => {
+      const app = await buildStandalone({ distDir: fixtureDir, basePath: '/console/' });
       try {
-        const res = await app.inject({ method: 'GET', url: '/admin/assets/app.1a2b3c.js' });
+        const res = await app.inject({ method: 'GET', url: '/console/assets/app.1a2b3c.js' });
         expect(res.statusCode).toBe(200);
         expect(res.headers['cache-control']).toBe('public, max-age=31536000, immutable');
         expect(res.body).toContain('console.log');
@@ -103,8 +103,8 @@ describe('admin-ui 静态托管插件', () => {
       await app.ready();
       expect(warnSpy).toHaveBeenCalledTimes(1);
       expect(String(warnSpy.mock.calls[0]?.[0])).toContain(path.join(missing, 'index.html'));
-      // 跳过托管：/console/ 没有路由，回 404
-      const res = await app.inject({ method: 'GET', url: '/console/' });
+      // 跳过托管：/admin/ 没有路由，回 404
+      const res = await app.inject({ method: 'GET', url: '/admin/' });
       expect(res.statusCode).toBe(404);
       await app.close();
     });
@@ -122,9 +122,9 @@ describe('admin-ui 静态托管插件', () => {
 
       try {
         // 先证明静态托管与 SPA 回退路由确实已注册并生效
-        const entryRes = await app.inject({ method: 'GET', url: '/console/' });
+        const entryRes = await app.inject({ method: 'GET', url: '/admin/' });
         expect(entryRes.statusCode).toBe(200);
-        const spaRes = await app.inject({ method: 'GET', url: '/console/users' });
+        const spaRes = await app.inject({ method: 'GET', url: '/admin/users' });
         expect(spaRes.statusCode).toBe(200);
 
         const paths = Object.keys(app.swagger().paths ?? {});
@@ -217,19 +217,19 @@ describe('admin-ui 静态托管插件', () => {
       }
     });
 
-    it('形态 1（源码仓、无产物）：跳过托管，/console/ 与 /console/package.json 都是 404（绝不把源码目录和依赖托管出去）', async () => {
-      const entry = await appWithoutDist.inject({ method: 'GET', url: '/console/' });
+    it('形态 1（源码仓、无产物）：跳过托管，/admin/ 与 /admin/package.json 都是 404（绝不把源码目录和依赖托管出去）', async () => {
+      const entry = await appWithoutDist.inject({ method: 'GET', url: '/admin/' });
       expect(entry.statusCode).toBe(404);
 
       // wildcard:false 会把目录里每个文件 glob 成路由：若误指到源码目录，这两个都会 200
-      const packageJson = await appWithoutDist.inject({ method: 'GET', url: '/console/package.json' });
+      const packageJson = await appWithoutDist.inject({ method: 'GET', url: '/admin/package.json' });
       expect(packageJson.statusCode).toBe(404);
-      const sourceIndex = await appWithoutDist.inject({ method: 'GET', url: '/console/index.html' });
+      const sourceIndex = await appWithoutDist.inject({ method: 'GET', url: '/admin/index.html' });
       expect(sourceIndex.statusCode).toBe(404);
     });
 
-    it('形态 2（产物就位）：GET /console/ 返回 dist 里的 index.html，带 CSP 与 no-cache', async () => {
-      const res = await appWithDist.inject({ method: 'GET', url: '/console/' });
+    it('形态 2（产物就位）：GET /admin/ 返回 dist 里的 index.html，带 CSP 与 no-cache', async () => {
+      const res = await appWithDist.inject({ method: 'GET', url: '/admin/' });
       expect(res.statusCode).toBe(200);
       expect(res.headers['content-type']).toContain('text/html');
       expect(res.headers['cache-control']).toBe('no-cache');
@@ -249,9 +249,9 @@ describe('admin-ui 静态托管插件', () => {
     it('真实 buildManager() 在产物存在时导出的 OpenAPI 路径不含前端路由，且与无产物形态完全一致', async () => {
       expect(fs.existsSync(repoDistIndex)).toBe(true);
 
-      const entryRes = await appWithDist.inject({ method: 'GET', url: '/console/' });
+      const entryRes = await appWithDist.inject({ method: 'GET', url: '/admin/' });
       expect(entryRes.statusCode).toBe(200);
-      const spaRes = await appWithDist.inject({ method: 'GET', url: '/console/users' });
+      const spaRes = await appWithDist.inject({ method: 'GET', url: '/admin/users' });
       expect(spaRes.statusCode).toBe(200);
 
       const pathsWithDist = Object.keys(appWithDist.swagger().paths ?? {});

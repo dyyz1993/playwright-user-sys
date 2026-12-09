@@ -162,7 +162,6 @@ describe('Global rate limit in plugins/index.ts', () => {
 describe('Login endpoints - rate limit max from RATE_LIMIT_LOGIN_MAX (default 5 req/min)', () => {
   const cases = [
     { file: 'auth.routes.ts', method: 'POST', path: '/login' },
-    { file: 'admin/auth.routes.ts', method: 'POST', path: '/admin/login' },
     { file: 'admin-api-auth.routes.ts', method: 'POST', path: '/api/admin/login' },
     { file: 'console-api/auth.routes.ts', method: 'POST', path: '/api/auth/session' },
   ];
@@ -174,6 +173,15 @@ describe('Login endpoints - rate limit max from RATE_LIMIT_LOGIN_MAX (default 5 
       expect(rl!.timeWindow).toContain('minute');
     });
   }
+
+  it('旧后台登录路由已随 F-13 删除：admin/auth.routes.ts 只剩 /viewer 跳转，不再有 /admin/login 或限流配置', () => {
+    const content = fs.readFileSync(path.join(srcDir, 'routes/admin/auth.routes.ts'), 'utf-8');
+    expect(content).not.toContain('/admin/login');
+    expect(content).not.toContain('/admin/logout');
+    expect(content).not.toContain('rateLimit');
+    // 旧路由还活着的话上面的断言是空跑：确认文件确实被读到且非空
+    expect(content.length).toBeGreaterThan(0);
+  });
 
   it('登录限流的默认值语义保留：不设 RATE_LIMIT_LOGIN_MAX 时上限是 5', () => {
     expect(resolveLoginRateLimitMax(undefined)).toBe(5);
@@ -246,7 +254,6 @@ describe('All sensitive route files must contain rate limit config', () => {
     'user.routes.ts',
     'session.routes.ts',
     'demo.routes.ts',
-    'admin/auth.routes.ts',
     'admin-api-auth.routes.ts',
     'console-api/auth.routes.ts',
   ];

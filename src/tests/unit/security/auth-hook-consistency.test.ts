@@ -172,12 +172,23 @@ describe('Auth Hook Consistency', () => {
     expect(preHandlerRoutes.length).toBe(0);
   });
 
-  it('should verify admin page routes use onRequest for most auth routes', () => {
-    const adminPageRoutes = allRoutes.filter((r) => r.file.startsWith('admin/') && r.file.endsWith('.routes.ts'));
-    const onRequestCount = adminPageRoutes.filter((r) => r.hook === 'onRequest').length;
-    const preHandlerCount = adminPageRoutes.filter((r) => r.hook === 'preHandler').length;
+  it('旧后台页面路由已随 F-13 删除：admin/ 目录只剩 /viewer 跳转，没有页面路由的鉴权钩子', () => {
+    const adminDir = path.join(routesDir, 'admin');
+    expect(fs.existsSync(adminDir)).toBe(true);
+    const files = fs
+      .readdirSync(adminDir, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.ts'))
+      .map((entry) => entry.name);
+    // 旧页面路由（dashboard / user-pages / machine-pages / session-pages / logs / credits /
+    // profile / utility-pages / debug）与聚合它们的 admin.routes.ts 都删了；require-admin、
+    // invalid-input 是它们专用的，也没了。别让页面路由悄悄长回来。
+    expect(files).toEqual(['auth.routes.ts']);
 
-    expect(onRequestCount).toBeGreaterThan(preHandlerCount);
+    // 幸存的 auth.routes.ts 只声明 /viewer 一条跳转：不需要登录态，鉴权钩子计数为 0
+    const adminAuthRoutes = allRoutes.filter((r) => r.file.startsWith('admin/'));
+    expect(adminAuthRoutes.length).toBe(0);
+    const content = fs.readFileSync(path.join(adminDir, 'auth.routes.ts'), 'utf-8');
+    expect(content).not.toMatch(/\/admin\/(login|logout|users|sessions|machines|logs|credits|profile|storage|files)/);
   });
 
   it('should document that all auth routes now use onRequest (zero preHandler)', () => {

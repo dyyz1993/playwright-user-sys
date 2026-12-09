@@ -105,6 +105,14 @@ export const paginationParseSchema = z.object({
 // 通用时间戳字段
 export const timestampSchema = z.string().or(z.date());
 
+/**
+ * 旧后台 /viewer 跳转入口的入参（原在 admin-pages.schema.ts，旧页面清理后挪到这里，F-13）。
+ * viewer 页面按 sessionId 取会话，会话 id 是 uuid
+ */
+export const viewerQuerySchema = z.object({
+  sessionId: z.string().uuid('无效的 sessionId').optional(),
+});
+
 /** 单次充值最大金额 */
 export const MAX_RECHARGE_AMOUNT = 1_000_000;
 

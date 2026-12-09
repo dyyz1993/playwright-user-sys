@@ -40,7 +40,7 @@ src/
 ├── shared/           # 共享类型和常量
 ├── types/            # TypeScript 类型定义
 ├── public/           # 静态资源
-└── views/            # EJS 模板
+└── views/            # demo 页模板（管理后台在 admin-ui/，构建产物由管理端托管在 /admin/）
 ```
 
 ## 本地开发
@@ -71,7 +71,7 @@ pnpm dev
 pnpm dev:machine
 ```
 
-启动成功后访问 http://localhost:3000 即可。
+启动成功后访问 http://localhost:3000 即可：管理后台在 `/admin/`（旧地址 `/console/*` 会 308 跳转到 `/admin/*`），接口文档在 `/docs` 与 `/reference`。
 
 ### 数据库
 

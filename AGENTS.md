@@ -21,11 +21,11 @@ pnpm start:server     # Start server with tsx
 pnpm start:machine    # Start machine service
 
 # Testing
-pnpm test             # Run Jest tests
-pnpm test:watch       # Run Jest in watch mode
+pnpm test             # Run Vitest tests (integration + unit)
+pnpm test:watch       # Run Vitest in watch mode
 pnpm test:unit        # Run Vitest unit tests
 pnpm test:unit:watch  # Run Vitest unit tests in watch mode
-pnpm test:integration # Run Jest integration tests
+pnpm test:integration # Run Vitest integration tests
 pnpm test:api         # Run API tests
 pnpm test:login       # Run login tests
 pnpm test:sessions    # Run session tests
@@ -93,7 +93,7 @@ Two file upload mechanisms:
 
 ### Testing Strategy
 
-- Jest for integration tests
+- Vitest for integration tests
 - Vitest for unit tests
 - Manual API tests in `tests/` directory
 - Credit system integration testing

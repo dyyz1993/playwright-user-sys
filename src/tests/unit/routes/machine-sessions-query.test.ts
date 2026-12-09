@@ -176,36 +176,84 @@ describe('GET /api/machines/:id/sessions 的 status / limit 参数', () => {
     expect(payload.map((item) => item.id).sort()).toEqual([s1, s2, s3].sort());
   });
 
-  it('内存路径同样套用参数：按 start_time 倒序取最近 N 条', async () => {
+  // 线上 SessionRealTimeStatus 的真实形态（src/services/memory-store/types.ts）：
+  // 内存里的实时状态只有这几个字段，没有 end_time / disconnected_at / created_at / updated_at
+  const realtimeMemorySession = (id: string, status: SessionStatus, minutesAgo: number) => ({
+    id,
+    user_id: userId,
+    machine_id: MACHINE_ID,
+    status,
+    start_time: new Date(Date.now() - minutesAgo * 60_000),
+    last_activity: new Date(),
+    port: 3000,
+  });
+
+  it('线上 500 回归：内存里是实时状态形态（缺 end_time 等）时仍 200，返回的是库里的会话', async () => {
     memoryState.machines.set(MACHINE_ID, { id: MACHINE_ID, hostname: 'mem', status: 'online' });
-    const memSession = (id: string, status: SessionStatus, minutesAgo: number) => ({
+    memoryState.sessions = [realtimeMemorySession('mem-realtime-active', SessionStatus.CONNECTED, 3)];
+    const dbActive = await insertDbSession(SessionStatus.CONNECTED, 5);
+
+    // 线上管理台机器抽屉的请求形态；修复前这里把内存对象直接当响应返回，
+    // 路由的 200 响应 schema 要求 end_time 等完整字段，序列化阶段就抛 "end_time" is required! → 500
+    const res = await getSessions('?status=active&limit=50');
+    expect(res.statusCode, `期望 200，实际 payload: ${res.payload}`).toBe(200);
+    const payload = res.json().data as Array<Record<string, unknown>>;
+    // 返回的是库里的会话（字段齐全），不是内存里的实时状态对象
+    expect(payload.map((item) => item.id)).toEqual([dbActive]);
+    expect(payload.map((item) => item.id)).not.toContain('mem-realtime-active');
+    expect(payload[0]).toHaveProperty('end_time');
+    expect(payload[0]).toHaveProperty('created_at');
+    expect(payload[0]).toHaveProperty('updated_at');
+  });
+
+  it('管理端不回传登录态：options 里的 storageState / cookies / localStorage 被删掉，viewport 保留', async () => {
+    // 与 #132 一致的规矩：管理端读接口不回传明文登录凭据。机器上的活跃会话在库里带完整
+    // options（storageState / cookies / localStorage 是创建时的登录态），这条接口必须打码。
+    const id = randomUUID();
+    dbSessionIds.push(id);
+    const startTime = new Date(Date.now() - 5 * 60_000);
+    await db('sessions').insert({
       id,
       user_id: userId,
       machine_id: MACHINE_ID,
       port: 3000,
-      status,
-      options: null,
-      start_time: new Date(Date.now() - minutesAgo * 60_000),
-      end_time: null,
-      disconnected_at: null,
-      duration: 0,
-      credits_used: 0,
-      screenshot_url: null,
-      last_activity: null,
-      error_message: null,
-      created_at: new Date(),
-      updated_at: new Date(),
+      status: SessionStatus.CONNECTED,
+      options: JSON.stringify({
+        viewport: { width: 1280, height: 720 },
+        timezone: 'Asia/Shanghai',
+        storageState: { cookies: [{ name: 'sid', value: 'secret-token', domain: 'example.com', path: '/' }] },
+        cookies: { sid: 'secret-token' },
+        localStorage: { token: 'secret-token' },
+      }),
+      start_time: startTime,
+      created_at: startTime,
+      updated_at: startTime,
     });
+    memoryState.sessions = []; // 走数据库路径
+
+    const res = await getSessions('?status=active&limit=50');
+    expect(res.statusCode, `期望 200，实际 payload: ${res.payload}`).toBe(200);
+    const payload = res.json().data as Array<{ id: string; options: Record<string, unknown> | null }>;
+    const item = payload.find((session) => session.id === id);
+    expect(item, '刚插入的活跃会话应在响应里').toBeDefined();
+    const options = item?.options ?? {};
+    expect(options).not.toHaveProperty('storageState');
+    expect(options).not.toHaveProperty('cookies');
+    expect(options).not.toHaveProperty('localStorage');
+    expect(options).toHaveProperty('viewport', { width: 1280, height: 720 });
+    expect(options).toHaveProperty('timezone', 'Asia/Shanghai');
+  });
+
+  it('内存里有会话但库里没有 → 返回空数组（不再把内存对象当响应）', async () => {
+    memoryState.machines.set(MACHINE_ID, { id: MACHINE_ID, hostname: 'mem', status: 'online' });
     memoryState.sessions = [
-      memSession('mem-old', SessionStatus.CONNECTED, 30),
-      memSession('mem-ended', SessionStatus.DISCONNECTED, 20),
-      memSession('mem-new', SessionStatus.CREATED, 5),
+      realtimeMemorySession('mem-only-active', SessionStatus.CREATED, 1),
+      realtimeMemorySession('mem-only-connected', SessionStatus.CONNECTED, 2),
     ];
 
-    const res = await getSessions('?status=active&limit=1');
-    expect(res.statusCode).toBe(200);
-    const payload = res.json().data as Array<{ id: string }>;
-    expect(payload.map((item) => item.id)).toEqual(['mem-new']);
+    const res = await getSessions('?status=active&limit=50');
+    expect(res.statusCode, `期望 200，实际 payload: ${res.payload}`).toBe(200);
+    expect(res.json().data).toEqual([]);
   });
 
   it('入参不合法：status 只认 active；limit 越界 → 400', async () => {

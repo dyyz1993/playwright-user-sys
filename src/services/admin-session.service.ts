@@ -5,6 +5,7 @@ import type { Session } from '../models/session/index.js';
 import { logger } from '@shared/utils/logger.js';
 import { createWebhookEvent } from '../utils/webhook.js';
 import { connectionManager } from './machine-grpc/index.js';
+import { redactLoginState } from '../utils/login-state-redaction.js';
 
 export interface BatchReleaseResult {
   released: string[];
@@ -18,14 +19,8 @@ export type ReleaseOneResult =
 // 管理端接口不回传登录态（2026-12-08 热修）：options.storageState / cookies / localStorage 是
 // 明文的登录凭据，管理后台的页面（EJS 不渲染 options）和接口都用不到它们；机器端要真值，
 // 走 SessionModel 直读，不经这个 service 的三个读接口（列表 / 用户会话 / 详情）。
-const LOGIN_STATE_OPTION_KEYS = ['storageState', 'cookies', 'localStorage'] as const;
-
-function redactLoginState<T extends { options?: unknown }>(session: T): T {
-  if (!session.options || typeof session.options !== 'object') return session;
-  const options = { ...(session.options as Record<string, unknown>) };
-  for (const key of LOGIN_STATE_OPTION_KEYS) delete options[key];
-  return { ...session, options };
-}
+// 打码实现在 utils/login-state-redaction.ts——机器抽屉、/api/sessions/admin/all 等同样
+// 面向管理端返回 Session 行的读接口共用这一份。
 
 export async function batchReleaseSessions(sessionIds: string[]): Promise<BatchReleaseResult> {
   const released: string[] = [];

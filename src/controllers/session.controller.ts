@@ -33,6 +33,7 @@ import {
   toSessionReleaseDTO,
 } from '@shared/mappers/index.js';
 import { IdParamRoute, PaginationQueryRoute } from '@shared/types/routes.js';
+import { redactLoginState } from '../utils/login-state-redaction.js';
 import { logger } from '@shared/utils/logger.js';
 
 import * as sessionService from '../services/session.service.js';
@@ -257,10 +258,10 @@ export async function getAllSessions(request: FastifyRequest<PaginationQueryRout
     // 获取所有会话
     const paginatedSessions = await SessionModel.findAll(query);
 
-    // 返回完整的分页对象
+    // 返回完整的分页对象（打码与 #132 一致：管理端读接口不回传 options 里的明文登录态）
     return sendSuccess(reply, {
       ...paginatedSessions,
-      items: paginatedSessions.items.map(serializeSessionTimestamps),
+      items: paginatedSessions.items.map((session) => redactLoginState(serializeSessionTimestamps(session))),
     });
   } catch (error: unknown) {
     if (error instanceof z.ZodError) {

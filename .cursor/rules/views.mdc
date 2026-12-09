@@ -5,9 +5,7 @@ alwaysApply: false
 ---
 # views 目录规则
 
-- 该目录用于存放视图模板文件，本项目使用 EJS 作为模板引擎。
-- 子目录结构：
-  - [pages/](mdc:src/views/pages)：存放完整的页面模板，如 `dashboard.ejs`、`users.ejs`。
-  - [partials/](mdc:src/views/partials)：存放可重用的局部模板，如 `header.ejs`、`sidebar.ejs`。
-  - [layouts/](mdc:src/views/layouts)：存放页面布局模板，如 `main.ejs`，定义整体页面结构。
-- 模板文件负责渲染动态数据并生成最终的 HTML 页面。
+- F-13 管理台切换后，本目录只剩 [pages/demo.ejs](mdc:src/views/pages/demo.ejs) 一个演示模板；旧 EJS 后台的 pages / partials / layouts 已全部删除。
+- 管理台界面是 [admin-ui/](mdc:admin-ui) 下的 React 单页应用，构建产物由 [admin-ui.plugin.ts](mdc:src/plugins/admin-ui.plugin.ts) 托管在 `/admin/`（前缀由 `ADMIN_UI_BASE_PATH` 环境变量决定）。
+- 旧后台的 `/console/*` 页面路由已删除：[index.ts](mdc:src/routes/index.ts) 把 `/console/*` 308 永久重定向到 `/admin/*`，旧书签不失效。
+- 管理台的数据接口在 [admin-api/](mdc:src/routes/admin-api) 与 [console-api/](mdc:src/routes/console-api)，不再有「页面路由 + EJS 渲染」这一层；改管理台界面请到 admin-ui，不要在本目录新增页面模板。

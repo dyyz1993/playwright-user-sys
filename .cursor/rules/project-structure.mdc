@@ -5,22 +5,26 @@ alwaysApply: false
 ---
 # 项目结构说明
 
-本项目的主要源码位于 [src/](mdc:src) 目录下，包含以下关键子目录：
+主要源码位于 [src/](mdc:src)；管理台前端是独立的 pnpm 包 [admin-ui/](mdc:admin-ui)（React 单页应用，构建产物由管理端托管在 `/admin/`，界面测试也在这个包里）。
 
-- [controllers/](mdc:src/controllers)：控制器，处理路由请求的业务逻辑。
-- [models/](mdc:src/models)：数据模型，定义数据库结构与操作。
-- [routes/](mdc:src/routes)：路由定义，负责 API 路由分发。
+src/ 下的关键子目录：
+
+- [manager/](mdc:src/manager)：管理端（HTTP API + gRPC Server + WebSocket 代理 + 管理台静态托管），入口 [server.ts](mdc:src/manager/server.ts)。
+- [machine/](mdc:src/machine)：机器端（Playwright 浏览器实例 + gRPC Client + 代理），入口 [server.ts](mdc:src/machine/server.ts)。
+- [controllers/](mdc:src/controllers)：控制器，处理路由请求的业务逻辑；管理台接口控制器在 [console/](mdc:src/controllers/console) 子目录。
+- [models/](mdc:src/models)：数据模型（Knex.js），建表与补列的唯一来源是 [migrations.ts](mdc:src/models/migrations.ts)。
+- [routes/](mdc:src/routes)：路由定义；管理端接口在 [admin-api/](mdc:src/routes/admin-api) 与 [console-api/](mdc:src/routes/console-api) 子目录。
 - [services/](mdc:src/services)：服务层，封装复杂业务逻辑和第三方服务调用。
 - [utils/](mdc:src/utils)：工具函数和通用方法。
 - [middlewares/](mdc:src/middlewares)：中间件，处理请求生命周期中的通用逻辑。
-- [config/](mdc:src/config)：配置文件，如数据库、环境变量等。
-- [schemas/](mdc:src/schemas)：数据校验和结构定义。
-- [plugins/](mdc:src/plugins)：插件机制相关代码。
-- [modules/](mdc:src/modules)：功能模块划分，便于扩展和维护。
-- [public/](mdc:src/public)：静态资源，如 JS、CSS、图片等。
-- [views/](mdc:src/views)：视图模板，包含页面、布局和局部模板。
-- [protos/](mdc:src/protos)：gRPC/ProtoBuf 协议文件。
+- [config/](mdc:src/config)：配置文件，如环境变量、数据库、限流、存储等。
+- [schemas/](mdc:src/schemas)：Zod 数据校验和结构定义。
+- [plugins/](mdc:src/plugins)：Fastify 插件；[admin-ui.plugin.ts](mdc:src/plugins/admin-ui.plugin.ts) 负责托管 admin-ui 构建产物（`/admin/` 单页应用回退）。
+- [public/](mdc:src/public)：少量独立 HTML 页面（remote-control 等）；管理台静态资源不在这一点，在 admin-ui/。
+- [views/](mdc:src/views)：只剩 [pages/demo.ejs](mdc:src/views/pages/demo.ejs) 演示模板；管理台是 admin-ui 单页应用，EJS 页面路由已删。
+- [shared/](mdc:src/shared)：管理端与机器端共用代码（types、[protos/](mdc:src/shared/protos)、mappers、utils）。
 - [sdk/](mdc:src/sdk)：客户端 SDK 相关代码。
-- [types/](mdc:src/types)：TypeScript 类型定义。
+- [types/](mdc:src/types)：TypeScript ambient 类型声明（*.d.ts）。
+- [tests/](mdc:src/tests)：Vitest 单元/集成测试（仓库根 tests/ 下另有 E2E 与集成测试）。
 
-主入口为 [app.ts](mdc:src/app.ts) 和 [server.ts](mdc:src/server.ts)。
+主入口为 [manager/server.ts](mdc:src/manager/server.ts) 和 [machine/server.ts](mdc:src/machine/server.ts)。

@@ -6,7 +6,7 @@ alwaysApply: false
 # services 目录规则
 
 - 该目录用于存放服务层代码，封装复杂的业务逻辑和第三方服务调用。
-- 命名规范为 `xxx.service.ts`，如 `machine-grpc.service.ts`、`memory-store.service.ts`。
+- 命名规范为 `xxx.service.ts`，如 `credits-monitor.service.ts`、`memory-store.service.ts`；成组的服务可再划子目录（如 [machine-grpc/](mdc:src/services/machine-grpc)、[memory-store/](mdc:src/services/memory-store)）。
 - 服务文件通常包含：
   - 业务逻辑实现（如数据处理、事务、聚合等）
   - 对模型层的调用

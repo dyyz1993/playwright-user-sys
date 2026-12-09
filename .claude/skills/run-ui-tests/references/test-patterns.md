@@ -1,327 +1,201 @@
-# Playwright UI Test Patterns
+# 管理台端到端测试模式（admin-ui）
 
-Common patterns and reusable code snippets for Playwright UI testing.
+针对管理台（admin-ui React 单页应用，`/admin/`）的常用写法。所有例子以 `admin-ui/tests/e2e/` 现有 spec 的真实写法为准；`TEST`、`expect`、helper 一律从 `./fixtures` 导入。
 
 ## Table of Contents
 
-1. [Page Navigation](#1-page-navigation)
-2. [Form Interactions](#2-form-interactions)
-3. [Table Operations](#3-table-operations)
-4. [Modal/Dialog Handling](#4-modaldialog-handling)
-5. [Waiting Strategies](#5-waiting-strategies)
-6. [Assertion Patterns](#6-assertion-patterns)
-7. [Screenshot Patterns](#7-screenshot-patterns)
+1. [导航与等待](#1-导航与等待)
+2. [元素定位](#2-元素定位)
+3. [表单与弹层（Radix）](#3-表单与弹层radix)
+4. [表格操作](#4-表格操作)
+5. [等待策略](#5-等待策略)
+6. [断言模式](#6-断言模式)
+7. [主题与可访问性](#7-主题与可访问性)
+8. [失败产物（trace/截图/视频）](#8-失败产物tracescreenshot视频)
 
 ---
 
-## 1. Page Navigation
-
-### Navigate and Wait
+## 1. 导航与等待
 
 ```typescript
-// ✅ GOOD: Wait for network idle
-await page.goto('/admin/storage', { waitUntil: 'networkidle' });
+// ✅ 好：地址用 consoleUrl 拼（路由前缀只在 fixtures.ts 出现），到达后断言关键元素可见
+await adminPage.goto(consoleUrl(consoleBaseURL, '/users'));
+await expect(adminPage.getByTestId('users-table')).toBeVisible();
 
-// ✅ GOOD: Wait for specific URL
-await page.goto('/admin/users');
-await page.waitForURL('**/admin/users', { timeout: 10000 });
+// ✅ 好：需要渲染彻底稳定（跑 axe、截图）时等路由进度条收起
+await adminPage.goto(consoleUrl(consoleBaseURL, '/dashboard'));
+await waitForRouteSettled(adminPage);
 
-// ❌ BAD: Fixed timeout (unreliable)
-await page.goto('/admin/storage');
-await page.waitForTimeout(3000);
+// ❌ 坏：waitForTimeout 硬等（不确定、又拖慢）
+await adminPage.goto(consoleUrl(consoleBaseURL, '/users'));
+await adminPage.waitForTimeout(3000);
 ```
 
-### Navigate and Verify Title
+受保护页未登录会跳 `/login?returnTo=...`，登录后跳回原地址——直接断言 URL：
 
 ```typescript
-await page.goto('/admin/storage');
+await page.goto(consoleUrl(consoleBaseURL, '/users'));
+await expect(page).toHaveURL(/\/login\?returnTo=/);
+```
+
+---
+
+## 2. 元素定位
+
+```typescript
+// ✅ 首选：data-testid（配置已设 testIdAttribute）
+await adminPage.getByTestId('login-username').fill(USERNAME);
+await adminPage.getByTestId('users-search').fill('关键词');
+
+// ✅ 语义角色：Radix 下拉的选项、按钮
+await adminPage.getByTestId('users-role-filter').click();
+await adminPage.getByRole('option', { name: '管理员' }).click();
+
+// ✅ 可访问性名称定位（图标按钮没有 testid 时）
+await adminPage.getByRole('button', { name: '清除筛选' }).click();
+
+// ❌ 坏：脆弱的 CSS 选择器 / 文本坐标
+await adminPage.locator('div.mt-4 > button:nth-child(2)').click();
+```
+
+「元素可见 ≠ 看得见」：窄视口下桌面表格隐藏、只渲染移动卡片列表。DataTable 同时渲染
+桌面 table 与移动 ul，**用 `visibleRow` 取当前可见的那个**（内部带 `visible=true` 过滤 + `.first()`）：
+
+```typescript
+import { visibleRow } from './fixtures';
+
+const row = visibleRow(adminPage, String(seeded.users.activePrimary.id));
+await expect(row).toContainText(seeded.users.activePrimary.username);
+```
+
+不要自己写 `.first()` 去压 strict mode 报错——先想清楚是不是多套渲染（桌面/移动）并存，
+是就用 `visibleRow` / `visible=true`；是文案在侧栏和页面标题各出现一次，就缩小定位范围。
+
+---
+
+## 3. 表单与弹层（Radix）
+
+```typescript
+// 打开弹层后断言它真的出现（Radix 弹层挂 portal，别按 DOM 层级找）
+await adminPage.getByTestId('dashboard-quick-create').click();
+await expect(adminPage.getByTestId('quick-create-user-dialog')).toBeVisible();
+
+// 提交并等真实响应
+const createRes = waitForApi(adminPage, '/api/admin/users', hasMethod('POST'));
+await adminPage.getByTestId('quick-create-submit').click();
+expect((await createRes).status()).toBe(201);
+
+// 主题菜单这类带退出动画的弹层：等选项元素 detached 再做下一步，
+// 否则 Radix 会给应用根节点加 aria-hidden，后续交互/axe 都会出问题
+await page.getByTestId('theme-option-dark').click();
+await page.getByTestId('theme-option-dark').waitFor({ state: 'detached' });
+```
+
+---
+
+## 4. 表格操作
+
+```typescript
+// 按数据 id 找行（DataTable 给行写 data-row-id）
+const row = visibleRow(adminPage, String(seeded.users.specialCharUser.id));
+await expect(row).toBeVisible();
+
+// 行内按钮：先锁行再在行内找 testid，避免命中别的行的同名按钮
+await expect(row.getByTestId('user-row-delete')).toBeDisabled();
+
+// 数量断言用具体数值：造了几条就断言能对上的数
+const rows = adminPage.getByTestId('recent-session-row');
+await expect(rows.first()).toBeVisible();
+expect(await rows.count()).toBeGreaterThanOrEqual(6);
+
+// XSS 转义：特殊字符按纯文本渲染，不产生真实元素
+await expect(row).toContainText(seeded.users.specialCharUser.username);
+expect(await row.locator('b').count()).toBe(0);
+```
+
+---
+
+## 5. 等待策略
+
+```typescript
+// ✅ 等页面发出并收到某接口的响应（pathname 以 path 结尾匹配，不会误匹配别的路径）
+const statsRefresh = waitForApi(adminPage, '/api/admin/dashboard/stats', hasMethod('GET'));
+await adminPage.getByTestId('dashboard-refresh').click();
+await statsRefresh;
+
+// ✅ 等待条件成立（轮询），适合断言「最终状态」
+await expect
+  .poll(() => adminPage.evaluate(() => document.documentElement.classList.contains('dark')))
+  .toBe(true);
+
+// ✅ 按查询参数筛（fixtures 提供 hasQueryParam / hasMethod）
+const searched = waitForApi(adminPage, '/api/admin/users', hasQueryParam('q', '关键词'));
+await adminPage.getByTestId('users-search').fill('关键词');
+await searched;
+
+// ❌ 坏：networkidle 一刀切（管理台有轮询类请求时可能永远等不到）或固定 sleep
 await page.waitForLoadState('networkidle');
-
-const title = await page.title();
-expect(title).toContain('存储管理');
 ```
 
 ---
 
-## 2. Form Interactions
-
-### Fill Form
+## 6. 断言模式
 
 ```typescript
-// Fill multiple fields
-await page.fill('input[name="username"]', 'testuser');
-await page.fill('input[name="email"]', 'test@example.com');
-await page.fill('textarea[name="description"]', 'Test description');
-await page.selectOption('select[name="role"]', 'user');
+// URL 同步断言（筛选、搜索、分页都同步在 query 上）
+await expect(adminPage).toHaveURL(/role=admin/);
+await expect(adminPage).not.toHaveURL(/role=admin/);
 
-// Submit form
-await page.click('button[type="submit"]');
-```
+// 文本断言
+await expect(adminPage.getByTestId('login-error')).toContainText('用户名或密码错误');
+await expect(adminPage.getByTestId('not-found-path')).toContainText('/no-such-page-e2e');
 
-### Fill and Verify
+// 具体数值断言
+expect(await rows.count()).toBeGreaterThanOrEqual(6);
 
-```typescript
-// Fill login form
-await page.goto('/admin/login');
-await page.fill('input[name="username"]', 'admin');
-await page.fill('input[name="password"]', 'REDACTED_ADMIN_PASS');
-await page.click('button[type="submit"]');
+// 页面无渲染异常（NaN/undefined 泄漏到界面上）
+const bodyText = await adminPage.locator('main').innerText();
+expect(bodyText).not.toMatch(/\b(NaN|undefined|Infinity)\b/);
 
-// Verify redirect
-await page.waitForURL('**/admin');
-expect(page.url()).toContain('/admin');
+// 普通用户视角的 403：fixtures 有现成组合断言
+await expectForbiddenForUser(userPage, consoleBaseURL, '/users', '/api/admin/users');
 ```
 
 ---
 
-## 3. Table Operations
+## 7. 主题与可访问性
 
-### Get Table Rows
-
-```typescript
-// Get all rows
-const rows = await page.locator('table tbody tr').all();
-console.log(`Found ${rows.length} rows`);
-
-// Assert row count
-expect(rows.length).toBeGreaterThanOrEqual(3);  // ✅ Specific
-```
-
-### Find Row by Text
+现有 spec 的固定做法：每个页面浅色、深色各扫一遍 axe。
 
 ```typescript
-// Find row containing specific text
-const row = await page.locator('table tbody tr:has-text("admin")').first();
-const exists = await row.count() > 0;
+await adminPage.goto(consoleUrl(consoleBaseURL, '/dashboard'));
+await waitForRouteSettled(adminPage);
 
-if (exists) {
-  // Get cell values
-  const username = await row.locator('td:nth-child(1)').textContent();
-  const email = await row.locator('td:nth-child(2)').textContent();
+await applyTheme(adminPage, 'light');
+await expectNoAxeViolations(adminPage, 'dashboard-light');
 
-  console.log(`User: ${username}, Email: ${email}`);
-}
+await applyTheme(adminPage, 'dark');
+await expectNoAxeViolations(adminPage, 'dashboard-dark');
 ```
 
-### Click Button in Row
-
-```typescript
-// Find row and click button
-const row = await page.locator('table tbody tr:has-text("admin")').first();
-const editButton = row.locator('button:has-text("编辑")').first();
-await editButton.click();
-```
-
-### Count Checkboxes
-
-```typescript
-// Count checked checkboxes
-const checkedCount = await page.locator('input[type="checkbox"]:checked').count();
-expect(checkedCount).toBe(2);  // Exactly 2 checked
-```
+`applyTheme` 内部会处理主题菜单动画与 `colorScheme` 同步；`expectNoAxeViolations`
+会先等有限的 CSS 过渡放完再扫（否则 color-contrast 会读到过渡半路的插值色）。
 
 ---
 
-## 4. Modal/Dialog Handling
+## 8. 失败产物（trace/截图/视频）
 
-### Wait for Modal
+配置（`admin-ui/playwright.config.ts`）已设 `trace: 'retain-on-failure'`、
+`screenshot: 'only-on-failure'`、`video: 'retain-on-failure'`——**不要**在用例里手写
+afterEach 截图逻辑，失败后直接看产物：
 
-```typescript
-// Wait for modal to appear
-await page.waitForSelector('.modal, .dialog, [role="dialog"]', {
-  state: 'visible',
-  timeout: 5000
-});
-
-// Verify modal is visible
-const modal = page.locator('.modal');
-await expect(modal).toBeVisible();
+```bash
+pnpm --dir admin-ui exec playwright show-report          # HTML 报告（含失败截图/视频）
+pnpm --dir admin-ui exec playwright show-trace test-results/<case>/trace.zip
 ```
 
-### Confirm Dialog
+需要主动留证据（比如验收截图）时才显式截图：
 
 ```typescript
-// Click confirm button (handles multiple button text options)
-const confirmButton = page.locator(
-  'button:has-text("确认"), button:has-text("确定"), button:has-text("OK")'
-).first();
-await confirmButton.click();
-
-// Wait for modal to close
-await page.waitForSelector('.modal', { state: 'hidden', timeout: 5000 }).catch(() => {});
+await adminPage.screenshot({ path: 'test-results/artifacts/dashboard.png', fullPage: true });
 ```
-
-### Cancel Dialog
-
-```typescript
-// Click cancel button
-const cancelButton = page.locator(
-  'button:has-text("取消"), button:has-text("Cancel")'
-).first();
-await cancelButton.click();
-
-// Verify modal closed
-await expect(page.locator('.modal')).not.toBeVisible();
-```
-
----
-
-## 5. Waiting Strategies
-
-### Wait for Element
-
-```typescript
-// Wait for element to be visible
-await page.waitForSelector('.loading', { state: 'hidden', timeout: 10000 });
-
-// Wait for element to be attached
-await page.waitForSelector('.data-loaded', { state: 'attached' });
-
-// Wait with timeout
-await page.waitForSelector('.result', { timeout: 30000 });
-```
-
-### Wait for URL
-
-```typescript
-// Wait for URL pattern
-await page.waitForURL('**/admin/users');
-
-// Wait for specific URL
-await page.waitForURL('http://localhost:3000/admin/storage');
-
-// Wait with function
-await page.waitForURL(url => url.includes('dashboard'));
-```
-
-### Wait for Load State
-
-```typescript
-// Wait for network idle (all requests finished)
-await page.waitForLoadState('networkidle');
-
-// Wait for DOM content loaded
-await page.waitForLoadState('domcontentloaded');
-
-// Wait for full page load
-await page.waitForLoadState('load');
-```
-
----
-
-## 6. Assertion Patterns
-
-### Text Assertions
-
-```typescript
-// Contains text
-await expect(page.locator('body')).toContainText('成功');
-
-// Exact text
-await expect(page.locator('h1')).toHaveText('存储管理');
-
-// Using first() to avoid strict mode violation
-await expect(page.locator('text=仪表盘').first()).toBeVisible();
-```
-
-### Attribute Assertions
-
-```typescript
-// Check class
-await expect(page.locator('.status')).toHaveClass('bg-green-100');
-
-// Check attribute value
-await expect(page.locator('input[name="username"]')).toHaveValue('admin');
-
-// Check element count
-const count = await page.locator('table tbody tr').count();
-expect(count).toBeGreaterThanOrEqual(3);  // ✅ Specific numeric
-```
-
-### Visibility Assertions
-
-```typescript
-// Element visible
-await expect(page.locator('.button')).toBeVisible();
-
-// Element hidden
-await expect(page.locator('.loading')).toBeHidden();
-
-// Element attached (in DOM)
-await expect(page.locator('.modal')).toBeAttached();
-```
-
-### Numeric Assertions (Specific Values)
-
-```typescript
-// ✅ CORRECT: Specific numeric assertions
-expect(userCount).toBeGreaterThanOrEqual(3);
-expect(storageSize).toBeGreaterThanOrEqual(10 * 1024 * 1024);  // >= 10 MB
-expect(freedSpace).toBe(50 * 1024 * 1024);  // Exactly 50 MB
-
-// ❌ WRONG: Vague assertions
-expect(userCount).toBeGreaterThan(0);
-expect(result).toBeTruthy();
-expect(array.length).toBe(1);
-```
-
----
-
-## 7. Screenshot Patterns
-
-### Full Page Screenshot
-
-```typescript
-await page.screenshot({
-  path: 'test-results/screenshots/storage-page.png',
-  fullPage: true,
-});
-```
-
-### Element Screenshot
-
-```typescript
-await page.locator('.modal').screenshot({
-  path: 'test-results/screenshots/modal.png',
-});
-```
-
-### Screenshot on Failure
-
-```typescript
-test.afterEach(async ({ page }, testInfo) => {
-  if (testInfo.status === 'failed') {
-    await page.screenshot({
-      path: `test-results/screenshots/${testInfo.title}.png`,
-      fullPage: true,
-    });
-  }
-});
-```
-
-### Named Screenshots
-
-```typescript
-async function saveScreenshot(page: any, filename: string) {
-  const filepath = `tests/screenshots/${filename}`;
-  await page.screenshot({ path: filepath, fullPage: true });
-  console.log(`   📸 截图已保存: ${filepath}`);
-}
-
-// Usage
-await saveScreenshot(page, 'ui-001-admin-dashboard.png');
-```
-
----
-
-## Common Patterns Summary
-
-| Pattern | Description | Example |
-|---------|-------------|---------|
-| **Navigate** | Goto + wait | `await page.goto(url, { waitUntil: 'networkidle' })` |
-| **Fill** | Fill + submit | `await page.fill(input, value)` |
-| **Table** | Find row + extract | `await page.locator('tr:has-text("x")')` |
-| **Modal** | Wait + click confirm | `await page.waitForSelector('.modal')` |
-| **Wait** | Wait for condition | `await page.waitForSelector('.done')` |
-| **Assert** | Specific numeric values | `expect(count).toBeGreaterThanOrEqual(3)` |
-| **Screenshot** | Full page or element | `await page.screenshot({ path })` |

@@ -6,7 +6,7 @@ alwaysApply: false
 # utils 目录规则
 
 - 该目录用于存放工具函数和通用方法，供项目各处复用。
-- 命名规范为 `xxx.ts`，如 `logger.ts`、`auth.ts`。
+- 命名规范为 `xxx.ts`，如 `auth.ts`、`response.ts`、`webhook.ts`（日志工具在 [src/shared/utils/](mdc:src/shared/utils) 下，如 `logger.ts`）。
 - 工具文件通常包含：
   - 日志、鉴权、响应格式化等通用功能
   - 与具体业务无关的独立函数

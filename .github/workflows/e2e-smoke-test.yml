@@ -12,7 +12,9 @@ on:
 
 jobs:
   e2e-test:
-    runs-on: ubuntu-latest
+    # 不用 ubuntu-latest：它现在已经是 26.04，仓库锁定的 Playwright 1.59.1 没有这个系统的 Chromium 包，
+    # 浏览器装不上（2026-12-09 试跑踩到）。以后升级 Playwright 到支持 26.04 的版本时可以改回去。
+    runs-on: ubuntu-24.04
     # 原有冒烟 + 验收约 5～8 分钟；管理台端到端 12 个 spec × 3 个视口在测试机上实测约 11 分钟，
     # 托管 runner 更慢，给到 40 分钟
     timeout-minutes: 40

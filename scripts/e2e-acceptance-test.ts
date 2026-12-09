@@ -19,7 +19,7 @@
  *   BASE_URL=http://localhost:3000 ADMIN_PASSWORD=admin123 npx tsx scripts/e2e-acceptance-test.ts
  *
  *   # 生产环境验收
- *   BASE_URL=http://192.168.0.29:3011 ADMIN_PASSWORD=xxx npx tsx scripts/e2e-acceptance-test.ts
+ *   BASE_URL=http://2030.113.0.10:3011 ADMIN_PASSWORD=xxx npx tsx scripts/e2e-acceptance-test.ts
  *
  *   # 跳过需要 Playwright 的步骤（生产环境可能没有 playwright 包）
  *   SKIP_PLAYWRIGHT=true BASE_URL=http://... npx tsx scripts/e2e-acceptance-test.ts

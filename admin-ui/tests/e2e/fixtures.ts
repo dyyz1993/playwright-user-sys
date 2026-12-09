@@ -7,6 +7,10 @@ export const USERNAME = process.env.ADMIN_E2E_USERNAME ?? 'admin';
 // 不写兜底密码：本地或远端跑时通过环境变量 ADMIN_E2E_PASSWORD 传入
 export const PASSWORD = process.env.ADMIN_E2E_PASSWORD ?? '';
 
+/** worker 进程的启动时刻（毫秒）；巡检护栏造数前缀用它保证跨 worker 唯一 */
+const workerStartTs = Date.now();
+let guardSeq = 0;
+
 export type ThemeMode = 'light' | 'dark';
 
 type AdminE2EFixtures = {
@@ -66,8 +70,9 @@ export const TEST = base.extend<AdminE2EFixtures>({
     const origin = baseURL ?? 'http://localhost:3000';
     const api = await playwright.request.newContext({ baseURL: origin });
     await loginAsAdmin(api, { username: USERNAME, password: PASSWORD });
-    // 每个用例一个独立前缀：现造现清，和别的用例、上一轮跑剩下的数据都互不影响
-    const unique = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    // 每个用例一个独立前缀：现造现清，和别的用例、上一轮跑剩下的数据都互不影响。
+    // 序号 + 启动时刻已足够唯一（同一 worker 内串行、跨 worker 有毫秒戳）；不用随机数（CodeQL 会报不安全随机数）
+    const unique = `mg${(guardSeq += 1).toString(36)}${workerStartTs.toString(36)}`;
     const guard = createMonitorGuard(api, `e2e_mg_${unique}_`);
     try {
       await provide(guard);

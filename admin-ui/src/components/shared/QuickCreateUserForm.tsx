@@ -7,20 +7,18 @@ import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, For
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { generateRandomPassword } from '@/lib/password';
-import type { QuickCreateUserFormData, QuickCreateUserFormInput } from '../schemas';
+import type { QuickCreateUserFormData, QuickCreateUserFormInput } from './QuickCreateUserSchema';
 
 export type QuickCreateUserFormProps = {
   form: UseFormReturn<QuickCreateUserFormInput, unknown, QuickCreateUserFormData>;
   showPassword: boolean;
   submitting: boolean;
-  /** 用户名输入框：对话框打开时焦点落在它上面 */
   usernameInputRef: RefObject<HTMLInputElement | null>;
   onTogglePassword: () => void;
   onCancel: () => void;
   onSubmit: (values: QuickCreateUserFormData) => Promise<void>;
 };
 
-/** 新建用户的表单：用户名、初始密码（预填随机值，可「换一个」）、邮箱、角色、初始积分；校验失败时字段下方红字 */
 export function QuickCreateUserForm({
   form,
   showPassword,
@@ -54,7 +52,7 @@ export function QuickCreateUserForm({
                     usernameInputRef.current = node;
                   }}
                   data-testid="quick-create-username"
-                  placeholder="例如 test_alice"
+                  placeholder="例如 zhang_san"
                   disabled={submitting}
                   autoComplete="off"
                 />
@@ -100,6 +98,7 @@ export function QuickCreateUserForm({
                     disabled={submitting}
                     className="pr-9 font-mono"
                     autoComplete="new-password"
+                    aria-label="初始密码"
                   />
                   <button
                     type="button"

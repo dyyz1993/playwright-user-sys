@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -78,7 +78,7 @@ describe('api/queries', () => {
     expect(result.current.data).toMatchObject({ version: '1.0.0' });
   });
 
-  it('useLogout calls DELETE /api/auth/session and clears query cache', async () => {
+  it('useLogout calls DELETE /api/auth/session and clears the whole query cache on success', async () => {
     vi.mocked(client.DELETE).mockResolvedValueOnce({
       data: { success: true, data: null },
       error: undefined,
@@ -86,10 +86,35 @@ describe('api/queries', () => {
     } as never);
 
     const { queryClient, wrapper } = createWrapper();
+    // 规格（06 §5.3.1、A1.4）：登出成功后 queryClient.clear()，不残留上一个账号的任何数据
+    queryClient.setQueryData(['auth', 'me'], { id: 1, username: 'admin', role: 'admin' });
+    queryClient.setQueryData(['users', 'list'], [{ id: 2, username: 'someone-else' }]);
+
+    const { result } = renderHook(() => useLogout(), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync();
+    });
+
+    expect(client.DELETE).toHaveBeenCalledWith('/api/auth/session');
+    // 94229a6（清缓存被移到调用方、最终没做）上这两条断言红
+    expect(queryClient.getQueryData(['auth', 'me'])).toBeUndefined();
+    expect(queryClient.getQueryData(['users', 'list'])).toBeUndefined();
+  });
+
+  it('useLogout clears the cache even when the request fails (A1.4: treat as logged out)', async () => {
+    vi.mocked(client.DELETE).mockResolvedValueOnce({
+      data: null,
+      error: { error: '服务内部错误' },
+      response: new Response(null, { status: 500 }),
+    } as never);
+
+    const { queryClient, wrapper } = createWrapper();
     queryClient.setQueryData(['auth', 'me'], { id: 1, username: 'admin', role: 'admin' });
 
     const { result } = renderHook(() => useLogout(), { wrapper });
-    await result.current.mutateAsync();
+    await act(async () => {
+      await result.current.mutateAsync().catch(() => undefined);
+    });
 
     expect(client.DELETE).toHaveBeenCalledWith('/api/auth/session');
     expect(queryClient.getQueryData(['auth', 'me'])).toBeUndefined();

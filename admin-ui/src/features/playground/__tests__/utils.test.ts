@@ -9,7 +9,6 @@ import {
 import type { EndpointFormValues, PlaygroundEndpoint, PlaygroundResponse } from '../types';
 import {
   buildApiBaseUrl,
-  buildCreateUserBody,
   buildCurl,
   buildNodeExample,
   buildPythonExample,
@@ -589,29 +588,6 @@ describe('formatTestConnectionResult', () => {
         makeResponse({ ok: false, status: 0, body: undefined, bodyText: '', errorText: NETWORK_ERROR_TEXT })
       )
     ).toEqual({ ok: false, text: '健康检查 /health：无法连接到服务器' });
-  });
-});
-
-describe('buildCreateUserBody（快速创建用户的请求体）', () => {
-  const form = { username: ' test_alice ', password: ' Ab c1 ', email: '   ', role: 'user' as const, credits: 0 };
-
-  it('邮箱为空时不带 email；用户名去空格；密码原样保留', () => {
-    expect(buildCreateUserBody(form)).toEqual({
-      username: 'test_alice',
-      password: ' Ab c1 ',
-      role: 'user',
-      credits: 0,
-    });
-  });
-
-  it('填了邮箱时带上 email；角色和积分原样', () => {
-    expect(buildCreateUserBody({ ...form, email: ' a@b.c ', role: 'admin', credits: 100 })).toEqual({
-      username: 'test_alice',
-      password: ' Ab c1 ',
-      role: 'admin',
-      credits: 100,
-      email: 'a@b.c',
-    });
   });
 });
 

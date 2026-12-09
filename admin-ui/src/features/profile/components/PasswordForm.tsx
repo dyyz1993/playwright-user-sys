@@ -82,8 +82,9 @@ export function PasswordForm() {
               render={({ field }) => (
                 <FormItem>
                   <FormLabel>新密码</FormLabel>
-                  <FormControl>
-                    <div className="relative">
+                  {/* FormControl 直接包住 Input，id 落在 input 上 label 才关联得上；眼睛按钮留在输入框右侧的定位容器里 */}
+                  <div className="relative">
+                    <FormControl>
                       <Input
                         {...field}
                         type={showNewPassword ? 'text' : 'password'}
@@ -92,23 +93,23 @@ export function PasswordForm() {
                         disabled={changePassword.isPending}
                         data-testid="profile-new-password"
                       />
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="absolute top-1/2 right-1 h-7 w-7 -translate-y-1/2"
-                        aria-label={showNewPassword ? '隐藏新密码' : '显示新密码'}
-                        data-testid="profile-new-password-toggle"
-                        onClick={() => setShowNewPassword((prev) => !prev)}
-                      >
-                        {showNewPassword ? (
-                          <EyeOff aria-hidden className="h-4 w-4" />
-                        ) : (
-                          <Eye aria-hidden className="h-4 w-4" />
-                        )}
-                      </Button>
-                    </div>
-                  </FormControl>
+                    </FormControl>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="absolute top-1/2 right-1 h-7 w-7 -translate-y-1/2"
+                      aria-label={showNewPassword ? '隐藏新密码' : '显示新密码'}
+                      data-testid="profile-new-password-toggle"
+                      onClick={() => setShowNewPassword((prev) => !prev)}
+                    >
+                      {showNewPassword ? (
+                        <EyeOff aria-hidden className="h-4 w-4" />
+                      ) : (
+                        <Eye aria-hidden className="h-4 w-4" />
+                      )}
+                    </Button>
+                  </div>
                   <FormMessage />
                 </FormItem>
               )}

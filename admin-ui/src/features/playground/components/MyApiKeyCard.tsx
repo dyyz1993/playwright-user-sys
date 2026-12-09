@@ -2,12 +2,12 @@ import { Copy, Eye, EyeOff, KeyRound, LoaderCircle, RotateCcw } from 'lucide-rea
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { toApiError } from '@/api/errors';
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { ErrorState } from '@/components/shared/ErrorState';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { maskApiKey } from '@/lib/format';
-import { FocusReturnConfirmDialog } from './FocusReturnConfirmDialog';
 
 export type MyApiKeyCardProps = {
   /** null = 还没有 API Key */
@@ -133,7 +133,7 @@ export function MyApiKeyCard({ apiKey, loading, error, onRetry, onRegenerate, re
         )}
       </CardContent>
 
-      <FocusReturnConfirmDialog
+      <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
         getReturnFocus={() => resetButtonRef.current}

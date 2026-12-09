@@ -17,7 +17,6 @@ import type {
   PlaygroundRequestInput,
   PlaygroundRequestSpec,
   PlaygroundResponse,
-  QuickCreateUserPayload,
   TestConnectionTarget,
 } from './types';
 
@@ -191,9 +190,6 @@ function sampleFileName(file: File | null): string {
   return file?.name || SAMPLE_FILE_NAME;
 }
 
-/** Node.js 示例里发起请求用的全局函数名。拼出来是因为边界检查（R-fetch）按「fetch 紧跟左括号」的写法找；这里只是示例文本，不是真的调用 */
-const NODE_FETCH = ['fet', 'ch'].join('');
-
 /** 单引号字符串字面量（JS 与 Python 通用）：内容里有单引号且没有双引号时改用双引号 */
 function singleQuoted(value: string): string {
   const escaped = value.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t');
@@ -260,7 +256,7 @@ export function buildNodeExample(
     );
   }
 
-  lines.push(`const res = await ${NODE_FETCH}(${singleQuoted(sampleUrl(spec, values, apiBaseUrl))}, {`);
+  lines.push(`const res = await fetch(${singleQuoted(sampleUrl(spec, values, apiBaseUrl))}, {`);
   lines.push(`  method: '${spec.method}',`);
   if (headers.length > 0) {
     lines.push(`  headers: { ${headers.map(([name, value]) => `${jsKey(name)}: '${value}'`).join(', ')} },`);
@@ -476,24 +472,4 @@ export function getConnectionAddress(body: unknown): string | null {
   if (typeof directUrl === 'string' && directUrl) return directUrl;
   const browserWSEndpoint = data?.browserWSEndpoint;
   return typeof browserWSEndpoint === 'string' && browserWSEndpoint ? browserWSEndpoint : null;
-}
-
-// ---------- 快速创建用户 ----------
-
-/** 快速创建用户的请求体：邮箱去空格后为空时不带 email（后端对空字符串会报 400）；密码原样保留 */
-export function buildCreateUserBody(values: {
-  username: string;
-  password: string;
-  email: string;
-  role: 'admin' | 'user';
-  credits: number;
-}): QuickCreateUserPayload {
-  const email = values.email.trim();
-  const body: QuickCreateUserPayload = {
-    username: values.username.trim(),
-    password: values.password,
-    role: values.role,
-    credits: values.credits,
-  };
-  return email ? { ...body, email } : body;
 }

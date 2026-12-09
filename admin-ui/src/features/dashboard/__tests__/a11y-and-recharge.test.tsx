@@ -32,23 +32,24 @@ function QuickRechargeHarness() {
   const form = useForm<QuickRechargeFormInput, unknown, QuickRechargeFormData>({
     defaultValues: { userId: 11, amount: '', reason: '' },
   });
-  const userInputRef = useRef<HTMLInputElement | null>(null);
   const amountInputRef = useRef<HTMLInputElement | null>(null);
+  const userSelectAnchorRef = useRef<HTMLDivElement | null>(null);
 
   return (
     <Dialog open onOpenChange={vi.fn()}>
       <DialogContent>
         <QuickRechargeForm
           form={form}
-          selectedUser={{ id: 11, username: 'alice', credits: 1200 }}
-          userDropdownOpen={false}
+          selectedUserId={11}
+          selectedUserCredits={1200}
           submitting={false}
           inputsDisabled={false}
           submitDisabled={false}
-          userInputRef={userInputRef}
           amountInputRef={amountInputRef}
-          onSelectUser={vi.fn()}
-          onUserDropdownOpenChange={vi.fn()}
+          userSelectAnchorRef={userSelectAnchorRef}
+          onSearch={vi.fn().mockResolvedValue([{ id: 11, username: 'alice', credits: 1200 }])}
+          onLookup={vi.fn().mockResolvedValue({ id: 11, username: 'alice', credits: 1200 })}
+          onUserChange={vi.fn()}
           onPresetClick={vi.fn()}
           onCancel={vi.fn()}
           onSubmit={vi.fn().mockResolvedValue(undefined)}

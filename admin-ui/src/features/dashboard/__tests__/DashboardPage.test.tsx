@@ -663,7 +663,8 @@ describe('DashboardPage', () => {
     renderDashboard();
 
     await user.click(screen.getByTestId('dashboard-quick-recharge'));
-    await user.type(screen.getByTestId('quick-recharge-user-input'), 'e2e');
+    await user.click(screen.getByRole('combobox', { name: /选择用户/ }));
+    await user.type(await screen.findByTestId('quick-recharge-user-input'), 'e2e');
     expect(await screen.findByTestId('quick-recharge-user-option-11')).toBeInTheDocument();
 
     await user.keyboard('{Escape}');
@@ -674,18 +675,24 @@ describe('DashboardPage', () => {
     await waitFor(() => expect(screen.queryByTestId('quick-recharge-dialog')).not.toBeInTheDocument());
   });
 
-  it('充值用户搜索 300ms 防抖：连续输入期间不发请求，停顿后只发一次', async () => {
+  it('充值用户搜索 300ms 防抖：打开下拉先取初始列表，输入期间不发带关键字的请求，停顿后只发一次', async () => {
     // 每个字符间隔 100ms：远小于 300ms 的防抖窗口
     const user = userEvent.setup({ delay: 100 });
     renderDashboard();
 
     await user.click(screen.getByTestId('dashboard-quick-recharge'));
-    const input = screen.getByTestId('quick-recharge-user-input');
-    await user.type(input, 'e2e');
-    expect(vi.mocked(searchUsers)).not.toHaveBeenCalled();
-
+    await user.click(screen.getByRole('combobox', { name: /选择用户/ }));
+    // 打开下拉：共享 UserSelect 自己决定先取一份初始列表（空关键字，A2.11 第 2 条不断言时机）
     await waitFor(() => expect(vi.mocked(searchUsers)).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(searchUsers)).toHaveBeenCalledWith('e2e', expect.any(AbortSignal));
+    expect(vi.mocked(searchUsers)).toHaveBeenNthCalledWith(1, '', expect.any(AbortSignal));
+
+    const input = await screen.findByTestId('quick-recharge-user-input');
+    await user.type(input, 'e2e');
+    // 防抖窗口内连续输入：带关键字的请求一次都没发
+    expect(vi.mocked(searchUsers)).toHaveBeenCalledTimes(1);
+
+    await waitFor(() => expect(vi.mocked(searchUsers)).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(searchUsers)).toHaveBeenNthCalledWith(2, 'e2e', expect.any(AbortSignal));
     expect(await screen.findByTestId('quick-recharge-user-option-11')).toBeInTheDocument();
   });
 
@@ -704,7 +711,8 @@ describe('DashboardPage', () => {
 
     screen.getByTestId('dashboard-recent-sessions-all').focus();
     fireEvent.click(screen.getByTestId('dashboard-quick-recharge'));
-    expect(screen.getByTestId('quick-recharge-user-input')).toHaveFocus();
+    await user.click(screen.getByRole('combobox', { name: /选择用户/ }));
+    expect(await screen.findByTestId('quick-recharge-user-input')).toHaveFocus();
     await user.click(screen.getByTestId('quick-recharge-cancel'));
     await waitFor(() => expect(screen.queryByTestId('quick-recharge-dialog')).not.toBeInTheDocument());
     await waitFor(() => expect(screen.getByTestId('dashboard-quick-recharge')).toHaveFocus());
@@ -820,8 +828,9 @@ describe('DashboardPage', () => {
     renderDashboard();
 
     await user.click(screen.getByTestId('dashboard-quick-recharge'));
-    const searchInput = screen.getByTestId('quick-recharge-user-input');
-    expect(screen.getByLabelText(/用户/)).toBe(searchInput);
+    await user.click(screen.getByRole('combobox', { name: /选择用户/ }));
+    const searchInput = await screen.findByTestId('quick-recharge-user-input');
+    expect(screen.getByLabelText('搜索用户')).toBe(searchInput);
     expect(searchInput).toHaveFocus();
     expect(screen.getByTestId('quick-recharge-amount')).toBeDisabled();
     expect(screen.getByTestId('quick-recharge-reason')).toBeDisabled();
@@ -831,7 +840,7 @@ describe('DashboardPage', () => {
     const option = await screen.findByTestId('quick-recharge-user-option-11');
     expect(option).toHaveAttribute('data-user-id', '11');
     expect(option).toHaveTextContent('e2e_user_a');
-    expect(option).toHaveTextContent('积分 1,200');
+    expect(option).toHaveTextContent('1,200');
 
     await user.click(option);
     expect(screen.getByTestId('quick-recharge-selected')).toHaveTextContent('当前余额 1,200 积分');
@@ -866,7 +875,8 @@ describe('DashboardPage', () => {
     renderDashboard();
 
     await user.click(screen.getByTestId('dashboard-quick-recharge'));
-    await user.type(screen.getByTestId('quick-recharge-user-input'), 'e2e');
+    await user.click(screen.getByRole('combobox', { name: /选择用户/ }));
+    await user.type(await screen.findByTestId('quick-recharge-user-input'), 'e2e');
     await user.click(await screen.findByTestId('quick-recharge-user-option-11'));
 
     await user.type(screen.getByTestId('quick-recharge-amount'), '50');
@@ -890,7 +900,8 @@ describe('DashboardPage', () => {
 
     // 重新打开后填金额按取消弹 discard-dialog
     await user.click(screen.getByTestId('dashboard-quick-recharge'));
-    await user.type(screen.getByTestId('quick-recharge-user-input'), 'e2e');
+    await user.click(screen.getByRole('combobox', { name: /选择用户/ }));
+    await user.type(await screen.findByTestId('quick-recharge-user-input'), 'e2e');
     await user.click(await screen.findByTestId('quick-recharge-user-option-11'));
     await user.type(screen.getByTestId('quick-recharge-amount'), '10');
     await user.click(screen.getByTestId('quick-recharge-cancel'));
@@ -911,7 +922,8 @@ describe('DashboardPage', () => {
     // 搜索无匹配用户
     vi.mocked(searchUsers).mockResolvedValueOnce([]);
     await user.click(screen.getByTestId('dashboard-quick-recharge'));
-    const input = screen.getByTestId('quick-recharge-user-input');
+    await user.click(screen.getByRole('combobox', { name: /选择用户/ }));
+    const input = await screen.findByTestId('quick-recharge-user-input');
     await user.type(input, 'zzz_no_such_user');
     expect(await screen.findByText('没有匹配的用户')).toBeInTheDocument();
 

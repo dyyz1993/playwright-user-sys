@@ -1,7 +1,6 @@
 import { ChevronsUpDown, LogOut, MonitorPlay, PanelLeftClose, PanelLeftOpen, UserRound } from 'lucide-react';
 import { useState } from 'react';
 import { NavLink, useMatch, useNavigate, useResolvedPath } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
 import { useCurrentUser, useLogout } from '@/api/queries';
 import { NAV_ITEMS, type NavGroup, type NavItem } from '@/app/nav';
 import { StatusBadge } from '@/components/shared/StatusBadge';
@@ -75,9 +74,8 @@ function SidebarContent({
   onNavigate?: () => void;
 }) {
   const { data: user } = useCurrentUser();
-  const logout = useLogout();
-  const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const logout = useLogout();
 
   const isAdmin = user?.role === 'admin';
   const visibleItems = NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin);
@@ -90,12 +88,16 @@ function SidebarContent({
 
   const handleLogout = () => {
     onNavigate?.();
-    void navigate('/login', { replace: true });
-    logout.mutate(undefined, {
-      onSettled: () => {
-        queryClient.clear();
-      },
-    });
+    // 两条腿消除「退出后地址带上 returnTo」的竞态（AC-auth-21）：
+    // 1. 先 mutate 再导航：mutation 先置为 pending，flushSync 同步渲染登录页时
+    //    useIsMutating(['logout']) 的挡板已经生效，登录页不会因缓存里还是已登录而弹回
+    //    受保护页（弹回会让守卫重新验证拿到 401，抢在 /login 落地前带上 returnTo）。
+    // 2. flushSync 让这次路由切换同步提交（跳过 transition）：受保护壳和 RequireAuth
+    //    在这一刻就卸载。之后 useLogout 的 onSettled 里 queryClient.clear()（按规格保留）
+    //    发生时没有任何观察者挂在受保护页上，全局 401 处理也因为已在登录页不跳转。
+    // 清缓存的时点无论早晚都安全，这正是同步先行要保证的事
+    logout.mutate();
+    void navigate('/login', { replace: true, flushSync: true });
   };
 
   return (

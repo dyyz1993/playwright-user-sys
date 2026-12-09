@@ -180,7 +180,7 @@ export function UsersTable({
   const showSkeleton = useDelayedPending(isPending);
   const handlersRef = useRef<RowActionHandlers>({ onRecharge, onEdit, onDelete });
   handlersRef.current = { onRecharge, onEdit, onDelete };
-  // TanStack Table 的 flexRender 会将列 cell 渲染为独立组件类型，必须保持 columns 引用稳定以免每次勾选/渲染卸载单元格丢失焦点
+  // columns 引用稳定后，列的函数型 cell 在 DataTable 里是当普通函数调用的，这里留 useMemo 只是让数组不必每次重建
   const columns = useMemo(() => createUserColumns(handlersRef), []);
 
   const containerTestId = isPending

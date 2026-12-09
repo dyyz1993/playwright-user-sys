@@ -76,7 +76,7 @@ function createStorageColumns(handlersRef: RefObject<RowHandlers>): ColumnDef<St
         const userHref = `/users?user=${user.userId}`;
         return (
           <div className="flex min-w-0 items-center gap-2">
-            <Link to={userHref} tabIndex={-1} className="shrink-0">
+            <Link to={userHref} tabIndex={-1} aria-label={user.username} className="shrink-0">
               <UserAvatar username={user.username} size="sm" />
             </Link>
             <div className="min-w-0">

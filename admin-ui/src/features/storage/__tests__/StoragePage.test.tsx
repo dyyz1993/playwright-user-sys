@@ -12,6 +12,7 @@ import {
   useStorageUserList,
 } from '../api';
 import StoragePage from '../components/StoragePage';
+import { StorageCleanupExpiredDialog } from '../components/StorageCleanupExpiredDialog';
 import type { StorageSystemStats, StorageUserItem, StorageUserListData } from '../types';
 
 vi.mock('../api', () => ({
@@ -420,6 +421,36 @@ describe('StoragePage', () => {
     expect(unfreedIdx).toBeGreaterThan(machineIdx);
   });
 
+  it('行内清理对话框 Esc 关闭后焦点回到那一行的清理按钮（AC-storage-22）', async () => {
+    const user = userEvent.setup();
+    renderStoragePage('/storage');
+
+    const carolRow = document.querySelector('[data-row-id="9"]') as HTMLElement;
+    const cleanupButton = within(carolRow).getByTestId('storage-row-cleanup');
+    await user.click(cleanupButton);
+    const singleDialog = screen.getByTestId('storage-cleanup-dialog');
+    await waitFor(() => expect(within(singleDialog).getByRole('button', { name: '取消' })).toHaveFocus());
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByTestId('storage-cleanup-dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(cleanupButton).toHaveFocus());
+  });
+
+  it('批量清理对话框 Esc 关闭后焦点回到批量条的清理按钮', async () => {
+    const user = userEvent.setup();
+    renderStoragePage('/storage');
+
+    await user.click(screen.getByRole('checkbox', { name: '全选当前页' }));
+    const batchButton = screen.getByTestId('storage-batch-cleanup-sessions');
+    await user.click(batchButton);
+    const batchDialog = screen.getByTestId('storage-cleanup-dialog');
+    await waitFor(() => expect(within(batchDialog).getByRole('button', { name: '取消' })).toHaveFocus());
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByTestId('storage-cleanup-dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(batchButton).toHaveFocus());
+  });
+
   it('清理失败时弹错 Toast 且确认对话框保持打开', async () => {
     const user = userEvent.setup();
     cleanupMutateAsync.mockRejectedValue(new ApiError(400, '请提供要清理的用户 ID 列表'));
@@ -533,6 +564,87 @@ describe('StoragePage', () => {
     });
   });
 
+  it('清理过期数据：天数非法时确认禁用、取消可用，回车不发请求；Esc 关闭后焦点回到「清理过期数据」', async () => {
+    const user = userEvent.setup();
+    renderStoragePage('/storage');
+
+    const openButton = screen.getByTestId('storage-cleanup-expired-open');
+    await user.click(openButton);
+    await waitFor(() => expect(screen.getByTestId('storage-cleanup-expired-dialog-cancel')).toHaveFocus());
+
+    const input = screen.getByTestId('storage-cleanup-expired-input');
+    await user.clear(input);
+    await user.type(input, '0');
+    await waitFor(() => expect(screen.getByTestId('storage-cleanup-expired-dialog-confirm')).toBeDisabled());
+    expect(screen.getByTestId('storage-cleanup-expired-dialog-cancel')).toBeEnabled();
+
+    await user.keyboard('{Enter}');
+    expect(cleanupExpiredMutateAsync).not.toHaveBeenCalled();
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByTestId('storage-cleanup-expired-dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(openButton).toHaveFocus());
+    expect(cleanupExpiredMutateAsync).not.toHaveBeenCalled();
+  });
+
+  it('清理过期数据：失败后确认框照常关闭、焦点回到「清理过期数据」、两个读接口不重新请求；重新打开天数回到 30', async () => {
+    const user = userEvent.setup();
+    cleanupExpiredMutateAsync.mockRejectedValueOnce(new ApiError(500, '服务异常'));
+    renderStoragePage('/storage');
+
+    const openButton = screen.getByTestId('storage-cleanup-expired-open');
+    await user.click(openButton);
+    await user.click(screen.getByTestId('storage-cleanup-expired-dialog-confirm'));
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith('清理失败：服务异常', { duration: 6000 });
+      expect(screen.queryByTestId('storage-cleanup-expired-dialog')).not.toBeInTheDocument();
+    });
+    await waitFor(() => expect(openButton).toHaveFocus());
+    expect(systemRefetch).not.toHaveBeenCalled();
+    expect(listRefetch).not.toHaveBeenCalled();
+
+    // 重新打开是全新的默认值
+    await user.click(openButton);
+    expect(screen.getByTestId('storage-cleanup-expired-input')).toHaveValue('30');
+    expect(screen.getByTestId('storage-cleanup-expired-dialog-confirm')).toBeEnabled();
+  });
+
+  it('清理过期数据：提交中按钮是加载态，取消和 Esc 都关不掉', async () => {
+    cleanupExpiredMutationMock.mockReturnValue({
+      mutateAsync: cleanupExpiredMutateAsync,
+      isPending: true,
+    } as Partial<ReturnType<typeof useCleanupExpiredStorageMutation>> as ReturnType<
+      typeof useCleanupExpiredStorageMutation
+    >);
+    const onOpenChange = vi.fn();
+    const user = userEvent.setup();
+    renderWithApp(<StorageCleanupExpiredDialog open onOpenChange={onOpenChange} />);
+
+    const confirm = screen.getByTestId('storage-cleanup-expired-dialog-confirm');
+    expect(confirm).toBeDisabled();
+    expect(confirm).toHaveTextContent('清理中…');
+    expect(confirm.querySelector('svg')).not.toBeNull();
+    expect(screen.getByTestId('storage-cleanup-expired-dialog-cancel')).toBeDisabled();
+    expect(screen.getByTestId('storage-cleanup-expired-input')).toBeDisabled();
+
+    await user.click(screen.getByTestId('storage-cleanup-expired-dialog-cancel'));
+    await user.keyboard('{Escape}');
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(cleanupExpiredMutateAsync).not.toHaveBeenCalled();
+  });
+
+  it('概览卡片靠 StatCard 自带的 h-full 等高，外面不再包一层 flex 绕法', () => {
+    renderStoragePage('/storage');
+
+    const cards = within(screen.getByTestId('storage-overview')).getAllByTestId('storage-card');
+    expect(cards).toHaveLength(5);
+    for (const card of cards) {
+      expect(card).not.toHaveClass('flex');
+      expect(card.firstElementChild).toHaveClass('h-full');
+    }
+  });
+
   it('页码越界时自动回到第 1 页、点用户名跳用户页、移动端更多面板可触发清理', async () => {
     const user = userEvent.setup();
     setQueryDefaults({}, { data: { users: [], total: 25, page: 5, limit: 20 } });
@@ -548,8 +660,10 @@ describe('StoragePage', () => {
     await user.click(screen.getByTestId('storage-refresh'));
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['storage'] });
 
-    const carolLink = screen.getByRole('link', { name: 'carol' });
-    expect(carolLink).toHaveAttribute('href', '/users?user=9');
+    // 头像链接和用户名文字链接都叫 carol；两者都指向该用户的详情
+    const carolLinks = screen.getAllByRole('link', { name: 'carol' });
+    expect(carolLinks).toHaveLength(2);
+    for (const link of carolLinks) expect(link).toHaveAttribute('href', '/users?user=9');
 
     await user.click(screen.getByRole('button', { name: '更多：carol' }));
     const popoverCleanup = screen

@@ -16,6 +16,24 @@ import { EmptyState } from './EmptyState';
 import { ErrorState } from './ErrorState';
 import { TableSkeleton } from './TableSkeleton';
 
+/**
+ * TanStack v8 的 flexRender 会把任何函数型的 cell/header 当作组件类型渲染
+ * （其 isReactComponent 对所有 function 返回 true）。页面组件的 columns 若未用
+ * useMemo，函数引用每次渲染都会变化，元素类型随之变化，React 会把单元格子树
+ * 卸载重挂，行内控件的焦点因此丢失。这里对函数型渲染器直接调用：参与协调的是
+ * 渲染产物的稳定元素类型，函数引用变化不再触发卸载重挂。非函数（字符串标题、
+ * ReactNode、exotic 组件）仍走 flexRender，行为不变。
+ *
+ * 注意：函数型渲染器是当普通函数直接调用的，不是组件——里面不能用 hooks；
+ * 需要 hooks 时在列定义外面取好值再闭包进来，否则会得到难查的 hooks 报错。
+ */
+function renderFlex<TContext>(renderer: unknown, context: TContext): ReactNode {
+  if (typeof renderer === 'function') {
+    return (renderer as (ctx: TContext) => ReactNode)(context);
+  }
+  return flexRender<object>(renderer as ReactNode, context as object);
+}
+
 export type SortState = { field: string; order: 'asc' | 'desc' } | null;
 
 export type DataTableProps<TData> = {
@@ -132,7 +150,7 @@ export function DataTable<TData>(props: DataTableProps<TData>) {
                       className="inline-flex items-center gap-1 font-medium hover:text-foreground"
                       onClick={header.column.getToggleSortingHandler()}
                     >
-                      {flexRender(header.column.columnDef.header, header.getContext())}
+                      {renderFlex(header.column.columnDef.header, header.getContext())}
                       {sorted === 'asc' ? (
                         <ArrowUp aria-hidden className="inline-block h-3.5 w-3.5" />
                       ) : sorted === 'desc' ? (
@@ -140,7 +158,7 @@ export function DataTable<TData>(props: DataTableProps<TData>) {
                       ) : null}
                     </button>
                   ) : (
-                    flexRender(header.column.columnDef.header, header.getContext())
+                    renderFlex(header.column.columnDef.header, header.getContext())
                   )}
                 </TableHead>
               );
@@ -169,7 +187,7 @@ export function DataTable<TData>(props: DataTableProps<TData>) {
           >
             {row.getVisibleCells().map((cell) => (
               <TableCell key={cell.id} className={cn(cell.column.columnDef.meta?.className)}>
-                {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                {renderFlex(cell.column.columnDef.cell, cell.getContext())}
               </TableCell>
             ))}
           </TableRow>

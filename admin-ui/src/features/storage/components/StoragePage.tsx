@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Eraser, RotateCw, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { AppPage } from '@/components/shared/AppPage';
 import { BatchActionBar } from '@/components/shared/BatchActionBar';
@@ -47,6 +47,13 @@ export default function StoragePage() {
     users: [],
     initialType: 'sessions',
   });
+  /** 打开清理对话框之前有焦点的元素：关闭后把焦点还给它（AC-storage-22） */
+  const cleanupReturnFocusRef = useRef<HTMLElement | null>(null);
+  const rememberCleanupReturnFocus = useCallback(() => {
+    const el = document.activeElement;
+    cleanupReturnFocusRef.current =
+      el instanceof HTMLElement && el !== document.body && el !== document.documentElement ? el : null;
+  }, []);
   const [cleanupResult, setCleanupResult] = useState<CleanupResultState>({
     open: false,
     selectedCount: 0,
@@ -121,16 +128,21 @@ export default function StoragePage() {
     [params.order, params.sort, setParams]
   );
 
-  const handleOpenRowCleanup = useCallback((user: StorageUserItem) => {
-    setCleanupDialog({
-      open: true,
-      users: [{ userId: user.userId, username: user.username }],
-      initialType: 'sessions',
-    });
-  }, []);
+  const handleOpenRowCleanup = useCallback(
+    (user: StorageUserItem) => {
+      rememberCleanupReturnFocus();
+      setCleanupDialog({
+        open: true,
+        users: [{ userId: user.userId, username: user.username }],
+        initialType: 'sessions',
+      });
+    },
+    [rememberCleanupReturnFocus]
+  );
 
   const handleOpenBatchCleanup = (type: StorageCleanupType) => {
     if (selectedTargets.length === 0) return;
+    rememberCleanupReturnFocus();
     setCleanupDialog({
       open: true,
       users: [...selectedTargets],
@@ -200,7 +212,7 @@ export default function StoragePage() {
         </p>
       </div>
 
-      <BatchActionBar selectedCount={visibleSelectedIds.length} onClear={() => setSelectedIds([])}>
+      <BatchActionBar selectedCount={visibleSelectedIds.length} onClear={() => setSelectedIds([])} unit="个用户">
         <Button
           type="button"
           variant="outline"
@@ -262,6 +274,7 @@ export default function StoragePage() {
         users={cleanupDialog.users}
         initialType={cleanupDialog.initialType}
         onConfirmed={handleCleanupConfirmed}
+        getReturnFocus={() => cleanupReturnFocusRef.current}
       />
 
       <StorageCleanupResultDialog

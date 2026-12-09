@@ -1,7 +1,6 @@
 import { CircleAlert } from 'lucide-react';
 import { StatCard } from '@/components/shared/StatCard';
 import { formatBytes, formatNumber } from '@/lib/format';
-import { cn } from '@/lib/utils';
 import type { StorageSystemStats } from '../types';
 
 export type StorageOverviewCardsProps = {
@@ -70,11 +69,12 @@ export function StorageOverviewCards({
       <div className="space-y-2">
         <div data-testid="storage-overview" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
           {cards.map((card) => (
+            // 等高由 StatCard 自带的 h-full 负责，这里只管占几列
             <div
               key={card.kind}
               data-testid="storage-card"
               data-kind={card.kind}
-              className={cn('flex [&>*]:w-full', card.spanMobileFull && 'col-span-2 md:col-span-1')}
+              className={card.spanMobileFull ? 'col-span-2 md:col-span-1' : undefined}
             >
               <StatCard label={card.label} value={card.value} hint={card.hint} loading={isPending} />
             </div>

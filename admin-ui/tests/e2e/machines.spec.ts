@@ -82,6 +82,33 @@ TEST.describe('机器管理（machines）', () => {
     await expect(drawer).toHaveCount(0);
   });
 
+  TEST('机器详情抽屉能列出这台机器的进行中会话（接口 500 回归）', async ({ adminPage, consoleBaseURL, guard }) => {
+    // 线上故障：抽屉请求 GET /api/machines/:id/sessions?status=active&limit=50，当这台机器
+    // 有活跃会话时，接口曾把内存里的实时状态对象（缺 end_time 等必填字段）直接当响应返回，
+    // 序列化阶段抛 "end_time" is required! → 500，抽屉里会话区块显示「加载失败」。
+    // 这里现造一台在线机器 + 两条进行中会话（护栏保证断言期间不被巡检结算），打开抽屉核对列表内容。
+    const live = await guard.freshLive(async (data) => {
+      await adminPage.goto(consoleUrl(consoleBaseURL, '/machines'));
+      await expect(adminPage.getByTestId('machines-table')).toBeVisible();
+
+      await visibleRow(adminPage, data.machines.onlineId).getByText(data.machines.onlineHostname).click();
+      const drawer = adminPage.getByTestId('machine-drawer');
+      await expect(drawer).toBeVisible();
+
+      const sessionsBlock = drawer.getByTestId('machine-sessions');
+      await expect(sessionsBlock).toBeVisible();
+      // onlineId 机器上有 connected + created 两条进行中会话（shortId：前 8 位 + …）
+      await expect(sessionsBlock).toContainText('进行中 2 个');
+      await expect(sessionsBlock.getByTestId('machine-sessions-error')).toHaveCount(0);
+      await expect(sessionsBlock).toContainText(`${data.sessions.connectedId.slice(0, 8)}…`);
+      await expect(sessionsBlock).toContainText(`${data.sessions.createdId.slice(0, 8)}…`);
+      // 进行中区块不包含已断开的会话
+      await expect(sessionsBlock).not.toContainText(`${data.sessions.disconnectedId.slice(0, 8)}…`);
+      return data;
+    });
+    expect(live.sessions.connectedId).toBeTruthy();
+  });
+
   TEST('新增机器、完整回填编辑五字段与删除机器闭环', async ({ adminPage, consoleBaseURL, seeded }) => {
     await adminPage.goto(consoleUrl(consoleBaseURL, '/machines'));
     await expect(adminPage.getByTestId('machines-table')).toBeVisible();

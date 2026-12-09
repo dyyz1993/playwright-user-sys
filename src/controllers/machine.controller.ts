@@ -193,25 +193,10 @@ export async function getMachineSessions(request: FastifyRequest<IdParamRoute>, 
     const activeOnly = query.status === 'active';
     const activeStatuses: SessionStatus[] = [SessionStatus.CREATED, SessionStatus.CONNECTED];
 
-    // 从内存中获取会话数据
-    const allSessions = memoryStore.getAllSessions();
-    let machineSessions = allSessions.filter((session) => session.machine_id === machineId);
-    if (activeOnly) {
-      machineSessions = machineSessions.filter((session) => activeStatuses.includes(session.status as SessionStatus));
-    }
-    if (query.limit !== undefined) {
-      // 内存里的会话没有 created_at，按 start_time 倒序取最近的 N 条（建会话时 start_time 和创建时间相同）
-      machineSessions = [...machineSessions]
-        .sort((a, b) => new Date(b.start_time ?? 0).getTime() - new Date(a.start_time ?? 0).getTime())
-        .slice(0, query.limit);
-    }
-
-    if (machineSessions.length > 0) {
-      // 如果内存中有数据，则使用内存中的数据
-      return sendSuccess(reply, machineSessions);
-    }
-
-    // 如果内存中没有数据，则从数据库获取（有 status / limit 时按同一条路过滤）
+    // 一律查库：库是事实来源、字段齐全。内存里的实时状态对象（SessionRealTimeStatus）只有
+    // id / status / start_time 等少量字段，缺 end_time / created_at 等，不能直接当响应返回——
+    // 路由的 200 响应 schema 要求这些字段，缺了会在序列化阶段抛错（线上 500："end_time" is required!）。
+    // 内存里的活跃会话都来自库（loadInitialData 从库加载、一致性检查会跟库对齐），不存在只在内存里的会话。
     const sessions = await SessionModel.findByMachineId(machineId, {
       status: activeOnly ? activeStatuses : undefined,
       limit: query.limit,

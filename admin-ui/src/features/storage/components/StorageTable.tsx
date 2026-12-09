@@ -33,11 +33,12 @@ export type StorageTableProps = {
   onPageSizeChange: (pageSize: number) => void;
   onRetry: () => void;
   onResetFilters: () => void;
-  onCleanupRow: (user: StorageUserItem) => void;
+  /** returnFocus 是窄视口「更多」触发按钮：对话框关闭后把焦点还给它的回焦目标（AC-storage-22） */
+  onCleanupRow: (user: StorageUserItem, returnFocus?: HTMLElement | null) => void;
 };
 
 type RowHandlers = {
-  onCleanupRow: (user: StorageUserItem) => void;
+  onCleanupRow: (user: StorageUserItem, returnFocus?: HTMLElement | null) => void;
 };
 
 function createStorageColumns(handlersRef: RefObject<RowHandlers>): ColumnDef<StorageUserItem, unknown>[] {
@@ -175,7 +176,10 @@ function createStorageColumns(handlersRef: RefObject<RowHandlers>): ColumnDef<St
       enableSorting: false,
       meta: { className: 'xl:hidden w-9 px-1 text-right' },
       cell: ({ row }) => (
-        <StorageRowMore user={row.original} onCleanup={(user) => handlersRef.current.onCleanupRow(user)} />
+        <StorageRowMore
+          user={row.original}
+          onCleanup={(user, trigger) => handlersRef.current.onCleanupRow(user, trigger)}
+        />
       ),
     },
   ];

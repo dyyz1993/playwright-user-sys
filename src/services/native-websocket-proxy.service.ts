@@ -18,6 +18,7 @@ import { ConnectionManager } from './websocket-proxy/connection-manager.js';
 import { validateOrigin } from './websocket-proxy/origin-validator.js';
 import { handleViewerWebSocketProxy } from './websocket-proxy/viewer-bridge.js';
 import { rejectUpgrade, rejectSessionEnded } from './websocket-proxy/error-handler.js';
+import { summarizeSessionOptions } from '../utils/session-options-summary.js';
 import {
   classifySessionEnd,
   redactUrl,
@@ -377,8 +378,9 @@ export class NativeWebSocketProxyService {
         (queryParams as Record<string, unknown>).apiKey = headerApiKey;
       }
       const validatedParams = wsConnectQuerySchema.parse(queryParams);
+      // 连接参数进日志前过摘要：apiKey、cookies、localStorage、proxy 只打存在性 / 条数，不还原内容
       const safeParams = { ...validatedParams, apiKey: '***REDACTED***' };
-      logger.info(`WebSocket连接参数: ${JSON.stringify(safeParams)}`, cid());
+      logger.info(`WebSocket连接参数: ${summarizeSessionOptions(safeParams)}`, cid());
 
       const user = await UserModel.findByApiKey(validatedParams.apiKey);
       if (!user) {

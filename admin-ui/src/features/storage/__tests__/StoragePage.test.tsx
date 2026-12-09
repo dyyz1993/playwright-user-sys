@@ -421,6 +421,36 @@ describe('StoragePage', () => {
     expect(unfreedIdx).toBeGreaterThan(machineIdx);
   });
 
+  it('行内清理对话框 Esc 关闭后焦点回到那一行的清理按钮（AC-storage-22）', async () => {
+    const user = userEvent.setup();
+    renderStoragePage('/storage');
+
+    const carolRow = document.querySelector('[data-row-id="9"]') as HTMLElement;
+    const cleanupButton = within(carolRow).getByTestId('storage-row-cleanup');
+    await user.click(cleanupButton);
+    const singleDialog = screen.getByTestId('storage-cleanup-dialog');
+    await waitFor(() => expect(within(singleDialog).getByRole('button', { name: '取消' })).toHaveFocus());
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByTestId('storage-cleanup-dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(cleanupButton).toHaveFocus());
+  });
+
+  it('批量清理对话框 Esc 关闭后焦点回到批量条的清理按钮', async () => {
+    const user = userEvent.setup();
+    renderStoragePage('/storage');
+
+    await user.click(screen.getByRole('checkbox', { name: '全选当前页' }));
+    const batchButton = screen.getByTestId('storage-batch-cleanup-sessions');
+    await user.click(batchButton);
+    const batchDialog = screen.getByTestId('storage-cleanup-dialog');
+    await waitFor(() => expect(within(batchDialog).getByRole('button', { name: '取消' })).toHaveFocus());
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByTestId('storage-cleanup-dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(batchButton).toHaveFocus());
+  });
+
   it('清理失败时弹错 Toast 且确认对话框保持打开', async () => {
     const user = userEvent.setup();
     cleanupMutateAsync.mockRejectedValue(new ApiError(400, '请提供要清理的用户 ID 列表'));

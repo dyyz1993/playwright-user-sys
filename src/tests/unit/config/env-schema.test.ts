@@ -225,6 +225,20 @@ describe('manager env schema: 过载拒绝 / 空闲回收开关（issue #100）'
     }
   });
 
+  it('SESSION_AFFINITY 缺省为 true（会话亲和默认开启）', () => {
+    expect(parseEnv({ ...baseEnv }).SESSION_AFFINITY).toBe('true');
+  });
+
+  it('SESSION_AFFINITY 只认字面量 true / false', () => {
+    expect(parseEnv({ ...baseEnv, SESSION_AFFINITY: 'false' }).SESSION_AFFINITY).toBe('false');
+    expect(parseEnv({ ...baseEnv, SESSION_AFFINITY: 'true' }).SESSION_AFFINITY).toBe('true');
+  });
+
+  it.each(['TRUE', '1', 'yes', 'on', 'off'])('SESSION_AFFINITY 非法值 %p 启动即报错', (value) => {
+    const result = envSchema.safeParse({ ...baseEnv, SESSION_AFFINITY: value });
+    expect(result.success, `SESSION_AFFINITY=${value}`).toBe(false);
+  });
+
   it('SESSION_IDLE_RECLAIM_MIN_MS 缺省 300000（5 分钟），接受正整数', () => {
     expect(parseEnv({ ...baseEnv }).SESSION_IDLE_RECLAIM_MIN_MS).toBe(300000);
     expect(parseEnv({ ...baseEnv, SESSION_IDLE_RECLAIM_MIN_MS: '600000' }).SESSION_IDLE_RECLAIM_MIN_MS).toBe(600000);

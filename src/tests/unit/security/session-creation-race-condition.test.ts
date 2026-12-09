@@ -31,7 +31,7 @@ describe('P1-9: Session creation race condition (TOCTOU between findAvailable an
     const content = readSrc('src/services/session.service.ts');
     const lines = content.split('\n');
 
-    const findAvailableLine = lines.findIndex((l) => l.includes('MachineModel.findAvailable()'));
+    const findAvailableLine = lines.findIndex((l) => l.includes('MachineModel.findAvailable('));
     expect(findAvailableLine).toBeGreaterThanOrEqual(0);
 
     // Find the next transaction start after findAvailable
@@ -53,7 +53,7 @@ describe('P1-9: Session creation race condition (TOCTOU between findAvailable an
     const content = readSrc('src/services/session.service.ts');
     const lines = content.split('\n');
 
-    const findIdx = lines.findIndex((l) => l.includes('MachineModel.findAvailable()'));
+    const findIdx = lines.findIndex((l) => l.includes('MachineModel.findAvailable('));
     const machineIdIdx = lines.findIndex((l, i) => i > findIdx && l.includes('const machineId = machine'));
     const txIdx = lines.findIndex((l, i) => i > machineIdIdx && l.includes('db.transaction'));
 
@@ -160,7 +160,7 @@ describe('P1-9: Session creation race condition (TOCTOU between findAvailable an
     const content = readSrc('src/services/session.service.ts');
     const lines = content.split('\n');
 
-    const findIdx = lines.findIndex((l) => l.includes('MachineModel.findAvailable()'));
+    const findIdx = lines.findIndex((l) => l.includes('MachineModel.findAvailable('));
 
     // The fix: move findAvailable INSIDE the transaction with row-level locking.
     // Current vulnerable pattern:

@@ -10,6 +10,7 @@ import { summarizeSessionOptions } from '../utils/session-options-summary.js';
 import { calculateCreditsUsed } from '@shared/utils/credits-calculator.js';
 import { v4 as uuidv4 } from 'uuid';
 import { machineBreaker } from './machine-circuit-breaker.service.js';
+import { findLoginStateHomeMachineId, needsLoginStateAffinity } from './session-affinity.service.js';
 // Dynamic import to avoid import-time side effects (gRPC/proto loading)
 // machine-grpc/index.ts creates connectionManager and loads proto at import time
 
@@ -54,10 +55,31 @@ export class NoCapacityError extends Error {
  * 1. findAvailable 拿到就用；全部熔断 / 全部过载的错误原样上抛（调用方回 503）
  * 2. 没有已连接机器或全部满员 → 提前回收开着时，先在满员的机器上回收 1 个空闲会话再选一次
  * 3. 还是没有 → NoCapacityError
+ *
+ * 会话亲和（feat/session-affinity）：登录态只存在于一台机器本地盘的会话
+ * （sharedUserData / storageStatePath，见 session-affinity.service.ts），把推断出的目标机器
+ * 作为 preferMachineId 传给 findAvailable——它通过了全部保护（在线 / 并发槽 / 熔断 / 过载）
+ * 就优先选它，不可用就回退按负载分配。开关 SESSION_AFFINITY（默认开）；推断失败也绝不挡建会话。
  */
-async function pickMachineForNewSession(): Promise<{ id: string; ip: string; proxyPort?: number }> {
+async function pickMachineForNewSession(
+  userId: number,
+  options: SessionCreateOptions
+): Promise<{ id: string; ip: string; proxyPort?: number }> {
+  let preferMachineId: string | undefined;
+  if (env.SESSION_AFFINITY !== 'false' && needsLoginStateAffinity(options)) {
+    try {
+      preferMachineId = (await findLoginStateHomeMachineId(userId, options)) ?? undefined;
+      if (preferMachineId) {
+        logger.info(`会话亲和: 用户 ${userId} 的登录态在机器 ${preferMachineId}，优先尝试`);
+      }
+    } catch (error: unknown) {
+      logger.warn('会话亲和: 推断登录态所在机器失败，按无亲和继续:', error);
+      preferMachineId = undefined;
+    }
+  }
+
   // 抛出的 AllMachinesOverloadedError / AllMachinesTrippedError 不接：原样往上抛
-  const machine = await MachineModel.findAvailable();
+  const machine = await MachineModel.findAvailable({ preferMachineId });
   if (machine) {
     return machine;
   }
@@ -75,7 +97,7 @@ async function pickMachineForNewSession(): Promise<{ id: string; ip: string; pro
 
     if (reclaimed.length > 0) {
       // 回收后第二次选择可能抛过载 / 熔断错误，同样原样上抛
-      const machine = await MachineModel.findAvailable();
+      const machine = await MachineModel.findAvailable({ preferMachineId });
       if (machine) {
         return machine;
       }
@@ -244,7 +266,7 @@ export async function createBrowserSession(
   logger.info(`创建会话的选项: ${summarizeSessionOptions(options)}`);
 
   logger.info('开始查找可用的实例机器');
-  const machine = await pickMachineForNewSession();
+  const machine = await pickMachineForNewSession(userId, options);
 
   const machineId = machine.id;
   logger.info(`找到可用的实例机器: ${machineId}`);

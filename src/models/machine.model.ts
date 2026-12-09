@@ -270,7 +270,9 @@ export class MachineModel {
   static readonly MAX_METRIC_AGE_MS = 90000;
 
   // 获取可用机器（实例数量最少的；CPU / 内存过载的机器优先避开；全部熔断时抛 AllMachinesTrippedError；
-  // 候选全部过载时抛 AllMachinesOverloadedError，除非 rejectWhenOverloaded 为 false）
+  // 候选全部过载时抛 AllMachinesOverloadedError，除非 rejectWhenOverloaded 为 false。
+  // preferMachineId（会话亲和，feat/session-affinity）：该机器通过全部过滤后在候选里优先选它；
+  // 不在候选里（离线 / 满 / 熔断 / 过载）就回退为按负载分配，亲和绝不绕过保护）
   static async findAvailable(
     options: {
       cpuThreshold?: number;
@@ -279,6 +281,8 @@ export class MachineModel {
       maxMetricAgeMs?: number;
       /** 候选全部过载时是否拒绝；默认取 env.MACHINE_REJECT_WHEN_OVERLOADED */
       rejectWhenOverloaded?: boolean;
+      /** 会话亲和的偏好机器 id：登录态在本地盘的会话优先回到那台（见 session-affinity.service.ts） */
+      preferMachineId?: string;
     } = {}
   ): Promise<MachineInfo | null> {
     try {
@@ -363,6 +367,14 @@ export class MachineModel {
         );
       }
 
+      // 会话亲和：先在「未过载的候选」里认领偏好机器——必须在下面的过载兜底之前取。
+      // rejectWhenOverloaded=false 时兜底会把过载机器塞回 candidates，之后再看偏好就会
+      // 「偏好机器哪怕过载、哪怕实例数最多也被选中」，与「目标机器不可用就回退按负载分配」
+      // 不一致，还在全部过载时往最熟的那台压。塞回来的过载机器不认偏好
+      const preferredCandidate = options.preferMachineId
+        ? candidates.find((candidate) => candidate.id === options.preferMachineId)
+        : undefined;
+
       if (candidates.length === 0) {
         if (rejectWhenOverloaded) {
           const reasonList = overloaded.map((item) => `${item.id} (${item.reason})`).join(', ');
@@ -387,6 +399,19 @@ export class MachineModel {
           overloaded.map((item) => item.id),
           'fallback'
         );
+      }
+
+      // 会话亲和：偏好机器通过了全部过滤（在线 / 并发槽 / 熔断 / 过载，见上面的提前认领）就
+      // 直接选它，不看实例数 / 宿主机 CPU 排序——登录态在本地盘的会话优先回到那台机器；
+      // 未过载候选里没有它（离线 / 满 / 熔断 / 过载）就回退为按负载分配，亲和绝不绕过保护
+      if (options.preferMachineId) {
+        if (preferredCandidate) {
+          logger.info(
+            `会话亲和: 目标机器 ${preferredCandidate.id} 可用，优先分配 (${preferredCandidate.instance_count}/${preferredCandidate.max_instances})`
+          );
+          return mapMachineRow(preferredCandidate);
+        }
+        logger.info(`会话亲和: 目标机器 ${options.preferMachineId} 不在未过载的可用候选里，回退为按负载分配`);
       }
 
       const machine = candidates[0];

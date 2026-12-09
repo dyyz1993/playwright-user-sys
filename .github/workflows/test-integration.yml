@@ -66,6 +66,8 @@ jobs:
             file: tests/integration/fingerprint-isolation-tier.test.ts
           - name: admin-models
             file: tests/integration/admin-models.test.ts
+          - name: session-affinity
+            file: tests/integration/session-affinity.test.ts
 
     steps:
       - name: Checkout repository

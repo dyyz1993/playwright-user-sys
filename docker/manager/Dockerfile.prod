@@ -15,8 +15,8 @@ COPY admin-ui/package.json admin-ui/pnpm-lock.yaml admin-ui/pnpm-workspace.yaml 
 RUN pnpm install --frozen-lockfile
 
 COPY admin-ui/ ./
-# 资源前缀由构建参数决定：迁移期 /console/，切换后 /admin/
-ARG VITE_BASE_PATH=/console/
+# 资源前缀由构建参数决定：F-13 切换后是 /admin/（旧 /console/* 由管理端 308 到 /admin/*）
+ARG VITE_BASE_PATH=/admin/
 ENV VITE_BASE_PATH=${VITE_BASE_PATH}
 RUN pnpm build
 
@@ -103,16 +103,17 @@ RUN mkdir -p /app/data/screenshots \
 # Copy proto files (tsc doesn't copy .proto files)
 COPY --chown=nodejs:nodejs src/shared/protos ./dist/shared/protos
 
-# Copy static files (views and public) - referenced at runtime as /app/src/views, /app/src/public
-COPY --chown=nodejs:nodejs src/views ./src/views
+# Copy static files (public) - referenced at runtime as /app/src/public
 COPY --chown=nodejs:nodejs src/public ./src/public
+# Demo 页是唯一剩下的 EJS 模板（demo.routes.ts 直接 renderFile），只拷它自己
+COPY --chown=nodejs:nodejs src/views/pages/demo.ejs ./src/views/pages/demo.ejs
 
 # Copy browser-viewer standalone component - referenced at runtime as /app/public/browser-viewer
 COPY --chown=nodejs:nodejs public/browser-viewer ./public/browser-viewer
 # Copy chrome-viewer standalone component - referenced at runtime as /app/public/chrome-viewer
 COPY --chown=nodejs:nodejs public/chrome-viewer ./public/chrome-viewer
 
-# 管理后台前端产物（纯静态文件）- 运行时由 src/plugins/admin-ui.plugin.ts 托管在 /console/
+# 管理后台前端产物（纯静态文件）- 运行时由 src/plugins/admin-ui.plugin.ts 托管在 /admin/
 COPY --chown=nodejs:nodejs --from=admin-ui-build /ui/dist ./admin-ui
 COPY --chown=nodejs:nodejs public/test-interactive.html ./src/public/test-interactive.html
 COPY --chown=nodejs:nodejs public/slider-test.html ./src/public/slider-test.html

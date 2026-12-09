@@ -3,7 +3,6 @@ import authRoutes from './auth.routes.js';
 import userRoutes from './user.routes.js';
 import sessionRoutes from './session.routes.js';
 import machineRoutes from './machine.routes.js';
-import adminRoutes from './admin.routes.js';
 import adminApiRoutes from './admin-api/index.js';
 import adminApiAuthRoutes from './admin-api-auth.routes.js';
 import adminMachineApiRoutes from './admin-machine-api.routes.js';
@@ -26,9 +25,25 @@ export default async function routes(fastify: FastifyInstance) {
   fastify.register(fileRoutes);
 
   // 注册管理后台路由
-  // 新后台前端静态产物：/console/*（产物缺失时只打告警不托管，本地开发走 Vite dev server）
+  // 新后台前端静态产物：/admin/*（产物缺失时只打告警不托管，本地开发走 Vite dev server）
   fastify.register(adminUiPlugin);
-  fastify.register(adminRoutes);
+  // 旧后台迁移期的 /console/* 前缀：308 永久重定向到 /admin/*，旧书签不失效（01 第 3.2 节）
+  fastify.route({
+    method: ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH'],
+    url: '/console/*',
+    schema: { hide: true },
+    handler: async (request, reply) => {
+      const suffix = (request.raw.url ?? '/console/').slice('/console/'.length);
+      return reply.redirect(308, `/admin/${suffix}`);
+    },
+  });
+  // 裸 /console（不带斜杠）不落在通配路由里，单独补一条
+  fastify.route({
+    method: ['GET', 'HEAD'],
+    url: '/console',
+    schema: { hide: true },
+    handler: async (_request, reply) => reply.redirect(308, '/admin/'),
+  });
   fastify.register(adminApiRoutes);
   fastify.register(adminApiAuthRoutes);
   fastify.register(adminMachineApiRoutes);

@@ -9,7 +9,7 @@ import { env } from '../config/env.js';
  * 管理后台前端（admin-ui 产物）的静态托管：静态文件 + 单页应用回退（任务 B-06）。
  *
  * 设计要点（01 第 12.2 节 / 07 第 5 节）：
- * - 前缀由 ADMIN_UI_BASE_PATH 决定，迁移期 /console/，切换（F-13）后 /admin/；
+ * - 前缀由 ADMIN_UI_BASE_PATH 决定，切换（F-13）后是 /admin/；旧 /console/* 由 src/routes/index.ts 308 到 /admin/*；
  * - 带内容哈希的 assets/* 永久缓存（immutable），index.html 永远重新验证（no-cache）；
  * - 只给新后台的 HTML 下发独立的 CSP，不影响查看器、Swagger 等依赖内联脚本的现有页面；
  * - 本插件作用域内的路由（静态资源与回退）不做全局限流：前端资源不占用每 IP 每分钟 100 次的接口额度；

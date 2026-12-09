@@ -19,12 +19,19 @@ on:
 
 jobs:
   test-integration:
+    # non-blocking=true 的那条腿（5.7）失败只标红不拦合并；8.0 是硬门禁
+    name: Integration MySQL ${{ matrix.mysql-version }} - ${{ matrix.test-case.name }}${{ matrix.non-blocking && ' (non-blocking)' || '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    continue-on-error: ${{ matrix.non-blocking }}
 
     services:
       mysql:
-        image: mysql:8.0
+        image: mysql:${{ matrix.mysql-version }}
+        # mysqld 参数走 command（追加在镜像入口命令后面）；显式指定 utf8mb4 是因为
+        # mysql:5.7 镜像的 server 默认字符集是 latin1（8.0 默认 utf8mb4），
+        # 不指定的话 5.7 建出的库和表都是 latin1，应用写入中文（如操作日志的 action）会直接报 1366
+        command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
         env:
           MYSQL_ROOT_PASSWORD: test_password
           MYSQL_DATABASE: playwright_test_user_sys
@@ -39,23 +46,32 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        mysql-version: [ "8.0", "5.7" ]
+        # 测试文件 × MySQL 版本 的叉积（对象数组作维度）；include 只补每条腿的门禁布尔
+        test-case:
+          - name: session-lifecycle
+            file: tests/integration/session-lifecycle.test.ts
+          - name: billing-flow
+            file: tests/integration/billing-flow.test.ts
+          - name: three-tier
+            file: tests/integration/three-tier-architecture.test.ts
+          - name: browser-params
+            file: tests/integration/browser-parameters.test.ts
+          - name: user-data
+            file: tests/integration/user-data-persistence.test.ts
+          - name: multi-user
+            file: tests/integration/multi-user-concurrency.test.ts
+          - name: security
+            file: tests/integration/security-vulnerabilities.test.ts
+          - name: fingerprint
+            file: tests/integration/fingerprint-isolation-tier.test.ts
+          - name: admin-models
+            file: tests/integration/admin-models.test.ts
         include:
-          - test-name: session-lifecycle
-            test-file: tests/integration/session-lifecycle.test.ts
-          - test-name: billing-flow
-            test-file: tests/integration/billing-flow.test.ts
-          - test-name: three-tier
-            test-file: tests/integration/three-tier-architecture.test.ts
-          - test-name: browser-params
-            test-file: tests/integration/browser-parameters.test.ts
-          - test-name: user-data
-            test-file: tests/integration/user-data-persistence.test.ts
-          - test-name: multi-user
-            test-file: tests/integration/multi-user-concurrency.test.ts
-          - test-name: security
-            test-file: tests/integration/security-vulnerabilities.test.ts
-          - test-name: fingerprint
-            test-file: tests/integration/fingerprint-isolation-tier.test.ts
+          - mysql-version: "8.0"
+            non-blocking: false
+          - mysql-version: "5.7"
+            non-blocking: true
 
     steps:
       - name: Checkout repository
@@ -89,7 +105,7 @@ jobs:
       - name: Build project
         run: pnpm build
 
-      - name: Run ${{ matrix.test-name }}
+      - name: Run ${{ matrix.test-case.name }} (MySQL ${{ matrix.mysql-version }})
         env:
           TZ: UTC
           NODE_ENV: test
@@ -114,7 +130,7 @@ jobs:
           MACHINE_REJECT_WHEN_OVERLOADED: "false"
           MACHINE_RECLAIM_IDLE_UNDER_PRESSURE: "false"
         run: |
-          NODE_OPTIONS="--max-old-space-size=4096" npx vitest run ${{ matrix.test-file }} --reporter=verbose --no-coverage
+          NODE_OPTIONS="--max-old-space-size=4096" npx vitest run ${{ matrix.test-case.file }} --reporter=verbose --no-coverage
 
   test-summary:
     needs: test-integration
@@ -124,12 +140,14 @@ jobs:
     steps:
       - name: Check test results
         run: |
+          # needs.test-integration.result 是矩阵聚合值：8.0 腿是硬门禁（failure 会传导到这里），
+          # 5.7 腿的 job 带 continue-on-error，失败不会传染聚合结果，只影响自己那格状态
           if [ "${{ needs.test-integration.result }}" == "failure" ]; then
-            echo "❌ Some integration tests failed"
+            echo "❌ Some integration tests failed (MySQL 8.0 is a hard gate; 5.7 failures do not block)"
             echo "Please check the logs above for details"
             exit 1
           elif [ "${{ needs.test-integration.result }}" == "success" ]; then
-            echo "✅ All integration tests passed"
+            echo "✅ All integration tests passed (MySQL 8.0 gate green; 5.7 leg is non-blocking)"
             exit 0
           else
             echo "⚠️ Tests were cancelled or skipped"

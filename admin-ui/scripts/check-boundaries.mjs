@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // 依赖方向与禁用写法检查（规则见《01 架构与组织结构》第 5.4、5.6 节）。
 // 任何一条不满足 → 打印「相对路径:行号 [规则] 说明」，退出码 1。
+// 禁用写法里 R-storage、R-fetch 按语法树判断（见 AST_BANNED），其余逐行正则。
 // 自测（scripts/__tests__/check-boundaries.test.ts）通过环境变量 ADMIN_UI_SRC_ROOT 把检查目标换成一个临时目录。
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 
 const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // 环境变量优先：自测时指向临时目录；平时检查本包的 src/
@@ -150,13 +152,16 @@ function checkImport(importerAbs, item) {
 }
 
 const isFeatureApi = (rel) => /^features\/[^/]+\/api\.ts$/.test(rel);
+// features/<域>/types.ts 里可以写 paths['/api/…'] 这种类型索引（01 第 8.1 节、A0 第 0.2 节的示例）；运行时调用不在这里
+const isFeatureTypes = (rel) => /^features\/[^/]+\/types\.ts$/.test(rel);
 
-// 文件级的禁用写法。allowed(rel) 返回 true 就放行，只有两种：
+// 文件级的禁用写法，逐行正则。allowed(rel) 返回 true 就放行，只有两种：
 //   1. 这条规则的唯一合法出处（例如 XMLHttpRequest 只在 api/upload.ts）；
-//   2. 测试文件（__tests__/ 下、src/test/ 下）里的 R-storage、R-location、R-XHR、R-查看器地址、R-原生弹窗、
-//      R-/api/字面量、R-client调用、R-fetch、R-写死前缀——它们在测试里是被测对象或断言内容。
+//   2. 测试文件（__tests__/ 下、src/test/ 下）里的 R-location、R-XHR、R-查看器地址、R-原生弹窗、
+//      R-/api/字面量、R-client调用、R-写死前缀——它们在测试里是被测对象或断言内容。
 // 不放行测试的规则没有 allowed：R-HTML、R-eval、R-document.write、R-innerHTML、R-eslint-disable、R-ts-ignore、
 // R-as-unknown、R-emoji。
+// R-storage、R-fetch 不在这里：这两条按语法树判断，见下面的 AST_BANNED。
 const BANNED = [
   { rule: 'R-HTML', re: /dangerouslySetInnerHTML/, message: '禁止把字符串当 HTML 渲染；展示代码或 JSON 用 <pre><code>' },
   { rule: 'R-eval', re: /\beval\s*\(|\bnew\s+Function\s*\(/, message: '禁止 eval / new Function' },
@@ -166,12 +171,6 @@ const BANNED = [
   { rule: 'R-ts-ignore', re: /@ts-ignore|@ts-expect-error|@ts-nocheck/, message: '禁止 @ts-ignore / @ts-expect-error / @ts-nocheck' },
   { rule: 'R-as-unknown', re: /\bas\s+unknown\s+as\b/, message: '禁止 as unknown as …，请把类型收窄写对' },
   { rule: 'R-emoji', re: /[\u{1F300}-\u{1FAFF}\u{FE0F}\u{2705}\u{274C}]/u, message: '不要用 emoji，图标用 lucide-react' },
-  {
-    rule: 'R-storage',
-    re: /\blocalStorage\b|\bsessionStorage\b/,
-    message: '请用 @/lib/storage 的 loadSetting / saveSetting',
-    allowed: (rel) => rel === 'lib/storage.ts' || isTestFile(rel),
-  },
   {
     rule: 'R-原生弹窗',
     re: /\b(window\.|globalThis\.)?(alert|confirm|prompt)\s*\(/,
@@ -191,16 +190,11 @@ const BANNED = [
     allowed: (rel) => rel === 'api/upload.ts' || isTestFile(rel),
   },
   {
-    rule: 'R-fetch',
-    re: /\bfetch\s*\(/,
-    message: '原生 fetch 只允许出现在 features/playground/api.ts（端点在运行时才确定）；其它请求一律用 client',
-    allowed: (rel) => rel === 'features/playground/api.ts' || isTestFile(rel),
-  },
-  {
     rule: 'R-/api/字面量',
     re: /['"`]\/api\//,
-    message: '"/api/…" 只能出现在 features/<域>/api.ts、src/api/ 下（client.ts、queries.ts、upload.ts、search.ts）或测试文件（__tests__/、src/test/）里',
-    allowed: (rel) => isFeatureApi(rel) || rel.startsWith('api/') || isTestFile(rel),
+    message:
+      '"/api/…" 只能出现在 features/<域>/api.ts、features/<域>/types.ts（类型索引）、src/api/ 下（client.ts、queries.ts、upload.ts、search.ts）或测试文件（__tests__/、src/test/）里',
+    allowed: (rel) => isFeatureApi(rel) || isFeatureTypes(rel) || rel.startsWith('api/') || isTestFile(rel),
   },
   {
     rule: 'R-client调用',
@@ -230,6 +224,91 @@ function checkBanned(rel, text) {
       }
     }
   });
+}
+
+// --------------------------------------------------------------------------------------
+// 按语法树判断的两条规则。逐行正则分不清「代码里的引用」和「文字里的同名词」，字符串、注释里的
+// localStorage、fetch( 也会被拦，源码里于是出现了 ['local', 'Storage'].join('') 这种为了过检查把词拆开的写法。
+// 这两条改成用 TypeScript 编译器（本包的 devDependency）把文件解析成语法树再看：
+// - R-storage：localStorage / sessionStorage 被当成一个值来引用才算——localStorage.getItem(…)、
+//   const s = localStorage、window.localStorage、x.localStorage、简写属性 { localStorage }。字符串、模板字符串、
+//   注释、对象字面量的键（{ localStorage: 1 }）、声明名、['localStorage']、类型里的都不算。
+// - R-fetch：fetch 是调用的被调用者才算——fetch(…)、window.fetch(…)、globalThis.fetch(…)、x.fetch(…)。
+//   字符串、模板字符串、注释、对象字面量的键、x['fetch'](…) 里的都不算。
+// 对象上有同名的数据字段时写 x['localStorage']，不写 x.localStorage。
+// 代价：每次运行要加载 typescript、把全部文件解析一遍，比逐行正则慢一秒上下；自测里能合批的样例写进同一个目录、只起一个子进程。
+// --------------------------------------------------------------------------------------
+/** .ts 按 TS 解析、.tsx 按 TSX 解析：按错的种类解析，泛型箭头函数或 JSX 会被当成语法错误 */
+const SCRIPT_KINDS = { '.ts': ts.ScriptKind.TS, '.tsx': ts.ScriptKind.TSX };
+const STORAGE_NAMES = new Set(['localStorage', 'sessionStorage']);
+
+/** 被调用者最外层的名字：fetch(…) → 'fetch'；window.fetch(…)、x.fetch(…) → 'fetch'；x['fetch'](…)、(fetch)(…) → null */
+function calleeName(expression) {
+  if (ts.isIdentifier(expression)) return expression.text;
+  if (ts.isPropertyAccessExpression(expression)) return expression.name.text;
+  return null;
+}
+
+/**
+ * 叫 localStorage / sessionStorage 的标识符是不是在取一个值。window.localStorage 和简写属性 { localStorage } 是；
+ * 声明名（function f(localStorage)）、对象字面量的键（{ localStorage: 1 }）、改名的来源（{ localStorage: ls } = obj）不是。
+ */
+function isStorageReference(identifier) {
+  const parent = identifier.parent;
+  if (!parent) return true;
+  if (ts.isPropertyAccessExpression(parent) || ts.isShorthandPropertyAssignment(parent)) return true;
+  return parent.name !== identifier && parent.propertyName !== identifier;
+}
+
+// 按语法树判断的规则。allowed(rel) 的含义同 BANNED；match(node) 返回 true 表示这个节点违规
+const AST_BANNED = [
+  {
+    rule: 'R-storage',
+    match: (node) => ts.isIdentifier(node) && STORAGE_NAMES.has(node.text) && isStorageReference(node),
+    message: '请用 @/lib/storage 的 loadSetting / saveSetting',
+    allowed: (rel) => rel === 'lib/storage.ts' || isTestFile(rel),
+  },
+  {
+    rule: 'R-fetch',
+    match: (node) => ts.isCallExpression(node) && calleeName(node.expression) === 'fetch',
+    message: '原生 fetch 只允许出现在 features/playground/api.ts（端点在运行时才确定）；其它请求一律用 client',
+    allowed: (rel) => rel === 'features/playground/api.ts' || isTestFile(rel),
+  },
+];
+
+function checkAstBanned(file, rel, text) {
+  const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, SCRIPT_KINDS[path.extname(file)]);
+  // 文件不是合法的 TypeScript：语法树不可信，记一条让检查变红（退出码 1），不在它上面继续找
+  if (sourceFile.parseDiagnostics.length > 0) {
+    for (const diagnostic of sourceFile.parseDiagnostics) {
+      const { line } = sourceFile.getLineAndCharacterOfPosition(diagnostic.start);
+      const detail = ts.flattenDiagnosticMessageText(diagnostic.messageText, ' ');
+      fail(rel, line + 1, 'R-解析失败', `不是合法的 TypeScript，没法按语法树检查 R-storage / R-fetch：${detail}`);
+    }
+    return;
+  }
+
+  const rules = AST_BANNED.filter((item) => !(item.allowed && item.allowed(rel)));
+  if (rules.length === 0) return;
+
+  // 每条规则每行只报一次，和逐行正则时的输出一致
+  const reported = new Set();
+  const visit = (node) => {
+    // 类型里的引用（type T = typeof localStorage）不涉及运行时，不看；class … extends X 里的 X 是表达式，要看
+    if (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node)) return;
+    for (const item of rules) {
+      if (item.match(node)) {
+        const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+        const key = `${item.rule}:${line}`;
+        if (!reported.has(key)) {
+          reported.add(key);
+          fail(rel, line + 1, item.rule, item.message);
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
 }
 
 function checkFeatureLayout(rel) {
@@ -272,6 +351,7 @@ for (const file of files) {
   const text = fs.readFileSync(file, 'utf8');
   for (const item of extractImports(text)) checkImport(file, item);
   checkBanned(rel, text);
+  checkAstBanned(file, rel, text);
   checkFeatureLayout(rel);
   checkComponentSize(file, rel, text);
 }

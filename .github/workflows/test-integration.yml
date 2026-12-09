@@ -19,11 +19,10 @@ on:
 
 jobs:
   test-integration:
-    # non-blocking=true 的那条腿（5.7）失败只标红不拦合并；8.0 是硬门禁
-    name: Integration MySQL ${{ matrix.mysql-version }} - ${{ matrix.test-case.name }}${{ matrix.non-blocking && ' (non-blocking)' || '' }}
+    # 8.0 和 5.7 都是硬门禁：生产库是 MySQL 5.7.44，任何一条腿失败整个工作流必须失败
+    name: Integration MySQL ${{ matrix.mysql-version }} - ${{ matrix.test-case.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    continue-on-error: ${{ matrix.non-blocking }}
 
     services:
       mysql:
@@ -47,7 +46,7 @@ jobs:
       fail-fast: false
       matrix:
         mysql-version: [ "8.0", "5.7" ]
-        # 测试文件 × MySQL 版本 的叉积（对象数组作维度）；include 只补每条腿的门禁布尔
+        # 测试文件 × MySQL 版本 的叉积（对象数组作维度）
         test-case:
           - name: session-lifecycle
             file: tests/integration/session-lifecycle.test.ts
@@ -67,11 +66,6 @@ jobs:
             file: tests/integration/fingerprint-isolation-tier.test.ts
           - name: admin-models
             file: tests/integration/admin-models.test.ts
-        include:
-          - mysql-version: "8.0"
-            non-blocking: false
-          - mysql-version: "5.7"
-            non-blocking: true
 
     steps:
       - name: Checkout repository
@@ -140,14 +134,14 @@ jobs:
     steps:
       - name: Check test results
         run: |
-          # needs.test-integration.result 是矩阵聚合值：8.0 腿是硬门禁（failure 会传导到这里），
-          # 5.7 腿的 job 带 continue-on-error，失败不会传染聚合结果，只影响自己那格状态
+          # needs.test-integration.result 是矩阵聚合值：矩阵里所有 job 都不带 continue-on-error，
+          # 任何一条腿（8.0 或 5.7）失败都会把聚合结果变成 failure，这个汇总 job 随之失败，工作流整体红
           if [ "${{ needs.test-integration.result }}" == "failure" ]; then
-            echo "❌ Some integration tests failed (MySQL 8.0 is a hard gate; 5.7 failures do not block)"
+            echo "❌ Some integration tests failed (MySQL 8.0 and 5.7 are both hard gates; production runs MySQL 5.7.44)"
             echo "Please check the logs above for details"
             exit 1
           elif [ "${{ needs.test-integration.result }}" == "success" ]; then
-            echo "✅ All integration tests passed (MySQL 8.0 gate green; 5.7 leg is non-blocking)"
+            echo "✅ All integration tests passed (both MySQL 8.0 and 5.7 gates green)"
             exit 0
           else
             echo "⚠️ Tests were cancelled or skipped"

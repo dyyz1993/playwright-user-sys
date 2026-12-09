@@ -72,9 +72,14 @@ TEST.describe('仪表盘（dashboard）', () => {
     await adminPage.getByTestId('quick-create-result-close').click();
     await expect(adminPage.getByTestId('quick-create-user-dialog')).toHaveCount(0);
 
-    // 快捷充值：搜索并选择已有用户后充值 100 积分
+    // 快捷充值：搜索并选择已有用户后充值 100 积分。
+    // #166 改用共享 UserSelect：打开对话框后焦点在触发按钮（combobox）；点开弹层才出现搜索输入框；
+    // 选中后焦点落到金额框（A2.11 第 6 条）；清除按钮是与触发按钮并排的独立按钮
     await adminPage.getByTestId('dashboard-quick-recharge').click();
     await expect(adminPage.getByTestId('quick-recharge-dialog')).toBeVisible();
+    const rechargeTrigger = adminPage.getByTestId('quick-recharge-user').getByRole('combobox');
+    await expect(rechargeTrigger).toBeFocused();
+    await expect(rechargeTrigger).toHaveAccessibleName(/输入用户名或邮箱搜索/);
     await expect(adminPage.getByTestId('quick-recharge-amount')).toBeDisabled();
     await expect(adminPage.getByTestId('quick-recharge-submit')).toBeDisabled();
 
@@ -83,10 +88,16 @@ TEST.describe('仪表盘（dashboard）', () => {
         res.url().includes('/api/admin/users') &&
         res.url().includes(`search=${encodeURIComponent(seeded.users.activePrimary.username)}`)
     );
-    await adminPage.getByTestId('quick-recharge-user-input').fill(seeded.users.activePrimary.username);
+    await rechargeTrigger.click();
+    const rechargeInput = adminPage.getByTestId('quick-recharge-user-input');
+    await expect(rechargeInput).toBeFocused();
+    await rechargeInput.fill(seeded.users.activePrimary.username);
     await searchReq;
 
     await adminPage.getByTestId(`quick-recharge-user-option-${seeded.users.activePrimary.id}`).click();
+    // 选中后：焦点按 A2.11 落到金额框；触发按钮显示用户名；「当前余额」提示出现
+    await expect(adminPage.getByTestId('quick-recharge-amount')).toBeFocused();
+    await expect(rechargeTrigger).toHaveAccessibleName(new RegExp(seeded.users.activePrimary.username));
     await expect(adminPage.getByTestId('quick-recharge-selected')).toContainText('当前余额');
     await expect(adminPage.getByTestId('quick-recharge-amount')).toBeEnabled();
 

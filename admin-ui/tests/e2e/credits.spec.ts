@@ -109,8 +109,10 @@ TEST.describe('积分明细（credits）', () => {
     expect(rangeRequestUrl.searchParams.has('startDate')).toBe(false);
     expect(rangeRequestUrl.searchParams.has('endDate')).toBe(false);
 
-    // 5. 清除用户：地址栏去掉 userId，触发按钮回到「全部用户」；刷新后的请求不再带 userId
-    await userSelect.getByRole('button', { name: '清除选择' }).click();
+    // 5. 清除用户：地址栏去掉 userId，触发按钮回到「全部用户」；刷新后的请求不再带 userId。
+    //    清除按钮是与触发按钮并排的独立按钮（#160），在 testId 容器里、combobox 外面
+    const userSelectBox = adminPage.getByTestId('credits-user-select');
+    await userSelectBox.getByRole('button', { name: '清除选择' }).click();
     await expect(adminPage).not.toHaveURL(/userId=/);
     await expect(userSelect).toHaveAccessibleName(/全部用户/);
     const withoutUserReq = waitForApi(adminPage, HISTORY, (url) => !url.searchParams.has('userId'));

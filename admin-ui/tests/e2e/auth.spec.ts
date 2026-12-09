@@ -1,3 +1,4 @@
+import type { Request } from '@playwright/test';
 import {
   applyTheme,
   consolePathname,
@@ -103,6 +104,61 @@ TEST.describe('登录、权限、错误页与登出（auth）', () => {
 
       await adminPage.goto(consoleUrl(consoleBaseURL, '/users'));
       await expect(adminPage).toHaveURL(/\/login\?returnTo=%2Fusers$/);
+    }
+  );
+
+  TEST(
+    '登出后在应用内后退回受保护页：全程不渲染受保护页内容，最后落在登录页并带上 returnTo',
+    async ({ adminPage, consoleBaseURL }, testInfo) => {
+      // 造三层受保护页历史：/dashboard → /users → /sessions，然后登出
+      await adminPage.goto(consoleUrl(consoleBaseURL, '/dashboard'));
+      await expect(adminPage.getByTestId('stat-active-sessions')).toBeVisible();
+      await adminPage.goto(consoleUrl(consoleBaseURL, '/users'));
+      await expect(adminPage.getByTestId('users-table')).toBeVisible();
+      await adminPage.goto(consoleUrl(consoleBaseURL, '/sessions'));
+      await expect(adminPage.getByTestId('session-filter-bar')).toBeVisible();
+
+      await openUserAccountMenu(adminPage, testInfo.project.name);
+      const logoutReq = adminPage.waitForResponse(
+        (res) => res.url().includes('/api/auth/session') && res.request().method() === 'DELETE'
+      );
+      await adminPage.getByTestId('user-menu-logout').click();
+      await logoutReq;
+      await expect(adminPage).toHaveURL(/\/login$/);
+
+      // 受保护页只要真的渲染，就一定会发自己的数据请求：把它们全记下来，后退过程中应一个都没有
+      const protectedDataRequests: string[] = [];
+      const record = (request: Request) => {
+        const url = new URL(request.url());
+        if (/^\/api\/admin\/(users|sessions|dashboard)/.test(url.pathname)) {
+          protectedDataRequests.push(`${request.method()} ${url.pathname}${url.search}`);
+        }
+      };
+      adminPage.on('request', record);
+
+      // 逐层后退：登出用的是 replace，/sessions 的历史项已被登录页占住；
+      // 再往后退每一层都被登录守卫接住，不渲染受保护页内容，最后落在带 returnTo 的登录页
+      for (const returnTo of ['users', 'dashboard']) {
+        await adminPage.goBack();
+        await expect
+          .poll(
+            () => {
+              const url = new URL(adminPage.url());
+              return `${url.pathname.endsWith('/login') ? 'login' : url.pathname}|${url.searchParams.get('returnTo') ?? ''}`;
+            },
+            { timeout: 15_000 }
+          )
+          .toBe(`login|/${returnTo}`);
+        await expect(adminPage.getByTestId('login-card')).toBeVisible();
+      }
+      await adminPage.waitForTimeout(600);
+      expect(
+        protectedDataRequests,
+        `后退过程中不应发出受保护页的数据请求，实际：${protectedDataRequests.join(', ')}`
+      ).toEqual([]);
+      await expect(adminPage.getByTestId('users-table')).toHaveCount(0);
+      await expect(adminPage.getByTestId('sessions-table')).toHaveCount(0);
+      adminPage.off('request', record);
     }
   );
 

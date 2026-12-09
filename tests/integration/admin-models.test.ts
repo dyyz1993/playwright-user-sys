@@ -153,8 +153,13 @@ describe('管理端读写模型集成测试（升级改过的 SQL）', () => {
     }
     expect(violation, '数据库没有拒绝不带 GROUP BY 的非聚合列查询，ONLY_FULL_GROUP_BY 没生效').toBeTruthy();
     const isGroupByViolation =
-      violation.errno === 1055 || violation.errno === 1140 || String(violation.code ?? '').includes('WRONG_FIELD_WITH_GROUP');
-    expect(isGroupByViolation, `违规查询的报错不是 only_full_group_by 类错误（errno=${violation.errno}, code=${violation.code}）`).toBe(true);
+      violation.errno === 1055 ||
+      violation.errno === 1140 ||
+      String(violation.code ?? '').includes('WRONG_FIELD_WITH_GROUP');
+    expect(
+      isGroupByViolation,
+      `违规查询的报错不是 only_full_group_by 类错误（errno=${violation.errno}, code=${violation.code}）`
+    ).toBe(true);
     console.log(`[防呆] 违规聚合查询被正确拒绝 (errno=${violation.errno})，库确实在 ONLY_FULL_GROUP_BY 下工作`);
   });
 
@@ -221,14 +226,22 @@ describe('管理端读写模型集成测试（升级改过的 SQL）', () => {
 
     // 余额各自加对（独立查询 users 表对照）
     const balances = await db('users')
-      .whereIn('id', users.map((u: any) => u.id))
+      .whereIn(
+        'id',
+        users.map((u: any) => u.id)
+      )
       .orderBy('id');
     expect(Number(balances[0].credits)).toBe(130);
     expect(Number(balances[1].credits)).toBe(230);
     expect(Number(balances[2].credits)).toBe(30);
 
     // 每人一条 recharge 流水，balance_after 是各自的充值后余额
-    const history = await db('credit_history').whereIn('user_id', users.map((u: any) => u.id)).orderBy('user_id');
+    const history = await db('credit_history')
+      .whereIn(
+        'user_id',
+        users.map((u: any) => u.id)
+      )
+      .orderBy('user_id');
     expect(history).toHaveLength(3);
     for (let i = 0; i < 3; i++) {
       expect(history[i].action).toBe('recharge');
@@ -366,8 +379,20 @@ describe('管理端读写模型集成测试（升级改过的 SQL）', () => {
       duration: 300,
       credits_used: 5,
     });
-    await insertSession({ user_id: u2.id, machine_id: m1.id, status: SessionStatus.EXPIRED, duration: 60, credits_used: 1 });
-    await insertSession({ user_id: u2.id, machine_id: m1.id, status: SessionStatus.ERROR, duration: 30, credits_used: 1 });
+    await insertSession({
+      user_id: u2.id,
+      machine_id: m1.id,
+      status: SessionStatus.EXPIRED,
+      duration: 60,
+      credits_used: 1,
+    });
+    await insertSession({
+      user_id: u2.id,
+      machine_id: m1.id,
+      status: SessionStatus.ERROR,
+      duration: 30,
+      credits_used: 1,
+    });
 
     // 独立对照的计数
     const countByStatuses = async (statuses: string[]): Promise<number> => {
@@ -392,8 +417,14 @@ describe('管理端读写模型集成测试（升级改过的 SQL）', () => {
   });
 
   it('SessionModel.paginateSorted: 搜索三个方向（会话 ID 前缀 / 用户名 / 邮箱）', async () => {
-    const u1 = await createTestUser({ username: `reader-u1-${Date.now()}`, email: `plain-mail-${Date.now()}@example.com` });
-    const u2 = await createTestUser({ username: `plain-u2-${Date.now()}`, email: `reader-find-${Date.now()}@example.com` });
+    const u1 = await createTestUser({
+      username: `reader-u1-${Date.now()}`,
+      email: `plain-mail-${Date.now()}@example.com`,
+    });
+    const u2 = await createTestUser({
+      username: `plain-u2-${Date.now()}`,
+      email: `reader-find-${Date.now()}@example.com`,
+    });
     const m1 = await createTestMachine();
 
     const s1 = await insertSession({ user_id: u1.id, machine_id: m1.id, status: SessionStatus.CREATED });
@@ -441,9 +472,27 @@ describe('管理端读写模型集成测试（升级改过的 SQL）', () => {
     const m2 = await createTestMachine();
 
     await insertSession({ user_id: u1.id, machine_id: m1.id, status: SessionStatus.CONNECTED, duration: 0 });
-    await insertSession({ user_id: u1.id, machine_id: m1.id, status: SessionStatus.DISCONNECTED, duration: 300, credits_used: 5 });
-    await insertSession({ user_id: u1.id, machine_id: m2.id, status: SessionStatus.DISCONNECTED, duration: 120, credits_used: 2 });
-    await insertSession({ user_id: u1.id, machine_id: m2.id, status: SessionStatus.ERROR, duration: 30, credits_used: 1 });
+    await insertSession({
+      user_id: u1.id,
+      machine_id: m1.id,
+      status: SessionStatus.DISCONNECTED,
+      duration: 300,
+      credits_used: 5,
+    });
+    await insertSession({
+      user_id: u1.id,
+      machine_id: m2.id,
+      status: SessionStatus.DISCONNECTED,
+      duration: 120,
+      credits_used: 2,
+    });
+    await insertSession({
+      user_id: u1.id,
+      machine_id: m2.id,
+      status: SessionStatus.ERROR,
+      duration: 30,
+      credits_used: 1,
+    });
 
     const machineOnly = await SessionModel.paginateSorted(1, 10, { filters: { machineId: m2.id } });
     expect(machineOnly.total).toBe(2);
@@ -492,8 +541,20 @@ describe('管理端读写模型集成测试（升级改过的 SQL）', () => {
       duration: 120,
       credits_used: 2,
     });
-    await insertSession({ user_id: u2.id, machine_id: m1.id, status: SessionStatus.EXPIRED, duration: 60, credits_used: 1 });
-    await insertSession({ user_id: u2.id, machine_id: m1.id, status: SessionStatus.ERROR, duration: 30, credits_used: 1 });
+    await insertSession({
+      user_id: u2.id,
+      machine_id: m1.id,
+      status: SessionStatus.EXPIRED,
+      duration: 60,
+      credits_used: 1,
+    });
+    await insertSession({
+      user_id: u2.id,
+      machine_id: m1.id,
+      status: SessionStatus.ERROR,
+      duration: 30,
+      credits_used: 1,
+    });
 
     const stats = await SessionModel.getStats();
 
@@ -558,7 +619,13 @@ describe('管理端读写模型集成测试（升级改过的 SQL）', () => {
     // m1: 2 个进行中 + 1 个已结束；m2: 1 个进行中；m3: 无
     await insertSession({ user_id: user.id, machine_id: m1.id, status: SessionStatus.CREATED });
     await insertSession({ user_id: user.id, machine_id: m1.id, status: SessionStatus.CONNECTED });
-    await insertSession({ user_id: user.id, machine_id: m1.id, status: SessionStatus.DISCONNECTED, duration: 60, credits_used: 1 });
+    await insertSession({
+      user_id: user.id,
+      machine_id: m1.id,
+      status: SessionStatus.DISCONNECTED,
+      duration: 60,
+      credits_used: 1,
+    });
     await insertSession({ user_id: user.id, machine_id: m2.id, status: SessionStatus.CONNECTED });
 
     const list = await MachineModel.getAdminList();
@@ -710,7 +777,10 @@ describe('管理端读写模型集成测试（升级改过的 SQL）', () => {
     });
     expect(rechargeAll).toHaveLength(3);
     expect(await CreditHistoryModel.countFiltered({ action: 'recharge' })).toBe(3);
-    const addPlusRecharge = await db('credit_history').whereIn('action', ['recharge', 'add']).count('id as count').first();
+    const addPlusRecharge = await db('credit_history')
+      .whereIn('action', ['recharge', 'add'])
+      .count('id as count')
+      .first();
     expect(Number(addPlusRecharge.count)).toBe(3);
     // 带出用户名（leftJoin users）
     for (const row of rechargeAll) {
@@ -754,7 +824,11 @@ describe('管理端读写模型集成测试（升级改过的 SQL）', () => {
     expect(dateWindow[0].action).toBe('add');
 
     // 最近 2 天 → 3 行（今天的都算，3 天前的 add 不算）
-    const recent = await CreditHistoryModel.findFiltered({ limit: 10, offset: 0, filters: { startDate: daysAgo(2, 0) } });
+    const recent = await CreditHistoryModel.findFiltered({
+      limit: 10,
+      offset: 0,
+      filters: { startDate: daysAgo(2, 0) },
+    });
     expect(recent).toHaveLength(3);
     expect(await CreditHistoryModel.countFiltered({ startDate: daysAgo(2, 0) })).toBe(3);
   });

@@ -28,16 +28,16 @@ jobs:
     services:
       mysql:
         image: mysql:${{ matrix.mysql-version }}
+        # mysqld 参数走 command（追加在镜像入口命令后面）；显式指定 utf8mb4 是因为
+        # mysql:5.7 镜像的 server 默认字符集是 latin1（8.0 默认 utf8mb4），
+        # 不指定的话 5.7 建出的库和表都是 latin1，应用写入中文（如操作日志的 action）会直接报 1366
+        command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
         env:
           MYSQL_ROOT_PASSWORD: test_password
           MYSQL_DATABASE: playwright_test_user_sys
         ports:
           - 3306:3306
-        # 显式指定 utf8mb4：mysql:5.7 镜像的 server 默认字符集是 latin1（8.0 默认 utf8mb4），
-        # 不指定的话 5.7 建出的库和表都是 latin1，应用写入中文（如操作日志的 action）会直接报 1366
         options: >-
-          --character-set-server=utf8mb4
-          --collation-server=utf8mb4_unicode_ci
           --health-cmd="mysqladmin ping -h localhost"
           --health-interval=10s
           --health-timeout=5s

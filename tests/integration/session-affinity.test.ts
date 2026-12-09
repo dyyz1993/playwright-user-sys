@@ -107,9 +107,18 @@ describe('会话亲和集成测试', () => {
     });
   };
 
-  const machineOfNewestSession = async (userId: number): Promise<string | null> => {
-    const row = await db('sessions').where({ user_id: userId }).orderBy('created_at', 'desc').first();
-    return row ? row.machine_id : null;
+  /**
+   * 统计该用户落在某台机器上的 created 会话数。
+   * 不用「created_at 最新的行」做断言：MySQL 的时间戳是秒级精度，断言目标和同一秒插入的
+   * 种子行（活跃共享会话）会打平，MySQL 里取哪行不确定（本地 sqlite 毫秒精度掩盖了这个问题）。
+   * 新建会话的 status 一定是 created，按 status + machine 计数是确定性的。
+   */
+  const countCreatedSessionsOn = async (userId: number, machineId: string): Promise<number> => {
+    const row = await db('sessions')
+      .where({ user_id: userId, machine_id: machineId, status: SessionStatus.CREATED })
+      .count('id as count')
+      .first();
+    return Number(row ? row.count : 0);
   };
 
   beforeAll(async () => {
@@ -156,7 +165,8 @@ describe('会话亲和集成测试', () => {
 
     expect(response.statusCode).toBe(201);
     // 负载分配的落点：两台空机器实例数平局按 id 升序 → machine-a（不是活跃会话所在的 machine-b）
-    expect(await machineOfNewestSession(userId)).toBe(MACHINE_A);
+    expect(await countCreatedSessionsOn(userId, MACHINE_A)).toBe(1);
+    expect(await countCreatedSessionsOn(userId, MACHINE_B)).toBe(0);
   });
 
   it('AFF-I2: 最近一次共享会话在 machine-b → 新共享会话回到 machine-b', async () => {
@@ -167,7 +177,7 @@ describe('会话亲和集成测试', () => {
     const response = await createSession(token, { sharedUserData: true });
 
     expect(response.statusCode).toBe(201);
-    expect(await machineOfNewestSession(userId)).toBe(MACHINE_B);
+    expect(await countCreatedSessionsOn(userId, MACHINE_B)).toBe(1);
   });
 
   it('AFF-I3: storageStatePath 会话回到最近用同一路径的机器（不受活跃共享会话影响）', async () => {
@@ -188,7 +198,7 @@ describe('会话亲和集成测试', () => {
     const response = await createSession(token, { storageStatePath: '/tmp/affinity-fake-state.json' });
 
     expect(response.statusCode).toBe(201);
-    expect(await machineOfNewestSession(userId)).toBe(MACHINE_B);
+    expect(await countCreatedSessionsOn(userId, MACHINE_B)).toBe(1);
   });
 
   it('AFF-I4: 目标机器不在线 → 回退按负载分配，请求照常成功', async () => {
@@ -201,7 +211,8 @@ describe('会话亲和集成测试', () => {
     const response = await createSession(token, { sharedUserData: true });
 
     expect(response.statusCode).toBe(201);
-    expect(await machineOfNewestSession(userId)).toBe(MACHINE_A);
+    expect(await countCreatedSessionsOn(userId, MACHINE_A)).toBe(1);
+    expect(await countCreatedSessionsOn(userId, MACHINE_B)).toBe(0);
   });
 
   it('AFF-I5: 无登录态线索的会话不亲和，按负载分配', async () => {
@@ -211,6 +222,7 @@ describe('会话亲和集成测试', () => {
     const response = await createSession(token, { viewport: { width: 1280, height: 800 } });
 
     expect(response.statusCode).toBe(201);
-    expect(await machineOfNewestSession(userId)).toBe(MACHINE_A);
+    expect(await countCreatedSessionsOn(userId, MACHINE_A)).toBe(1);
+    expect(await countCreatedSessionsOn(userId, MACHINE_B)).toBe(0);
   });
 });

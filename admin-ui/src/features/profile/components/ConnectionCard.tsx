@@ -134,7 +134,7 @@ export function ConnectionCard({ managerUrl, grpcPort, proxyPort, isPending, isE
                       </span>
                       <CopyButton value={snippets[tab]} testId="profile-quick-start-copy" />
                     </div>
-                    <pre className="overflow-x-auto p-3 font-mono text-xs leading-5 text-foreground">
+                    <pre tabIndex={0} className="overflow-x-auto p-3 font-mono text-xs leading-5 text-foreground">
                       <code>{snippets[tab]}</code>
                     </pre>
                   </div>

@@ -10,7 +10,9 @@ describe('UploadZone', () => {
     const input = screen.getByTestId('files-upload-input') as HTMLInputElement;
     const clickSpy = vi.spyOn(input, 'click');
 
-    expect(zone).toHaveAttribute('aria-label', '上传文件：点击选择或拖拽文件到此处');
+    // 可读名称取区内可见文字（WCAG 2.5.3），不再写 aria-label；隐藏的文件输入框是上传区的兄弟节点
+    expect(zone).not.toHaveAttribute('aria-label');
+    expect(input.closest('[role="button"]')).toBeNull();
     expect(screen.getByText('单个文件不超过 100.0 MB')).toBeInTheDocument();
 
     fireEvent.click(zone);

@@ -49,6 +49,14 @@ export default async function routes(fastify: FastifyInstance) {
     schema: { hide: true },
     handler: async (_request, reply) => reply.redirect('/admin/', 308),
   });
+  // 同理补裸 /admin：SPA 目录路由只认带斜杠的 /admin/，不带斜杠手敲要能进后台。
+  // 必须写死在这里而不是 admin-ui 插件里按 basePath 推导：basePath 配回 /console/ 时会与上面的 /console 兼容跳转撞成重复路由。
+  fastify.route({
+    method: ['GET', 'HEAD'],
+    url: '/admin',
+    schema: { hide: true },
+    handler: async (_request, reply) => reply.redirect('/admin/', 308),
+  });
   fastify.register(adminApiRoutes);
   fastify.register(adminApiAuthRoutes);
   fastify.register(adminMachineApiRoutes);

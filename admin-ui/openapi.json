@@ -7067,6 +7067,15 @@
         }
       }
     },
+    "/viewer": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
     "/api/admin/users": {
       "post": {
         "tags": [

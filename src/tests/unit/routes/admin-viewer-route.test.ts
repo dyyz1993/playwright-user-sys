@@ -90,4 +90,10 @@ describe('/viewer 在真实路由装配里（buildManager，防止文件在但�
     expect(response.statusCode).toBe(302);
     expect(response.headers.location).toBe('/admin/');
   });
+
+  it('GET /admin（不带斜杠）→ 308 到 /admin/，手敲地址能进新后台', async () => {
+    const response = await app.inject({ method: 'GET', url: '/admin' });
+    expect(response.statusCode, 'SPA 目录路由只认带斜杠的 /admin/，裸 /admin 要靠这条 308').toBe(308);
+    expect(response.headers.location).toBe('/admin/');
+  });
 });

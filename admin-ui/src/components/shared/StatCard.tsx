@@ -12,7 +12,8 @@ export type StatCardProps = {
 
 export function StatCard({ label, value, hint, loading, testId }: StatCardProps) {
   return (
-    <Card className="min-w-0 py-4" data-testid={testId}>
+    // h-full：同一行里并排的卡片（有的带说明行、有的不带）被撑到一样高
+    <Card className="h-full min-w-0 py-4" data-testid={testId}>
       <CardContent className="space-y-1.5 px-4">
         <p className="text-xs font-medium text-muted-foreground">{label}</p>
         {loading ? (

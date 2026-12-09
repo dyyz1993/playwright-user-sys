@@ -12,6 +12,7 @@ import {
   useStorageUserList,
 } from '../api';
 import StoragePage from '../components/StoragePage';
+import { StorageCleanupExpiredDialog } from '../components/StorageCleanupExpiredDialog';
 import type { StorageSystemStats, StorageUserItem, StorageUserListData } from '../types';
 
 vi.mock('../api', () => ({
@@ -531,6 +532,87 @@ describe('StoragePage', () => {
       expect(toast.error).toHaveBeenCalledWith('清理失败：服务异常', { duration: 6000 });
       expect(screen.queryByTestId('storage-cleanup-expired-dialog')).not.toBeInTheDocument();
     });
+  });
+
+  it('清理过期数据：天数非法时确认禁用、取消可用，回车不发请求；Esc 关闭后焦点回到「清理过期数据」', async () => {
+    const user = userEvent.setup();
+    renderStoragePage('/storage');
+
+    const openButton = screen.getByTestId('storage-cleanup-expired-open');
+    await user.click(openButton);
+    await waitFor(() => expect(screen.getByTestId('storage-cleanup-expired-dialog-cancel')).toHaveFocus());
+
+    const input = screen.getByTestId('storage-cleanup-expired-input');
+    await user.clear(input);
+    await user.type(input, '0');
+    await waitFor(() => expect(screen.getByTestId('storage-cleanup-expired-dialog-confirm')).toBeDisabled());
+    expect(screen.getByTestId('storage-cleanup-expired-dialog-cancel')).toBeEnabled();
+
+    await user.keyboard('{Enter}');
+    expect(cleanupExpiredMutateAsync).not.toHaveBeenCalled();
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByTestId('storage-cleanup-expired-dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(openButton).toHaveFocus());
+    expect(cleanupExpiredMutateAsync).not.toHaveBeenCalled();
+  });
+
+  it('清理过期数据：失败后确认框照常关闭、焦点回到「清理过期数据」、两个读接口不重新请求；重新打开天数回到 30', async () => {
+    const user = userEvent.setup();
+    cleanupExpiredMutateAsync.mockRejectedValueOnce(new ApiError(500, '服务异常'));
+    renderStoragePage('/storage');
+
+    const openButton = screen.getByTestId('storage-cleanup-expired-open');
+    await user.click(openButton);
+    await user.click(screen.getByTestId('storage-cleanup-expired-dialog-confirm'));
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith('清理失败：服务异常', { duration: 6000 });
+      expect(screen.queryByTestId('storage-cleanup-expired-dialog')).not.toBeInTheDocument();
+    });
+    await waitFor(() => expect(openButton).toHaveFocus());
+    expect(systemRefetch).not.toHaveBeenCalled();
+    expect(listRefetch).not.toHaveBeenCalled();
+
+    // 重新打开是全新的默认值
+    await user.click(openButton);
+    expect(screen.getByTestId('storage-cleanup-expired-input')).toHaveValue('30');
+    expect(screen.getByTestId('storage-cleanup-expired-dialog-confirm')).toBeEnabled();
+  });
+
+  it('清理过期数据：提交中按钮是加载态，取消和 Esc 都关不掉', async () => {
+    cleanupExpiredMutationMock.mockReturnValue({
+      mutateAsync: cleanupExpiredMutateAsync,
+      isPending: true,
+    } as Partial<ReturnType<typeof useCleanupExpiredStorageMutation>> as ReturnType<
+      typeof useCleanupExpiredStorageMutation
+    >);
+    const onOpenChange = vi.fn();
+    const user = userEvent.setup();
+    renderWithApp(<StorageCleanupExpiredDialog open onOpenChange={onOpenChange} />);
+
+    const confirm = screen.getByTestId('storage-cleanup-expired-dialog-confirm');
+    expect(confirm).toBeDisabled();
+    expect(confirm).toHaveTextContent('清理中…');
+    expect(confirm.querySelector('svg')).not.toBeNull();
+    expect(screen.getByTestId('storage-cleanup-expired-dialog-cancel')).toBeDisabled();
+    expect(screen.getByTestId('storage-cleanup-expired-input')).toBeDisabled();
+
+    await user.click(screen.getByTestId('storage-cleanup-expired-dialog-cancel'));
+    await user.keyboard('{Escape}');
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(cleanupExpiredMutateAsync).not.toHaveBeenCalled();
+  });
+
+  it('概览卡片靠 StatCard 自带的 h-full 等高，外面不再包一层 flex 绕法', () => {
+    renderStoragePage('/storage');
+
+    const cards = within(screen.getByTestId('storage-overview')).getAllByTestId('storage-card');
+    expect(cards).toHaveLength(5);
+    for (const card of cards) {
+      expect(card).not.toHaveClass('flex');
+      expect(card.firstElementChild).toHaveClass('h-full');
+    }
   });
 
   it('页码越界时自动回到第 1 页、点用户名跳用户页、移动端更多面板可触发清理', async () => {

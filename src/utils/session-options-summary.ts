@@ -10,8 +10,8 @@
  * 新增敏感字段忘了登记时，行为是「不打值」而不是「泄露」。
  */
 
-/** 可以原样打值的低敏字段：布尔开关 / 尺寸 / IANA 时区名 / 数字用户 id（日志里到处都有，是排障关联键） */
-const VALUE_KEYS = new Set(['sharedUserData', 'viewport', 'timezone', 'width', 'height', 'userId']);
+/** 可以原样打值的低敏字段：布尔开关 / 尺寸 / IANA 时区名 / 数字用户 id / 会话 uuid（日志里到处都有，是排障关联键） */
+const VALUE_KEYS = new Set(['sharedUserData', 'viewport', 'timezone', 'width', 'height', 'userId', 'sessionId']);
 
 /** 记录型字段：打条数（键名可能是 cookie / localStorage 的名字，也不能打） */
 const COUNT_KEYS = new Set(['cookies', 'localStorage', 'browserArgs', 'args']);

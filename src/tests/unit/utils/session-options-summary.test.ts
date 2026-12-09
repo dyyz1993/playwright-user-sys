@@ -136,6 +136,7 @@ describe('summarizeSessionOptions 不泄露敏感内容', () => {
     const summarize = await loadSummarize();
     const wsParams = {
       apiKey: '***REDACTED***',
+      sessionId: 'affinity-fake-session-uuid',
       width: 1440,
       height: 900,
       proxy: FAKE_PROXY,
@@ -147,6 +148,11 @@ describe('summarizeSessionOptions 不泄露敏感内容', () => {
     expect(summary).toContain('width=1440');
     expect(summary).toContain('height=900');
     expect(summary).toContain('sharedUserData=true');
+    // sessionId 是 uuid、URL 与各处日志里都有，不是凭证：原样打值，让连接首行日志说得出是哪个会话
+    expect(summary).toContain('sessionId=affinity-fake-session-uuid');
+    expect(summary).not.toContain('sessionId=有');
+    // apiKey 只打存在性（占位符字符串本身不能出现在日志里）
+    expect(summary).toContain('apiKey=有');
     expect(summary).toContain('cookies=有(1 个)');
     expect(summary).toContain('proxy=有');
     expect(summary).not.toContain(FAKE_COOKIE_NAME);

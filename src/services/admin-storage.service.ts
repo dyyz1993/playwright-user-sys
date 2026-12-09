@@ -46,9 +46,13 @@ export async function getStorageStats(query: {
   page: number;
   limit: number;
   offlineMachines?: number;
+  /** 在线但这次没统计到的机器数（旧版机器端回 UNIMPLEMENTED 或响应超时） */
+  failedMachines?: number;
 }> {
   const cluster = await collectClusterStorageStats();
   const offlineMachines = cluster.offlineMachines.length;
+  // 为 0 时不带字段，写法和 offlineMachines 一致
+  const failedMachines = cluster.failedMachines.length;
 
   if (query.userId) {
     const user = await UserModel.findById(query.userId);
@@ -62,6 +66,7 @@ export async function getStorageStats(query: {
       page: 1,
       limit: 1,
       offlineMachines,
+      ...(failedMachines > 0 ? { failedMachines } : {}),
     };
   }
 
@@ -100,6 +105,7 @@ export async function getStorageStats(query: {
     page,
     limit,
     offlineMachines,
+    ...(failedMachines > 0 ? { failedMachines } : {}),
   };
 }
 
@@ -242,6 +248,8 @@ export async function getSystemStorageStats(): Promise<{
   tempSize: number;
   userStorageSize: number;
   offlineMachines?: number;
+  /** 在线但这次没统计到的机器数（旧版机器端回 UNIMPLEMENTED 或响应超时） */
+  failedMachines?: number;
 }> {
   // 管理端自己的数据目录（uploads / screenshots / temp）还在本机，继续按目录统计；
   // 用户数据在机器端，走集群汇总（管理端不再读自己盘上的 data/user-data）
@@ -261,5 +269,6 @@ export async function getSystemStorageStats(): Promise<{
     tempSize,
     userStorageSize: cluster.totalUserDataSize,
     ...(cluster.offlineMachines.length > 0 ? { offlineMachines: cluster.offlineMachines.length } : {}),
+    ...(cluster.failedMachines.length > 0 ? { failedMachines: cluster.failedMachines.length } : {}),
   };
 }

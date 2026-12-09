@@ -8,6 +8,8 @@ export type StorageOverviewCardsProps = {
   isPending: boolean;
   error: Error | null;
   offlineMachines: number;
+  /** 在线但这次没统计到的机器数（旧版机器端回 UNIMPLEMENTED 或响应超时）；两个接口取较大值 */
+  failedMachines: number;
   isRefreshing: boolean;
   onRetryOverview: () => void;
   onRefreshAll: () => void;
@@ -26,6 +28,7 @@ export function StorageOverviewCards({
   isPending,
   error,
   offlineMachines,
+  failedMachines,
   isRefreshing,
   onRetryOverview,
   onRefreshAll,
@@ -114,6 +117,19 @@ export function StorageOverviewCards({
           >
             刷新
           </button>
+        </div>
+      ) : null}
+
+      {failedMachines > 0 ? (
+        <div
+          data-testid="storage-failed-note"
+          role="status"
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-warning/30 bg-warning/10 px-3.5 py-2.5 text-sm text-foreground"
+        >
+          <span className="inline-flex items-center gap-2">
+            <CircleAlert aria-hidden className="h-4 w-4 shrink-0 text-warning-text" />
+            <span>{failedMachines} 台机器在线但没能统计到（机器端版本过旧或响应超时），下面的数字不含它们的占用</span>
+          </span>
         </div>
       ) : null}
     </div>

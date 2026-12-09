@@ -49,6 +49,8 @@ export const storageStatsResponseDataSchema = z.object({
   limit: z.number(),
   /** 已登记但当前不在线、这次没统计到的机器数 */
   offlineMachines: z.number().optional(),
+  /** 在线但这次没统计到的机器数（旧版机器端回 UNIMPLEMENTED 或响应超时） */
+  failedMachines: z.number().optional(),
 });
 
 export const storageCleanupSkippedMachineSchema = z.object({
@@ -91,6 +93,8 @@ export const storageSystemStatsResponseDataSchema = z.object({
   tempSize: z.number(),
   userStorageSize: z.number(),
   offlineMachines: z.number().optional(),
+  /** 在线但这次没统计到的机器数（旧版机器端回 UNIMPLEMENTED 或响应超时） */
+  failedMachines: z.number().optional(),
 });
 
 export async function adminApiStorageRoutes(fastify: FastifyInstance): Promise<void> {

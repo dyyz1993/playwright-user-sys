@@ -124,6 +124,7 @@ export function UserSelectDropdown({
                   aria-disabled={isDisabled || undefined}
                   disabled={isDisabled}
                   tabIndex={-1}
+                  data-user-id={item.id}
                   data-testid={`${testId}-option-${item.id}`}
                   onClick={() => list.onSelect(item)}
                   className={cn(

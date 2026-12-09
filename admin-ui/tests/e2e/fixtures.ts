@@ -139,8 +139,36 @@ export function visibleRow(page: Page, rowId: string | number) {
   return page.locator(`[data-row-id="${rowId}"] >> visible=true`).first();
 }
 
+/**
+ * 等「有限的」CSS 过渡 / 动画放完（颜色过渡改版式期间 axe 读到的是中间插值色）。
+ * 背景：applyTheme 切深色只等主题菜单卸载和 <html> 挂上 dark 类，而按钮/卡片带着
+ * transition-all / transition-colors（默认 150ms），紧接着跑 axe 的 color-contrast 会偶发读到
+ * 过渡半路的颜色，误报 serious 级 color-contrast 违规（CI 上 mobile 项目 dashboard-dark 撞过：
+ * 第 1 行页脚两个按钮 ×2；同一份代码在测试机上全量 114/114 通过，纯时序竞态）。
+ * - 必须跳过无限循环的动画（加载图标 animate-spin、骨架屏 animate-pulse 等，
+ *   effect.getTiming().iterations === Infinity），否则永远等不完；
+ * - 兜底上限 2 秒：超时也继续扫，宁可漏等也不能把用例挂死。
+ */
+async function waitForFiniteCssAnimationsSettled(page: Page, timeoutMs = 2_000): Promise<void> {
+  await page.evaluate(async (limit) => {
+    const deadline = performance.now() + limit;
+    while (performance.now() < deadline) {
+      // document.getAnimations() 覆盖进行中的 CSS transition / animation（含伪元素），
+      // 任何来源的过渡（切主题、弹层开合、骨架屏退场……）都能等到，而不是只等某个固定元素
+      const finite = document
+        .getAnimations()
+        .filter((a) => a.effect?.getTiming().iterations !== Number.POSITIVE_INFINITY);
+      if (finite.length === 0) return;
+      // finished 在动画被取消（元素卸载等）时会 reject，吞掉即可：下一轮循环重新盘点
+      await Promise.all(finite.map((a) => a.finished.catch(() => undefined)));
+    }
+  }, timeoutMs);
+}
+
 /** 在页面上运行 axe-core，断言 critical 与 serious 违规数为 0（失败时每条违规一行：级别、规则、说明、命中元素） */
 export async function expectNoAxeViolations(page: Page, label: string): Promise<void> {
+  // 扫描前先等颜色过渡放完，避免 axe 的 color-contrast 读到过渡半路的插值色（见上函数注释）
+  await waitForFiniteCssAnimationsSettled(page);
   const results = await new AxeBuilder({ page }).analyze();
   const severe = results.violations.filter((v) => v.impact === 'critical' || v.impact === 'serious');
   const lines = severe.map((violation) => {

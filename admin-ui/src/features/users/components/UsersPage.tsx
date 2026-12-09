@@ -196,7 +196,7 @@ export default function UsersPage() {
         onRefresh={() => void list.refetch()}
       />
 
-      <BatchActionBar selectedCount={visibleSelectedIds.length} onClear={() => setSelectedIds([])}>
+      <BatchActionBar selectedCount={visibleSelectedIds.length} onClear={() => setSelectedIds([])} unit="个用户">
         <Button
           type="button"
           variant="outline"

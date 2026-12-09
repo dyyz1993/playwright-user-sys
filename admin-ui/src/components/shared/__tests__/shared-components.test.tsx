@@ -58,14 +58,20 @@ describe('shared components', () => {
         <CopyButton value="hello" label="复制" />
         <ApiKeyField value={null} onReveal={onReveal} />
         <ApiKeyField value="sk-1234567890abcdef" />
-        <BatchActionBar selectedCount={2} onClear={onClear}>
+        <BatchActionBar selectedCount={2} onClear={onClear} unit="个用户">
           <button type="button">批量删除</button>
+        </BatchActionBar>
+        <BatchActionBar selectedCount={3} onClear={onClear}>
+          <button type="button">批量结束</button>
         </BatchActionBar>
       </div>
     );
 
-    expect(screen.getByTestId('batch-action-bar')).toHaveTextContent('已选 2 项');
-    await user.click(screen.getByText('取消选择'));
+    // 传了 unit：按页面显示名词（AC-storage-13、AC-users-59）
+    expect(screen.getAllByTestId('batch-action-bar')[0]).toHaveTextContent('已选 2 个用户');
+    // 不传：维持「已选 N 项」
+    expect(screen.getAllByTestId('batch-action-bar')[1]).toHaveTextContent('已选 3 项');
+    await user.click(screen.getAllByText('取消选择')[0]);
     expect(onClear).toHaveBeenCalledTimes(1);
 
     await user.click(screen.getAllByLabelText('显示 API Key')[0]);

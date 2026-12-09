@@ -206,6 +206,44 @@ describe('GET /api/machines/:id/sessions 的 status / limit 参数', () => {
     expect(payload[0]).toHaveProperty('updated_at');
   });
 
+  it('管理端不回传登录态：options 里的 storageState / cookies / localStorage 被删掉，viewport 保留', async () => {
+    // 与 #132 一致的规矩：管理端读接口不回传明文登录凭据。机器上的活跃会话在库里带完整
+    // options（storageState / cookies / localStorage 是创建时的登录态），这条接口必须打码。
+    const id = randomUUID();
+    dbSessionIds.push(id);
+    const startTime = new Date(Date.now() - 5 * 60_000);
+    await db('sessions').insert({
+      id,
+      user_id: userId,
+      machine_id: MACHINE_ID,
+      port: 3000,
+      status: SessionStatus.CONNECTED,
+      options: JSON.stringify({
+        viewport: { width: 1280, height: 720 },
+        timezone: 'Asia/Shanghai',
+        storageState: { cookies: [{ name: 'sid', value: 'secret-token', domain: 'example.com', path: '/' }] },
+        cookies: { sid: 'secret-token' },
+        localStorage: { token: 'secret-token' },
+      }),
+      start_time: startTime,
+      created_at: startTime,
+      updated_at: startTime,
+    });
+    memoryState.sessions = []; // 走数据库路径
+
+    const res = await getSessions('?status=active&limit=50');
+    expect(res.statusCode, `期望 200，实际 payload: ${res.payload}`).toBe(200);
+    const payload = res.json().data as Array<{ id: string; options: Record<string, unknown> | null }>;
+    const item = payload.find((session) => session.id === id);
+    expect(item, '刚插入的活跃会话应在响应里').toBeDefined();
+    const options = item?.options ?? {};
+    expect(options).not.toHaveProperty('storageState');
+    expect(options).not.toHaveProperty('cookies');
+    expect(options).not.toHaveProperty('localStorage');
+    expect(options).toHaveProperty('viewport', { width: 1280, height: 720 });
+    expect(options).toHaveProperty('timezone', 'Asia/Shanghai');
+  });
+
   it('内存里有会话但库里没有 → 返回空数组（不再把内存对象当响应）', async () => {
     memoryState.machines.set(MACHINE_ID, { id: MACHINE_ID, hostname: 'mem', status: 'online' });
     memoryState.sessions = [

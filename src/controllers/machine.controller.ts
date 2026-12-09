@@ -22,6 +22,7 @@ import {
   machineSessionsQuerySchema,
 } from '../schemas/index.js';
 import { toMachineMemoryDTO } from '@shared/mappers/index.js';
+import { redactLoginState } from '../utils/login-state-redaction.js';
 import { IdParamRoute, CleanupOldMachinesBodyRoute } from '@shared/types/routes.js';
 import { OperationLogModel } from '../models/operation-log.model.js';
 
@@ -197,11 +198,12 @@ export async function getMachineSessions(request: FastifyRequest<IdParamRoute>, 
     // id / status / start_time 等少量字段，缺 end_time / created_at 等，不能直接当响应返回——
     // 路由的 200 响应 schema 要求这些字段，缺了会在序列化阶段抛错（线上 500："end_time" is required!）。
     // 内存里的活跃会话都来自库（loadInitialData 从库加载、一致性检查会跟库对齐），不存在只在内存里的会话。
+    // 打码与 #132 一致：管理端读接口不回传 options 里的明文登录态（storageState / cookies / localStorage）。
     const sessions = await SessionModel.findByMachineId(machineId, {
       status: activeOnly ? activeStatuses : undefined,
       limit: query.limit,
     });
-    return sendSuccess(reply, sessions);
+    return sendSuccess(reply, sessions.map(redactLoginState));
   } catch (error: unknown) {
     if (error instanceof z.ZodError) {
       const message = error.issues[0]?.message || '无效的查询参数';

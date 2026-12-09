@@ -6,6 +6,7 @@ import { createWebhookEvent } from '../utils/webhook.js';
 import { NotFoundError } from '../utils/errors.js';
 import { env } from '../config/env.js';
 import { db } from '../config/database.js';
+import { summarizeSessionOptions } from '../utils/session-options-summary.js';
 import { calculateCreditsUsed } from '@shared/utils/credits-calculator.js';
 import { v4 as uuidv4 } from 'uuid';
 import { machineBreaker } from './machine-circuit-breaker.service.js';
@@ -239,7 +240,8 @@ export async function createBrowserSession(
     };
   }
 
-  logger.info(`创建会话的选项: ${JSON.stringify(options)}`);
+  // 选项摘要进日志：storageState 的 cookies、proxy 地址等敏感内容只打存在性 / 条数，不还原（见 session-options-summary.ts）
+  logger.info(`创建会话的选项: ${summarizeSessionOptions(options)}`);
 
   logger.info('开始查找可用的实例机器');
   const machine = await pickMachineForNewSession();

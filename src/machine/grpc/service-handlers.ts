@@ -7,6 +7,7 @@ import { formatZodIssues } from '@shared/utils/validation.js';
 import { browserService } from '../browser.service.js';
 import { getCpuUsage } from './system-info.js';
 import { parseLaunchBrowserRequest } from './launch-request.schema.js';
+import { summarizeSessionOptions } from '../../utils/session-options-summary.js';
 import {
   closeBrowserRequestSchema,
   createInjectFileRequestSchema,
@@ -77,7 +78,8 @@ export const serviceImplementation = {
       logger.info(`收到启动浏览器请求 (sessionId: ${sessionId}, userId: ${userId ?? '-'})`);
 
       const launchOptions: BrowserLaunchOptions = { ...options, userId };
-      logger.info(`转换后的浏览器选项:`, launchOptions);
+      // 选项摘要进日志：storageState 的 cookies、proxy 地址等敏感内容只打存在性 / 条数，不还原（见 session-options-summary.ts）
+      logger.info(`转换后的浏览器选项: ${summarizeSessionOptions(launchOptions)}`);
 
       try {
         const result = await browserService.launchBrowser(sessionId, launchOptions);

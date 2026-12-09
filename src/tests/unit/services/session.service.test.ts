@@ -70,6 +70,17 @@ vi.mock('../../../services/session-reclaim.service.js', () => ({
   reclaimIdleSessionForCapacity: mockReclaimIdleSessionForCapacity,
 }));
 
+// 会话亲和（feat/session-affinity）：mock 整个模块，只验证 session.service 在什么时候问它、
+// 推断结果怎么进 findAvailable 的 preferMachineId。推断本身的查询逻辑在 session-affinity.test.ts 用真库测
+const affinityMock = vi.hoisted(() => ({
+  needs: vi.fn(),
+  find: vi.fn(),
+}));
+vi.mock('../../../services/session-affinity.service.js', () => ({
+  needsLoginStateAffinity: affinityMock.needs,
+  findLoginStateHomeMachineId: affinityMock.find,
+}));
+
 vi.mock('../../../services/machine-grpc/index.js', () => ({
   connectionManager: mockConnectionManager,
 }));
@@ -1193,5 +1204,109 @@ describe('SessionService', () => {
     expect(result.alreadyDisconnected).toBe(false);
     expect(decrementFn).toHaveBeenCalled();
     expect(updateFn).toHaveBeenCalledTimes(3);
+  });
+
+  // ========================================
+  // 会话亲和（feat/session-affinity）：需要亲和的会话把推断结果传给 findAvailable
+  // ========================================
+  function arrangeAffinityCreate(targetMachineId: string): void {
+    vi.mocked(MachineModel.findAvailable).mockResolvedValue({
+      id: targetMachineId,
+      ip: '192.168.1.1',
+      proxyPort: 8082,
+    });
+    const trx = createCreateSessionTrx(100);
+    vi.mocked(db.transaction).mockImplementation(async (fn: Function) => fn(trx));
+    vi.mocked(connectionManager.launchBrowser).mockResolvedValue({ port: 3000, browser_ws_endpoint: 'ws://x' });
+  }
+
+  it('AFF-S1: sharedUserData 会话创建时把推断到的机器作为 preferMachineId 传给 findAvailable', async () => {
+    affinityMock.needs.mockReset();
+    affinityMock.find.mockReset();
+    affinityMock.needs.mockReturnValue(true);
+    affinityMock.find.mockResolvedValue('aff-machine-home');
+    arrangeAffinityCreate('aff-machine-home');
+
+    const result = await createBrowserSession(1, { sharedUserData: true });
+
+    expect(affinityMock.find).toHaveBeenCalledWith(1, expect.objectContaining({ sharedUserData: true }));
+    expect(MachineModel.findAvailable).toHaveBeenCalledWith({ preferMachineId: 'aff-machine-home' });
+    expect(result.machineId).toBe('aff-machine-home');
+  });
+
+  it('AFF-S2: storageStatePath 会话同样亲和', async () => {
+    affinityMock.needs.mockReset();
+    affinityMock.find.mockReset();
+    affinityMock.needs.mockReturnValue(true);
+    affinityMock.find.mockResolvedValue('aff-machine-path');
+    arrangeAffinityCreate('aff-machine-path');
+
+    const result = await createBrowserSession(1, { storageStatePath: '/tmp/fake-state.json' });
+
+    expect(affinityMock.find).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({ storageStatePath: '/tmp/fake-state.json' })
+    );
+    expect(MachineModel.findAvailable).toHaveBeenCalledWith({ preferMachineId: 'aff-machine-path' });
+    expect(result.machineId).toBe('aff-machine-path');
+  });
+
+  it('AFF-S3: 内联 storageState 会话不亲和（登录态随请求注入，与机器无关）', async () => {
+    affinityMock.needs.mockReset();
+    affinityMock.find.mockReset();
+    affinityMock.needs.mockReturnValue(false);
+    arrangeAffinityCreate('machine-001');
+
+    await createBrowserSession(1, { storageState: { cookies: [], origins: [] } });
+
+    expect(affinityMock.find).not.toHaveBeenCalled();
+    expect(MachineModel.findAvailable).toHaveBeenCalledWith({ preferMachineId: undefined });
+  });
+
+  it('AFF-S4: SESSION_AFFINITY=false 时完全不走亲和', async () => {
+    const envModule = await import('../../../config/env.js');
+    const envSpy = vi.spyOn(envModule, 'env', 'get').mockReturnValue({
+      ...(envModule.env as Record<string, unknown>),
+      SESSION_AFFINITY: 'false',
+    });
+    affinityMock.needs.mockReset();
+    affinityMock.find.mockReset();
+    arrangeAffinityCreate('machine-001');
+
+    try {
+      await createBrowserSession(1, { sharedUserData: true });
+      expect(affinityMock.find).not.toHaveBeenCalled();
+      expect(MachineModel.findAvailable).toHaveBeenCalledWith({ preferMachineId: undefined });
+    } finally {
+      // 不能用 restoreAllMocks：它会把 uuid 等 vi.fn 的实现一起清掉
+      envSpy.mockRestore();
+    }
+  });
+
+  it('AFF-S5: 推断失败不能挡建会话，按无亲和继续', async () => {
+    affinityMock.needs.mockReset();
+    affinityMock.find.mockReset();
+    affinityMock.needs.mockReturnValue(true);
+    affinityMock.find.mockRejectedValue(new Error('推断查询炸了'));
+    arrangeAffinityCreate('machine-001');
+
+    const result = await createBrowserSession(1, { sharedUserData: true });
+
+    expect(result.machineId).toBe('machine-001');
+    expect(MachineModel.findAvailable).toHaveBeenCalledWith({ preferMachineId: undefined });
+  });
+
+  it('AFF-S6: 推断返回 null（如修订规则：有活跃共享会话）→ 无偏好，走普通分配', async () => {
+    affinityMock.needs.mockReset();
+    affinityMock.find.mockReset();
+    affinityMock.needs.mockReturnValue(true);
+    affinityMock.find.mockResolvedValue(null);
+    arrangeAffinityCreate('machine-001');
+
+    const result = await createBrowserSession(1, { sharedUserData: true });
+
+    expect(affinityMock.find).toHaveBeenCalled();
+    expect(MachineModel.findAvailable).toHaveBeenCalledWith({ preferMachineId: undefined });
+    expect(result.machineId).toBe('machine-001');
   });
 });

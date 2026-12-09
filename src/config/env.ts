@@ -180,6 +180,12 @@ export const envObjectSchema = z.object({
   MACHINE_REJECT_WHEN_OVERLOADED: unsetIfBlank(booleanEnvSchema.default('true')),
   /** 资源紧张时提前回收空闲会话：并发槽全满时先回收 1 个空闲会话再放行；机器持续过载时每条心跳回收 1 个。'false' 完全不做。默认 'true' */
   MACHINE_RECLAIM_IDLE_UNDER_PRESSURE: unsetIfBlank(booleanEnvSchema.default('true')),
+  /**
+   * 会话亲和（feat/session-affinity）：sharedUserData / storageStatePath 的会话优先回到
+   * 登录态所在的那台机器（目标机器不可用时回退按负载分配，亲和绝不绕过熔断 / 过载保护）。
+   * 'false' 完全关闭（原行为）。默认 'true'
+   */
+  SESSION_AFFINITY: unsetIfBlank(booleanEnvSchema.default('true')),
   /** 提前回收要求的空闲时长(毫秒)：客户端连续这么久没有任何数据消息的会话才算候选，默认 300000 (5min)。机器端另有下限，实际取两者较大值 */
   SESSION_IDLE_RECLAIM_MIN_MS: unsetIfBlank(positiveIntSchema.default(300000)),
   /** 同一台机器连续启动浏览器失败多少次后熔断(暂停分配), 0 表示不熔断, 默认 1 */

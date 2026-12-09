@@ -270,7 +270,9 @@ export class MachineModel {
   static readonly MAX_METRIC_AGE_MS = 90000;
 
   // 获取可用机器（实例数量最少的；CPU / 内存过载的机器优先避开；全部熔断时抛 AllMachinesTrippedError；
-  // 候选全部过载时抛 AllMachinesOverloadedError，除非 rejectWhenOverloaded 为 false）
+  // 候选全部过载时抛 AllMachinesOverloadedError，除非 rejectWhenOverloaded 为 false。
+  // preferMachineId（会话亲和，feat/session-affinity）：该机器通过全部过滤后在候选里优先选它；
+  // 不在候选里（离线 / 满 / 熔断 / 过载）就回退为按负载分配，亲和绝不绕过保护）
   static async findAvailable(
     options: {
       cpuThreshold?: number;
@@ -279,6 +281,8 @@ export class MachineModel {
       maxMetricAgeMs?: number;
       /** 候选全部过载时是否拒绝；默认取 env.MACHINE_REJECT_WHEN_OVERLOADED */
       rejectWhenOverloaded?: boolean;
+      /** 会话亲和的偏好机器 id：登录态在本地盘的会话优先回到那台（见 session-affinity.service.ts） */
+      preferMachineId?: string;
     } = {}
   ): Promise<MachineInfo | null> {
     try {
@@ -387,6 +391,20 @@ export class MachineModel {
           overloaded.map((item) => item.id),
           'fallback'
         );
+      }
+
+      // 会话亲和：偏好机器通过了全部过滤（在线 / 并发槽 / 熔断 / 过载）就直接选它，
+      // 不看实例数 / 宿主机 CPU 排序——登录态在本地盘的会话优先回到那台机器；
+      // 不在候选里就回退为按负载分配，亲和绝不绕过保护
+      if (options.preferMachineId) {
+        const preferred = candidates.find((candidate) => candidate.id === options.preferMachineId);
+        if (preferred) {
+          logger.info(
+            `会话亲和: 目标机器 ${preferred.id} 可用，优先分配 (${preferred.instance_count}/${preferred.max_instances})`
+          );
+          return mapMachineRow(preferred);
+        }
+        logger.info(`会话亲和: 目标机器 ${options.preferMachineId} 不在可用候选里，回退为按负载分配`);
       }
 
       const machine = candidates[0];

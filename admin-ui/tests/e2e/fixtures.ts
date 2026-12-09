@@ -159,8 +159,16 @@ async function waitForFiniteCssAnimationsSettled(page: Page, timeoutMs = 2_000):
         .getAnimations()
         .filter((a) => a.effect?.getTiming().iterations !== Number.POSITIVE_INFINITY);
       if (finite.length === 0) return;
-      // finished 在动画被取消（元素卸载等）时会 reject，吞掉即可：下一轮循环重新盘点
-      await Promise.all(finite.map((a) => a.finished.catch(() => undefined)));
+      // finished 在动画被取消（元素卸载等）时会 reject，吞掉即可；race 上兜底时限：
+      // paused（animation-play-state: paused）或超长时长的「有限」动画永远等不到 finished，
+      // 这一轮最多等到兜底时限，超时就返回去扫——宁可漏等也不能把用例挂住
+      const remaining = deadline - performance.now();
+      await Promise.race([
+        Promise.all(finite.map((a) => a.finished.catch(() => undefined))),
+        new Promise<void>((resolve) => {
+          setTimeout(resolve, Math.max(0, remaining));
+        }),
+      ]);
     }
   }, timeoutMs);
 }

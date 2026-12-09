@@ -4,9 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       base_url:
-        description: 'Target URL'
+        description: 'Target URL (required, no default — the test creates users and sessions on the target)'
         required: true
-        default: 'http://192.168.0.29:3011'
       skip_playwright:
         description: 'Skip Playwright tests'
         type: boolean

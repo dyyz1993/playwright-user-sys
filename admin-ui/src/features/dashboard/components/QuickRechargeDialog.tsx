@@ -1,12 +1,13 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { X } from 'lucide-react';
-import { type RefObject, useRef, useState } from 'react';
+import { type RefObject, useCallback, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { toApiError } from '@/api/errors';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { ignoreToastOutside } from '@/components/ui/toast-outside';
 import { formatNumber } from '@/lib/format';
+import { lookupUser, searchUsers } from '../api';
 import { quickRechargeFormSchema, type QuickRechargeFormData, type QuickRechargeFormInput } from '../schemas';
 import type { QuickRechargePayload, QuickRechargeResponseData, RechargeUserOption } from '../types';
 import { buildRechargeBody } from '../utils';
@@ -28,12 +29,14 @@ const EMPTY_VALUES: QuickRechargeFormInput = {
 
 export function QuickRechargeDialog({ open, onOpenChange, onSubmit, returnFocusRef }: QuickRechargeDialogProps) {
   const [selectedUser, setSelectedUser] = useState<RechargeUserOption | null>(null);
-  const [userDropdownOpen, setUserDropdownOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
 
-  const userInputRef = useRef<HTMLInputElement | null>(null);
   const amountInputRef = useRef<HTMLInputElement | null>(null);
+  /** 共享 UserSelect 外层容器：打开对话框后把焦点交给它的触发按钮（combobox，A2.11 第 1 条） */
+  const userSelectAnchorRef = useRef<HTMLDivElement | null>(null);
+  /** 查过的用户按 id 记下：「当前余额」要从这里取（共享 UserSelect 的缓存不对外暴露，A2.11 组件拆解） */
+  const userCacheRef = useRef(new Map<number, RechargeUserOption>());
 
   const form = useForm<QuickRechargeFormInput, unknown, QuickRechargeFormData>({
     resolver: zodResolver(quickRechargeFormSchema),
@@ -48,7 +51,6 @@ export function QuickRechargeDialog({ open, onOpenChange, onSubmit, returnFocusR
 
   const resetAll = () => {
     setSelectedUser(null);
-    setUserDropdownOpen(false);
     setDiscardOpen(false);
     form.reset(EMPTY_VALUES);
   };
@@ -71,15 +73,30 @@ export function QuickRechargeDialog({ open, onOpenChange, onSubmit, returnFocusR
     onOpenChange(true);
   };
 
-  const handleSelectUser = (user: RechargeUserOption | null) => {
-    if (!user) {
+  /** onSearch 包装：返回给下拉之前把结果按 id 记进缓存 */
+  const handleSearch = useCallback(async (keyword: string, signal: AbortSignal) => {
+    const items = await searchUsers(keyword, signal);
+    for (const item of items) userCacheRef.current.set(item.id, item);
+    return items;
+  }, []);
+
+  /** onLookup 包装：同样记缓存（回显已选用户的场景，A2.11 数据来源表） */
+  const handleLookup = useCallback(async (id: number, signal: AbortSignal) => {
+    const found = await lookupUser(id, signal);
+    if (found) userCacheRef.current.set(found.id, found);
+    return found;
+  }, []);
+
+  const handleUserChange = (id: number | null) => {
+    if (id === null) {
       setSelectedUser(null);
       form.reset(EMPTY_VALUES);
-      window.setTimeout(() => userInputRef.current?.focus(), 0);
       return;
     }
+    const user = userCacheRef.current.get(id) ?? null;
     setSelectedUser(user);
-    form.setValue('userId', user.id, { shouldValidate: true });
+    form.setValue('userId', id, { shouldValidate: true });
+    // 选中后焦点落到金额框（A2.11 第 6 条）
     window.setTimeout(() => amountInputRef.current?.focus(), 0);
   };
 
@@ -116,7 +133,7 @@ export function QuickRechargeDialog({ open, onOpenChange, onSubmit, returnFocusR
           showCloseButton={false}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
-            userInputRef.current?.focus();
+            userSelectAnchorRef.current?.querySelector('button')?.focus();
           }}
           onCloseAutoFocus={(event) => {
             if (returnFocusRef?.current) {
@@ -129,14 +146,7 @@ export function QuickRechargeDialog({ open, onOpenChange, onSubmit, returnFocusR
             if (submitting) event.preventDefault();
           }}
           onEscapeKeyDown={(event) => {
-            if (submitting) {
-              event.preventDefault();
-              return;
-            }
-            if (userDropdownOpen) {
-              event.preventDefault();
-              setUserDropdownOpen(false);
-            }
+            if (submitting) event.preventDefault();
           }}
           className="max-sm:inset-0 max-sm:top-0 max-sm:left-0 max-sm:h-dvh max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:overflow-y-auto max-sm:rounded-none sm:max-w-[480px]"
         >
@@ -151,15 +161,16 @@ export function QuickRechargeDialog({ open, onOpenChange, onSubmit, returnFocusR
           </button>
           <QuickRechargeForm
             form={form}
-            selectedUser={selectedUser}
-            userDropdownOpen={userDropdownOpen}
+            selectedUserId={selectedUser?.id ?? null}
+            selectedUserCredits={selectedUser?.credits ?? null}
             submitting={submitting}
             inputsDisabled={inputsDisabled}
             submitDisabled={submitDisabled}
-            userInputRef={userInputRef}
             amountInputRef={amountInputRef}
-            onSelectUser={handleSelectUser}
-            onUserDropdownOpenChange={setUserDropdownOpen}
+            userSelectAnchorRef={userSelectAnchorRef}
+            onSearch={handleSearch}
+            onLookup={handleLookup}
+            onUserChange={handleUserChange}
             onPresetClick={handlePresetClick}
             onCancel={requestClose}
             onSubmit={handleFormSubmit}

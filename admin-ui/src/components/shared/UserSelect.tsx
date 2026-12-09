@@ -170,6 +170,10 @@ export function UserSelect({
     if (item.disabledReason) return;
     setCache((prev) => ({ ...prev, [item.id]: item }));
     onChange(item.id);
+    // 选中后立刻把焦点放回触发按钮（B0/C0：下拉收起、焦点回到触发按钮），并跳过关闭动画后
+    // Radix 的回焦——调用方要在 onChange 之后把焦点挪到自己的字段（充值对话框的金额框），不能被抢回去
+    skipReturnFocusRef.current = true;
+    triggerRef.current?.focus();
     setOpen(false);
   };
 

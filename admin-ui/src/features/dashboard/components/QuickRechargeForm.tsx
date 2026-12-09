@@ -1,29 +1,31 @@
 import { Coins, LoaderCircle } from 'lucide-react';
 import type { RefObject } from 'react';
 import type { UseFormReturn } from 'react-hook-form';
+import { UserSelect, type UserOption } from '@/components/shared/UserSelect';
 import { Button } from '@/components/ui/button';
 import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { formatNumber } from '@/lib/format';
-import { searchUsers } from '../api';
 import { RECHARGE_PRESETS } from '../constants';
 import type { QuickRechargeFormData, QuickRechargeFormInput } from '../schemas';
-import type { RechargeUserOption } from '../types';
-import { RechargeUserSelect } from './RechargeUserSelect';
 
 export type QuickRechargeFormProps = {
   form: UseFormReturn<QuickRechargeFormInput, unknown, QuickRechargeFormData>;
-  selectedUser: RechargeUserOption | null;
-  userDropdownOpen: boolean;
+  selectedUserId: number | null;
+  /** 选中用户的余额（从 onSearch / onLookup 的返回里按 id 记下，A2.11 第 6 条） */
+  selectedUserCredits: number | null;
   submitting: boolean;
   inputsDisabled: boolean;
   submitDisabled: boolean;
-  userInputRef: RefObject<HTMLInputElement | null>;
   amountInputRef: RefObject<HTMLInputElement | null>;
-  onSelectUser: (user: RechargeUserOption | null) => void;
-  onUserDropdownOpenChange: (open: boolean) => void;
+  userSelectAnchorRef: RefObject<HTMLDivElement | null>;
+  /** 搜用户（本域 api.ts 的 searchUsers，结果记进缓存给「当前余额」用） */
+  onSearch: (keyword: string, signal: AbortSignal) => Promise<UserOption[]>;
+  /** 按 id 回显（本域 api.ts 的 lookupUser） */
+  onLookup: (id: number, signal: AbortSignal) => Promise<UserOption | null>;
+  onUserChange: (id: number | null) => void;
   onPresetClick: (preset: number) => void;
   onCancel: () => void;
   onSubmit: (values: QuickRechargeFormData) => Promise<void>;
@@ -31,15 +33,16 @@ export type QuickRechargeFormProps = {
 
 export function QuickRechargeForm({
   form,
-  selectedUser,
-  userDropdownOpen,
+  selectedUserId,
+  selectedUserCredits,
   submitting,
   inputsDisabled,
   submitDisabled,
-  userInputRef,
   amountInputRef,
-  onSelectUser,
-  onUserDropdownOpenChange,
+  userSelectAnchorRef,
+  onSearch,
+  onLookup,
+  onUserChange,
   onPresetClick,
   onCancel,
   onSubmit,
@@ -61,20 +64,22 @@ export function QuickRechargeForm({
                 用户 <span className="text-destructive">*</span>
               </FormLabel>
               <FormControl>
-                <RechargeUserSelect
-                  value={selectedUser}
-                  onSelect={onSelectUser}
-                  onSearch={searchUsers}
-                  dropdownOpen={userDropdownOpen}
-                  onDropdownOpenChange={onUserDropdownOpenChange}
-                  disabled={submitting}
-                  testId="quick-recharge-user"
-                  inputRef={userInputRef}
-                />
+                {/* 共享 UserSelect（A2.11）：打开对话框后聚焦它的触发按钮（combobox） */}
+                <div ref={userSelectAnchorRef}>
+                  <UserSelect
+                    value={selectedUserId}
+                    onChange={onUserChange}
+                    onSearch={onSearch}
+                    onLookup={onLookup}
+                    disabled={submitting}
+                    testId="quick-recharge-user"
+                    placeholder="输入用户名或邮箱搜索"
+                  />
+                </div>
               </FormControl>
-              {selectedUser ? (
+              {selectedUserId !== null && selectedUserCredits !== null ? (
                 <p data-testid="quick-recharge-selected" className="text-xs text-muted-foreground">
-                  {`当前余额 ${formatNumber(selectedUser.credits)} 积分`}
+                  {`当前余额 ${formatNumber(selectedUserCredits)} 积分`}
                 </p>
               ) : null}
               <FormMessage />

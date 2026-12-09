@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { toApiError } from '@/api/errors';
 import { useCurrentUser, useRuntimeConfig } from '@/api/queries';
@@ -63,7 +63,6 @@ export default function PlaygroundPage() {
   const params = playgroundParamsSchema.parse(Object.fromEntries(searchParams));
   const endpoint = resolvePlaygroundEndpoint(params.ep);
   const sessionCreate = resolvePlaygroundEndpoint('session-create');
-  const navigate = useNavigate();
 
   const config = useRuntimeConfig();
   const myKey = useMyApiKey();
@@ -296,7 +295,6 @@ export default function PlaygroundPage() {
               hasLiveSession={hasLiveSession}
               onOpenBrowser={handleOpenBrowser}
               createUser={(payload) => createUser.mutateAsync(payload)}
-              onViewUser={(userId) => navigate(`/users?user=${userId}`)}
               resolveSessionKey={resolveSessionKey}
               startSession={startQuickSession}
               browserButtonRef={quickBrowserRef}

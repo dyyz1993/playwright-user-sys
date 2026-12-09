@@ -17,7 +17,6 @@ import type {
   PlaygroundRequestInput,
   PlaygroundRequestSpec,
   PlaygroundResponse,
-  QuickCreateUserPayload,
   TestConnectionTarget,
 } from './types';
 
@@ -473,24 +472,4 @@ export function getConnectionAddress(body: unknown): string | null {
   if (typeof directUrl === 'string' && directUrl) return directUrl;
   const browserWSEndpoint = data?.browserWSEndpoint;
   return typeof browserWSEndpoint === 'string' && browserWSEndpoint ? browserWSEndpoint : null;
-}
-
-// ---------- 快速创建用户 ----------
-
-/** 快速创建用户的请求体：邮箱去空格后为空时不带 email（后端对空字符串会报 400）；密码原样保留 */
-export function buildCreateUserBody(values: {
-  username: string;
-  password: string;
-  email: string;
-  role: 'admin' | 'user';
-  credits: number;
-}): QuickCreateUserPayload {
-  const email = values.email.trim();
-  const body: QuickCreateUserPayload = {
-    username: values.username.trim(),
-    password: values.password,
-    role: values.role,
-    credits: values.credits,
-  };
-  return email ? { ...body, email } : body;
 }

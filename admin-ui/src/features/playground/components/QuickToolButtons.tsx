@@ -8,11 +8,12 @@ import { lookupUser, searchUsers } from '../api';
 import type { CreatedPlaygroundUser } from '../api';
 import { NO_API_KEY_HINT } from '../constants';
 import { playgroundParamsSchema } from '../schemas';
-import type { LiveIdentity, QuickCreateUserPayload, SessionIdentity } from '../types';
+import type { QuickCreateUserPayload } from '@/components/shared/QuickCreateUserDialog';
+import type { LiveIdentity, SessionIdentity } from '../types';
 import { isPlaygroundPath } from '../utils';
 import { HintButton } from './HintButton';
 import { QuickCreateSessionDialog } from './QuickCreateSessionDialog';
-import { QuickCreateUserDialog } from './QuickCreateUserDialog';
+import { QuickCreateUserDialog } from '@/components/shared/QuickCreateUserDialog';
 
 export type QuickToolButtonsProps = {
   hasApiKey: boolean;
@@ -27,8 +28,6 @@ export type QuickToolButtonsProps = {
   onOpenBrowser: () => void;
   /** 快速创建用户的请求：本域 api.ts 的 mutation 经属性注入 */
   createUser: (payload: QuickCreateUserPayload) => Promise<CreatedPlaygroundUser>;
-  /** 创建成功后结果态点「查看用户」 */
-  onViewUser: (userId: number) => void;
   /**
    * 快速创建会话的第一步：替别的用户建时页面先取这一个用户的 Key。
    * 失败时页面弹 Toast 并返回 null，对话框留在原地。
@@ -58,7 +57,6 @@ export function QuickToolButtons({
   managerUserName,
   onOpenBrowser,
   createUser,
-  onViewUser,
   resolveSessionKey,
   startSession,
   browserButtonRef,
@@ -189,13 +187,7 @@ export function QuickToolButtons({
         </div>
       </CardContent>
 
-      <QuickCreateUserDialog
-        open={userDialogOpen}
-        onOpenChange={setUserDialogOpen}
-        onSubmit={createUser}
-        onViewUser={onViewUser}
-        returnFocusRef={userButtonRef}
-      />
+      <QuickCreateUserDialog open={userDialogOpen} onOpenChange={setUserDialogOpen} onSubmit={createUser} />
       <QuickCreateSessionDialog
         open={sessionDialogOpen}
         onOpenChange={setSessionDialogOpen}

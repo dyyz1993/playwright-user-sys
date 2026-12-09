@@ -105,15 +105,6 @@ export type SessionIdentity = 'me' | number;
 /** 实时画面面板里那个会话的身份：创建动作带过来的上下文，不从响应里读 */
 export type LiveIdentity = { kind: 'me' } | { kind: 'user'; id: number; username: string };
 
-/** 快速创建用户的请求体（请求由对话框的使用者发） */
-export type QuickCreateUserPayload = {
-  username: string;
-  password: string;
-  role: 'admin' | 'user';
-  email?: string;
-  credits: number;
-};
-
 /** 「测试连接」里的一项 */
 export type TestConnectionTarget = {
   id: string;

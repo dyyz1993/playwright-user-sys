@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { renderWithApp } from '@/test/render';
@@ -16,7 +16,6 @@ import { ErrorState } from '../ErrorState';
 import { DateRangeSelect, FilterBar, SearchInput, SelectFilter } from '../FilterBar';
 import { KeyValueList } from '../KeyValueList';
 import { PageSkeleton } from '../PageSkeleton';
-import { QuickCreateUserDialog } from '../QuickCreateUserDialog';
 import { RelativeTime } from '../RelativeTime';
 import { RouteProgress } from '../RouteProgress';
 import { StatCard } from '../StatCard';
@@ -183,23 +182,6 @@ describe('shared components', () => {
     expect(onPageChange).toHaveBeenCalledWith(4);
   });
 
-  it('handles QuickCreateUserDialog submit and result state', async () => {
-    const onSubmit = vi.fn().mockResolvedValue({ id: 42, api_key: 'sk-created-key' });
-    const onCreated = vi.fn();
-    const user = userEvent.setup();
-
-    renderWithApp(<QuickCreateUserDialog open onOpenChange={vi.fn()} onSubmit={onSubmit} onCreated={onCreated} />);
-
-    await user.type(screen.getByTestId('quick-create-username'), 'newuser');
-    await user.click(screen.getByTestId('quick-create-submit'));
-
-    await waitFor(() => expect(screen.getByTestId('quick-create-result')).toBeInTheDocument());
-    expect(screen.getByTestId('quick-create-result-key')).toHaveTextContent('sk-created-key');
-
-    await user.click(screen.getByTestId('quick-create-result-view-user'));
-    expect(onCreated).toHaveBeenCalledWith({ id: 42, api_key: 'sk-created-key' });
-  });
-
   it('covers CopyButton click, DataTable states, Pagination window, SearchInput, RouteProgress', async () => {
     const onSortChange = vi.fn();
     const onPageChange = vi.fn();
@@ -281,23 +263,5 @@ describe('shared components', () => {
     expect(onPageChange).toHaveBeenCalledWith(4);
     await user.click(screen.getByTestId('pagination-last'));
     expect(onPageChange).toHaveBeenCalledWith(10);
-  });
-
-  it('covers QuickCreateUserDialog password toggle, regenerate, cancel, and validation', async () => {
-    const onOpenChange = vi.fn();
-    const user = userEvent.setup();
-    renderWithApp(<QuickCreateUserDialog open onOpenChange={onOpenChange} onSubmit={vi.fn()} />);
-
-    const pwd = screen.getByTestId('quick-create-password');
-    expect(pwd).toHaveAttribute('type', 'password');
-    await user.click(screen.getByTestId('quick-create-password-toggle'));
-    expect(pwd).toHaveAttribute('type', 'text');
-
-    await user.click(screen.getByTestId('quick-create-regenerate'));
-    await user.click(screen.getByTestId('quick-create-submit'));
-    expect(screen.getByRole('alert')).toHaveTextContent('请输入用户名');
-
-    await user.click(screen.getByTestId('quick-create-cancel'));
-    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });

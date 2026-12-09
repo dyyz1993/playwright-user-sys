@@ -30,6 +30,8 @@ export type StorageCleanupDialogProps = {
   users: StorageCleanupTarget[];
   initialType: StorageCleanupType;
   onConfirmed: (result: CleanupResult, selectedCount: number) => void;
+  /** 关闭后把焦点还给它（例如触发行内清理的那一行的「清理」按钮，AC-storage-22）；取到的元素还连在页面上才聚焦 */
+  getReturnFocus?: () => HTMLElement | null;
 };
 
 export function StorageCleanupDialog({
@@ -38,9 +40,12 @@ export function StorageCleanupDialog({
   users,
   initialType,
   onConfirmed,
+  getReturnFocus,
 }: StorageCleanupDialogProps) {
   const [cleanupType, setCleanupType] = useState<StorageCleanupType>(initialType);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const getReturnFocusRef = useRef(getReturnFocus);
+  getReturnFocusRef.current = getReturnFocus;
   const cleanupMutation = useCleanupStorageMutation();
 
   useEffect(() => {
@@ -83,6 +88,13 @@ export function StorageCleanupDialog({
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           cancelRef.current?.focus();
+        }}
+        onCloseAutoFocus={(event) => {
+          // 底座在关闭时只聚焦 DialogTrigger，这里是受控打开、没有 Trigger：不拦下的话焦点会丢到 body
+          // （AC-storage-22：关闭后焦点回到触发行的「清理」按钮）。走到这里时退出动画已放完、对话框已卸载
+          event.preventDefault();
+          const target = getReturnFocusRef.current?.();
+          if (target?.isConnected) target.focus({ preventScroll: true });
         }}
         onEscapeKeyDown={(event) => {
           if (cleanupMutation.isPending) event.preventDefault();

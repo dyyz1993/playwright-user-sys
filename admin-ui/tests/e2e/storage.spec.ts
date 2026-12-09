@@ -30,7 +30,7 @@ function countRequests(page: Page, apiPath: string): { count: () => number; stop
 }
 
 TEST.describe('存储管理（storage）', () => {
-  TEST('真实存储概览卡与用户存储表、搜索排序、清理确认框', async ({ adminPage, consoleBaseURL, seeded }, testInfo) => {
+  TEST('真实存储概览卡与用户存储表、搜索排序、清理确认框', async ({ adminPage, consoleBaseURL, seeded }) => {
     await adminPage.goto(consoleUrl(consoleBaseURL, '/storage'));
     await expect(adminPage.getByTestId('storage-table')).toBeVisible();
 
@@ -67,16 +67,13 @@ TEST.describe('存储管理（storage）', () => {
     //    都能关闭，期间不发 cleanup 请求、列表不刷新，关闭后焦点回到这一行的「清理」按钮
     const row = visibleRow(adminPage, user.id);
     // 宽屏「清理」直接在行里；表格较窄时收在这一行的「更多」弹层里。两种形态里能点到的那个都算
-    let openedViaMore = false;
     const rowCleanupButton = row
       .locator('[data-testid="storage-row-cleanup"], [aria-label^="更多："]')
       .locator('visible=true')
       .first();
     const openRowCleanup = async () => {
-      openedViaMore = false;
       const label = await rowCleanupButton.getAttribute('aria-label');
       if (label?.startsWith('更多：')) {
-        openedViaMore = true;
         await rowCleanupButton.click();
         await adminPage.locator('[data-testid="storage-row-cleanup"] >> visible=true').first().click();
       } else {
@@ -85,22 +82,9 @@ TEST.describe('存储管理（storage）', () => {
       await expect(cleanupDialog).toBeVisible();
       await expect(cleanupDialog.getByRole('button', { name: '取消' })).toBeFocused();
     };
-    /** 关闭后回焦断言：宽屏回到行内「清理」按钮；窄视口见下面的已知缺陷说明 */
+    /** 关闭后回焦断言：宽屏回到行内「清理」按钮，窄视口回到「更多」触发按钮（AC-storage-22） */
     const expectFocusBackOnRow = async () => {
-      if (!openedViaMore) {
-        await expect(rowCleanupButton).toBeFocused();
-        return;
-      }
-      // 已知缺陷（已报告主控，等 src 修复后这里要改回 rowCleanupButton 的回焦断言）：
-      // 「更多」弹层里的清理按钮先被卸载（StorageRowMore 先 setOpen(false) 再回调打开对话框），
-      // 它成了 onCloseAutoFocus 记下的回焦目标；关闭时 isConnected 已是 false，焦点丢到 body。
-      testInfo.annotations.push({
-        type: 'issue',
-        description: 'AC-storage-22 窄视口：从「更多」打开清理对话框，关闭后焦点丢到 body（回焦目标已卸载）',
-      });
-      await expect
-        .poll(() => adminPage.evaluate(() => document.activeElement?.tagName ?? 'null'), { timeout: 3_000 })
-        .toBe('BODY');
+      await expect(rowCleanupButton).toBeFocused();
     };
 
     const cleanupRequests = countRequests(adminPage, STORAGE_CLEANUP);

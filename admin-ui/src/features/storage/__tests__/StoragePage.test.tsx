@@ -451,6 +451,39 @@ describe('StoragePage', () => {
     await waitFor(() => expect(batchButton).toHaveFocus());
   });
 
+  it('从「更多」弹层打开清理对话框，取消与 Esc 关闭后焦点都回到「更多」触发按钮（AC-storage-22）', async () => {
+    const user = userEvent.setup();
+    renderStoragePage('/storage');
+
+    const moreButton = screen.getByRole('button', { name: '更多：carol' });
+    const openViaMore = async () => {
+      await user.click(moreButton);
+      // 弹层里的清理按钮和行内清理按钮同名，取弹层里的那个
+      const popoverCleanup = screen
+        .getAllByTestId('storage-row-cleanup')
+        .find((btn) => btn.closest('[data-slot="popover-content"]') !== null);
+      if (!popoverCleanup) throw new Error('expected popover cleanup button');
+      await user.click(popoverCleanup);
+      const dialog = screen.getByTestId('storage-cleanup-dialog');
+      expect(dialog).toHaveTextContent('清理用户 carol 的存储？');
+      await waitFor(() => expect(within(dialog).getByRole('button', { name: '取消' })).toHaveFocus());
+      return dialog;
+    };
+
+    // 取消按钮关闭：弹层保持关闭，焦点回到「更多」触发按钮而不是已卸载的弹层清理按钮
+    const dialog = await openViaMore();
+    await user.click(within(dialog).getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(screen.queryByTestId('storage-cleanup-dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(moreButton).toHaveFocus());
+
+    // Esc 关闭：同样回焦
+    const dialogAgain = await openViaMore();
+    expect(within(dialogAgain).getByRole('button', { name: '取消' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByTestId('storage-cleanup-dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(moreButton).toHaveFocus());
+  });
+
   it('清理失败时弹错 Toast 且确认对话框保持打开', async () => {
     const user = userEvent.setup();
     cleanupMutateAsync.mockRejectedValue(new ApiError(400, '请提供要清理的用户 ID 列表'));

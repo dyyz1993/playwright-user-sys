@@ -129,8 +129,15 @@ export default function StoragePage() {
   );
 
   const handleOpenRowCleanup = useCallback(
-    (user: StorageUserItem) => {
-      rememberCleanupReturnFocus();
+    (user: StorageUserItem, returnFocus?: HTMLElement | null) => {
+      // 从「更多」弹层打开时弹层里的清理按钮会随弹层卸载，不能拿 document.activeElement 当回焦目标；
+      // StorageRowMore 显式传入仍在页面上的「更多」触发按钮，传不了（宽屏行内按钮）才退回 activeElement
+      const explicitTarget = returnFocus instanceof HTMLElement && returnFocus.isConnected ? returnFocus : null;
+      if (explicitTarget) {
+        cleanupReturnFocusRef.current = explicitTarget;
+      } else {
+        rememberCleanupReturnFocus();
+      }
       setCleanupDialog({
         open: true,
         users: [{ userId: user.userId, username: user.username }],

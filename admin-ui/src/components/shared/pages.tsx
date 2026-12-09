@@ -46,9 +46,9 @@ export function ForbiddenPage() {
   return (
     <div
       data-testid="forbidden-page"
-      className="mx-auto flex min-h-[60vh] max-w-[480px] flex-col items-center justify-center px-4 text-center"
+      className="mx-auto flex min-h-full max-w-[480px] flex-col items-center justify-center px-4 text-center"
     >
-      <ShieldBan aria-hidden className="mb-4 h-12 w-12 text-destructive" />
+      <ShieldBan aria-hidden className="mb-4 h-12 w-12 text-muted-foreground" />
       <h1 className="text-xl font-semibold text-foreground">没有权限</h1>
       <p className="mt-2 text-sm text-muted-foreground">当前账号没有权限访问此页面</p>
       <p className="mt-1 text-sm text-muted-foreground">如需访问这个页面，请联系其他管理员为你开通权限</p>
@@ -92,7 +92,7 @@ export function NotFoundPage() {
   return (
     <div
       data-testid="not-found-page"
-      className="mx-auto flex min-h-[60vh] max-w-[480px] flex-col items-center justify-center px-4 text-center"
+      className="mx-auto flex min-h-full max-w-[480px] flex-col items-center justify-center px-4 text-center"
     >
       <SearchX aria-hidden className="mb-4 h-12 w-12 text-muted-foreground" />
       <h1 className="text-xl font-semibold text-foreground">页面不存在</h1>

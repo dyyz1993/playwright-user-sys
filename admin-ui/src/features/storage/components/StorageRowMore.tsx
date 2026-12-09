@@ -1,5 +1,5 @@
 import { EllipsisVertical, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { StatusBadge } from '@/components/shared/StatusBadge';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -8,16 +8,25 @@ import type { StorageUserItem } from '../types';
 
 export type StorageRowMoreProps = {
   user: StorageUserItem;
-  onCleanup: (user: StorageUserItem) => void;
+  /** trigger 是「更多」触发按钮：它不会随弹层卸载，交给页面记为对话框关闭后的回焦目标（AC-storage-22） */
+  onCleanup: (user: StorageUserItem, trigger?: HTMLElement | null) => void;
 };
 
 export function StorageRowMore({ user, onCleanup }: StorageRowMoreProps) {
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" size="icon" className="h-8 w-8" aria-label={`更多：${user.username}`}>
+        <Button
+          ref={triggerRef}
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="h-8 w-8"
+          aria-label={`更多：${user.username}`}
+        >
           <EllipsisVertical aria-hidden className="h-4 w-4" />
         </Button>
       </PopoverTrigger>
@@ -50,7 +59,7 @@ export function StorageRowMore({ user, onCleanup }: StorageRowMoreProps) {
             data-testid="storage-row-cleanup"
             onClick={() => {
               setOpen(false);
-              onCleanup(user);
+              onCleanup(user, triggerRef.current);
             }}
           >
             <Trash2 aria-hidden className="h-3.5 w-3.5" />

@@ -159,9 +159,9 @@ describe('UsersPage', () => {
 
     const checkboxes = screen.getAllByRole('checkbox', { name: '选择此行' });
     await user.click(checkboxes[0]);
-    expect(screen.getByTestId('batch-action-bar')).toHaveTextContent('已选 1 项');
+    expect(screen.getByTestId('batch-action-bar')).toHaveTextContent('已选 1 个用户');
     await user.click(checkboxes[1]);
-    expect(screen.getByTestId('batch-action-bar')).toHaveTextContent('已选 2 项');
+    expect(screen.getByTestId('batch-action-bar')).toHaveTextContent('已选 2 个用户');
 
     await user.click(screen.getByTestId('users-batch-recharge'));
     await user.click(screen.getByTestId('batch-recharge-preset-100'));

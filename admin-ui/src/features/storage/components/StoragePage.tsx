@@ -212,7 +212,7 @@ export default function StoragePage() {
         </p>
       </div>
 
-      <BatchActionBar selectedCount={visibleSelectedIds.length} onClear={() => setSelectedIds([])}>
+      <BatchActionBar selectedCount={visibleSelectedIds.length} onClear={() => setSelectedIds([])} unit="个用户">
         <Button
           type="button"
           variant="outline"

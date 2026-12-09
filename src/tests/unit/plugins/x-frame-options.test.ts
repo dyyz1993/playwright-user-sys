@@ -41,7 +41,7 @@ describe('X-Frame-Options：只对 /browser-viewer/* 与 /chrome-viewer/* 放宽
   // 其它路由一律保持 DENY：以后有人把放宽范围扩大，这里会红
   it.each([
     ['demo 页本身', '/demo', 200],
-    ['管理后台登录页', '/admin/login', 200],
+    ['管理后台前端路由（/admin/*，产物缺失时 404）', '/admin/', null],
     ['健康检查', '/health', null],
     ['系统指标接口', '/api/health/metrics', null],
     ['不存在的接口路径', '/api/health', 404],

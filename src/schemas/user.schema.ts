@@ -36,9 +36,10 @@ export const loginResponseSchema = successResponseSchema(
 );
 
 // 当前用户信息响应模式
+// api_key 不再随 /api/auth/me 下发（旧个人资料页已下线，新后台按需走 GET /api/users/me/api-key 和 GET /api/users/{id}）
 export const currentUserResponseSchema = successResponseSchema(
   z.object({
-    user: userDetailSchema.omit({ status: true }),
+    user: userDetailSchema.omit({ status: true, api_key: true }),
   })
 );
 

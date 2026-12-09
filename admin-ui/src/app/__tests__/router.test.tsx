@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { RouterProvider, createBrowserRouter, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { creditRoutes } from '@/features/credits';
@@ -73,5 +73,30 @@ describe('正式路由（createAppRouter）', () => {
     }
     // 十个域一条不少，路径各不相同
     expect(new Set(routePaths).size).toBe(10);
+  });
+});
+
+describe('旧 EJS 后台的书签兼容跳转（F-13）', () => {
+  function renderAt(path: string) {
+    window.history.pushState({}, '', path);
+    const router = createAppRouter('/');
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    );
+    return router;
+  }
+
+  it.each([
+    ['/users/123/edit', '/users', '?user=123'],
+    ['/users/9/edit', '/users', '?user=9'],
+    ['/sessions/550e8400-e29b-41d4-a716-446655440000', '/sessions', '?session=550e8400-e29b-41d4-a716-446655440000'],
+    ['/machines/machine-1', '/machines', '?machine=machine-1'],
+  ])('旧地址 %s 落到 %s%s（详情抽屉的查询参数）', async (from, toPath, toSearch) => {
+    const router = renderAt(from);
+    await waitFor(() => expect(router.state.location.pathname).toBe(toPath));
+    expect(router.state.location.search).toBe(toSearch);
   });
 });

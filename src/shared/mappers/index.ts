@@ -77,7 +77,7 @@ export function toCurrentUserResponse(user: User): CurrentUserDTO {
     role: user.role,
     credits: user.credits,
     webhook_url: user.webhook_url,
-    api_key: user.api_key,
+    // api_key 不再随 /api/auth/me 下发（F-13）；按需取回走 GET /api/users/me/api-key 与 GET /api/users/{id}
     created_at: toISO(user.created_at) || '',
   };
 }

@@ -3,7 +3,6 @@ import authRoutes from './auth.routes.js';
 import userRoutes from './user.routes.js';
 import sessionRoutes from './session.routes.js';
 import machineRoutes from './machine.routes.js';
-import adminRoutes from './admin.routes.js';
 import adminApiRoutes from './admin-api/index.js';
 import adminApiAuthRoutes from './admin-api-auth.routes.js';
 import adminMachineApiRoutes from './admin-machine-api.routes.js';
@@ -12,6 +11,7 @@ import adminUiPlugin from '../plugins/admin-ui.plugin.js';
 import fileRoutes from './file.routes.js';
 import demoRoutes from './demo.routes.js';
 import cdpRoutes from './cdp.routes.js';
+import adminViewerRedirectRoutes from './admin/auth.routes.js';
 import { createAuthenticate } from './admin-api/authenticate.js';
 
 export default async function routes(fastify: FastifyInstance) {
@@ -25,10 +25,38 @@ export default async function routes(fastify: FastifyInstance) {
   fastify.register(machineRoutes, { prefix: '/api/machines' });
   fastify.register(fileRoutes);
 
+  // 旧后台唯一幸存的路由：/viewer 跳转（POST /api/sessions 响应里的 viewerUrl 指向它）。
+  // 原来由 admin.routes.ts 无前缀注册，路径在根上；07 第 9 节：保留就单独注册。
+  fastify.register(adminViewerRedirectRoutes);
+
   // 注册管理后台路由
-  // 新后台前端静态产物：/console/*（产物缺失时只打告警不托管，本地开发走 Vite dev server）
+  // 新后台前端静态产物：/admin/*（产物缺失时只打告警不托管，本地开发走 Vite dev server）
   fastify.register(adminUiPlugin);
-  fastify.register(adminRoutes);
+  // 旧后台迁移期的 /console/* 前缀：308 永久重定向到 /admin/*，旧书签不失效（01 第 3.2 节）
+  fastify.route({
+    method: ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH'],
+    url: '/console/*',
+    schema: { hide: true },
+    handler: async (request, reply) => {
+      const suffix = (request.raw.url ?? '/console/').slice('/console/'.length);
+      return reply.redirect(`/admin/${suffix}`, 308);
+    },
+  });
+  // 裸 /console（不带斜杠）不落在通配路由里，单独补一条
+  fastify.route({
+    method: ['GET', 'HEAD'],
+    url: '/console',
+    schema: { hide: true },
+    handler: async (_request, reply) => reply.redirect('/admin/', 308),
+  });
+  // 同理补裸 /admin：SPA 目录路由只认带斜杠的 /admin/，不带斜杠手敲要能进后台。
+  // 必须写死在这里而不是 admin-ui 插件里按 basePath 推导：basePath 配回 /console/ 时会与上面的 /console 兼容跳转撞成重复路由。
+  fastify.route({
+    method: ['GET', 'HEAD'],
+    url: '/admin',
+    schema: { hide: true },
+    handler: async (_request, reply) => reply.redirect('/admin/', 308),
+  });
   fastify.register(adminApiRoutes);
   fastify.register(adminApiAuthRoutes);
   fastify.register(adminMachineApiRoutes);

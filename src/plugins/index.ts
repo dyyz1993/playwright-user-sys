@@ -6,21 +6,16 @@ import helmet from '@fastify/helmet';
 import multipart from '@fastify/multipart';
 import sensible from '@fastify/sensible';
 import gracefulShutdown from 'fastify-graceful-shutdown';
-import view from '@fastify/view';
 import staticFiles from '@fastify/static';
 import cookie from '@fastify/cookie';
-import session from '@fastify/session';
-import flash from '@fastify/flash';
 import formbody from '@fastify/formbody';
 import swagger from './swagger.plugin.js';
 import authPlugin from './auth.plugin.js';
 import errorHandlerPlugin from './error-handler.plugin.js';
 import contentTypeParserPlugin from './content-type-parser.plugin.js';
 import requestLoggerMiddleware from '../middlewares/request-logger.middleware.js';
-import ejs from 'ejs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { config } from '../config/index.js';
 import { getCorsOrigins, isHttpsEnabled } from '../config/env.js';
 import { getGlobalRateLimitMax } from '../config/rate-limit.js';
 import { logger } from '@shared/utils/logger.js';
@@ -174,31 +169,8 @@ export default fp(async function (fastify: FastifyInstance) {
   // 不设置 secret，因为 JWT token 本身已经签名了
   await fastify.register(cookie);
 
-  await fastify.register(session, {
-    cookieName: 'sessionId',
-    secret: config.jwt.secret,
-    cookie: {
-      secure: process.env.NODE_ENV === 'production',
-      httpOnly: true,
-      sameSite: 'lax' as const,
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-      path: '/',
-    },
-  } as unknown as Parameters<typeof session>[1]);
-
-  // 注册 Flash 插件
-  await fastify.register(flash);
-
-  // 注册视图引擎
-  await fastify.register(view, {
-    engine: {
-      ejs: ejs,
-    },
-    root: path.join(rootDir, 'src/views'),
-    viewExt: 'ejs',
-    layout: 'layouts/main',
-    includeViewExtension: true,
-  });
+  // 旧后台的视图引擎（@fastify/view + ejs 布局）与会话/Flash 插件已随旧 EJS 页面一起删除（F-13）：
+  // 管理后台是 admin-ui 静态产物（admin-ui.plugin.ts），登录登出走 /api/auth/session。
 
   // 注册静态文件插件
   await fastify.register(staticFiles, {

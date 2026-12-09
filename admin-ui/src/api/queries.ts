@@ -4,8 +4,8 @@ import { toApiError } from './errors';
 import type { paths } from './schema';
 
 type MeUser = paths['/api/auth/me']['get']['responses'][200]['content']['application/json']['data']['user'];
-/** 并行运行期间 /api/auth/me 仍会下发 api_key（旧个人资料页要用）。这里从类型和运行时两头都把它去掉，免得被缓存或误用 */
-export type CurrentUser = Omit<MeUser, 'api_key'>;
+/** F-13 起 /api/auth/me 不再下发 api_key（旧个人资料页已下线）：类型直接用接口响应，运行时不再剥字段 */
+export type CurrentUser = MeUser;
 
 type RuntimeConfig = paths['/api/config']['get']['responses'][200]['content']['application/json']['data'];
 
@@ -18,9 +18,7 @@ export function useCurrentUser() {
         if (response.status === 401) return null;
         throw toApiError(response, error);
       }
-      const { api_key: _apiKey, ...user } = data.data.user;
-      void _apiKey;
-      return user satisfies CurrentUser;
+      return data.data.user satisfies CurrentUser;
     },
     staleTime: 5 * 60_000,
     retry: false,

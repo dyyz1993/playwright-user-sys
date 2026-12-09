@@ -156,7 +156,7 @@ docker compose -f docker-compose.prod.yml up -d
 | Machine WebSocket 代理 | 8082 | `PROXY_PORT` | 浏览器远程控制，每台递增 |
 | Machine 健康检查 | 9100 | `MACHINE_HEALTH_PORT` | HTTP 健康端点 |
 
-> **关于 PROXY_PORT**：Machine 端默认 8082（实际 WebSocket 代理端口）。Manager 端代码中有一个独立的 `PROXY_PORT` 默认 8081，仅用于 Manager 管理界面的 profile 页面展示，两者是不同服务的端口，非 bug。
+> **关于 PROXY_PORT**：Machine 端默认 8082（实际 WebSocket 代理端口）。Manager 端代码中有一个独立的 `PROXY_PORT` 默认 8081，仅用于管理后台（/admin/）机器详情页的端口展示，两者是不同服务的端口，非 bug。
 
 ---
 

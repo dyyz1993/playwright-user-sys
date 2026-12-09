@@ -37,5 +37,5 @@ features:
     details: 标准上传 + 分布式文件传输，支持大文件分片上传
   - icon: 🎮
     title: API Playground
-    details: 内置 Web UI，在线测试接口，实时查看请求响应
+    details: 内置 Web UI（/admin/），在线测试接口，实时查看请求响应
 ---

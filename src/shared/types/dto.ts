@@ -35,7 +35,7 @@ export interface UpdateUserDTO {
   webhook_url: string | null;
 }
 
-// Differs from schema: currentUserResponseSchema omits status from userDetail
+// Differs from schema: currentUserResponseSchema omits status and api_key from userDetail（F-13 起 api_key 不再随 /api/auth/me 下发）
 export interface CurrentUserDTO {
   id: number;
   username: string;
@@ -43,7 +43,6 @@ export interface CurrentUserDTO {
   role: string;
   credits: number;
   webhook_url: string | null;
-  api_key: string | null;
   created_at: string;
 }
 

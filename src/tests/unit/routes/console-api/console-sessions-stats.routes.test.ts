@@ -118,8 +118,10 @@ describe('console-api GET /api/admin/sessions/stats（聚合口径一致）', ()
     ]);
   });
 
-  it('子区间（从 06-02 起）：过滤后的统计同样逐项相等', async () => {
-    const stats = await fetchStats('?startDate=2025-06-02');
+  it('子区间（从 06-02 起、到 06-03 止）：过滤后的统计同样逐项相等', async () => {
+    // endDate 封顶：窗口不封顶时，单测共享库里任何现代日期的遗留会话（别的文件没清干净）
+    // 都会掉进 [06-02, ∞) 让 total 多 1；这里测的是子区间过滤，封顶后与库状态解耦。
+    const stats = await fetchStats('?startDate=2025-06-02&endDate=2025-06-03');
 
     expect(stats.total).toBe(4);
     expect(stats.active).toBe(1);

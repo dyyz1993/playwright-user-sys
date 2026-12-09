@@ -5,7 +5,7 @@ import { z } from 'zod';
  *
  * - RATE_LIMIT_MAX：全局限流上限（次/分钟/IP），默认 100（src/plugins/index.ts 注册 @fastify/rate-limit 时读取）
  * - RATE_LIMIT_LOGIN_MAX：登录接口的路由级限流上限（次/分钟/IP），默认 5
- *   （四个登录路由的 config.rateLimit.max：POST /login、POST /admin/login、POST /api/admin/login、POST /api/auth/session）
+ *   （三个登录路由的 config.rateLimit.max：POST /login、POST /api/admin/login、POST /api/auth/session；旧 POST /admin/login 已随旧后台删除）
  *
  * 环境变量在 src/config/env.ts 里登记成原始字符串：值不合法时不阻止启动，
  * 而是回落到默认值并打一条警告（带变量名和原始值）。端到端环境把两个变量都设成 10000。

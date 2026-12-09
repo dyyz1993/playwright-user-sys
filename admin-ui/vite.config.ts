@@ -3,8 +3,8 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
-// 迁移期是 /console/，切换后是 /admin/：由构建时的环境变量决定，代码里不写死
-const basePath = process.env.VITE_BASE_PATH ?? '/console/';
+// F-13 切换后是 /admin/：由构建时的环境变量决定，代码里不写死
+const basePath = process.env.VITE_BASE_PATH ?? '/admin/';
 // 本地开发时管理端的地址
 const apiTarget = process.env.VITE_API_TARGET ?? 'http://localhost:3000';
 

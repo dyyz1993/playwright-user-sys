@@ -119,13 +119,13 @@ export const envObjectSchema = z.object({
   RATE_LIMIT_LOGIN_MAX: unsetIfBlank(z.string().optional()),
   /**
    * 新后台前端（admin-ui 产物）的路由前缀：以 / 开头、以 / 结尾。
-   * 迁移期 /console/，切换后 /admin/（F-13 会改这个默认值）
+   * 切换（F-13）后默认 /admin/；旧前缀 /console/* 以 308 跳到 /admin/*（src/routes/index.ts）
    */
   ADMIN_UI_BASE_PATH: unsetIfBlank(
     z
       .string()
-      .regex(/^\/[^?#]*\/$/, 'ADMIN_UI_BASE_PATH 必须是形如 /console/ 的路径前缀')
-      .default('/console/')
+      .regex(/^\/[^?#]*\/$/, 'ADMIN_UI_BASE_PATH 必须是形如 /admin/ 的路径前缀')
+      .default('/admin/')
   ),
 
   // ============================================================

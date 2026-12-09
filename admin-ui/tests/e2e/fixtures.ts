@@ -28,7 +28,8 @@ type AdminE2EFixtures = {
 
 export const TEST = base.extend<AdminE2EFixtures>({
   consoleBaseURL: async ({ baseURL }, provide) => {
-    await provide(`${baseURL ?? 'http://localhost:3000'}/console`);
+    // F-13 切换后新后台在 /admin/；/console/* 由管理端 308 到 /admin/*
+    await provide(`${baseURL ?? 'http://localhost:3000'}/admin`);
   },
 
   adminPage: async ({ browser, baseURL }, provide) => {

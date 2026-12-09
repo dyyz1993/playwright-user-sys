@@ -13,7 +13,9 @@ on:
 jobs:
   e2e-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # 原有冒烟 + 验收约 5～8 分钟；管理台端到端 12 个 spec × 3 个视口在测试机上实测约 11 分钟，
+    # 托管 runner 更慢，给到 40 分钟
+    timeout-minutes: 40
 
     steps:
       - uses: actions/checkout@v7
@@ -100,6 +102,63 @@ jobs:
           ADMIN_PASSWORD=admin123 \
           TIMEOUT=120000 \
           npx tsx scripts/e2e-acceptance-test.ts
+
+      # ----------------------------------------------------------------------------------------------
+      # 管理台（/console/）端到端：真浏览器 + axe 可访问性 + 截图。设计见 07 第 8.3 节（任务包 B-08b）。
+      # 被测页面由上面 compose 里的管理端镜像托管（镜像构建时带上了前端产物），
+      # 造数走 ENABLE_E2E_TEST_ROUTES=true 才注册的 /api/admin/test/*。
+      # ----------------------------------------------------------------------------------------------
+
+      # 账号和密码不在工作流里写字面量：从 docker/docker-compose.e2e.yml 里管理端的环境变量取，
+      # 和真正起出来的环境同源。只回显用户名，密码不进日志。
+      - name: Resolve admin console E2E credentials
+        id: admin-e2e-creds
+        shell: bash
+        run: |
+          creds="$(docker compose -f docker/docker-compose.e2e.yml config --format json | python3 -c '
+          import json, sys
+          env = json.load(sys.stdin)["services"]["manager"]["environment"]
+          if isinstance(env, list):
+              env = dict(item.split("=", 1) for item in env if item and "=" in item)
+          print("username=%s" % env.get("ADMIN_USERNAME", ""))
+          print("password=%s" % env.get("ADMIN_PASSWORD", ""))
+          ')"
+          username="$(printf '%s\n' "$creds" | sed -n 's/^username=//p')"
+          password="$(printf '%s\n' "$creds" | sed -n 's/^password=//p')"
+          if [ -z "$username" ] || [ -z "$password" ]; then
+            echo "没能从 docker/docker-compose.e2e.yml 读到管理端的测试账号"
+            exit 1
+          fi
+          {
+            echo "ADMIN_E2E_USERNAME=$username"
+            echo "ADMIN_E2E_PASSWORD=$password"
+          } >> "$GITHUB_ENV"
+          echo "已取到管理端测试账号：$username"
+
+      # 根目录的 pnpm install 不覆盖 admin-ui（它是独立的 pnpm 包，有自己的 lockfile）
+      - name: Install admin-ui dependencies
+        if: success()
+        run: pnpm --dir admin-ui install --frozen-lockfile
+
+      - name: Run admin console E2E
+        if: success()
+        timeout-minutes: 25
+        env:
+          ADMIN_E2E_BASE_URL: http://localhost:3000
+        run: |
+          pnpm --dir admin-ui exec playwright install --with-deps chromium
+          pnpm --dir admin-ui run test:e2e
+
+      - name: Upload admin console E2E report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: admin-ui-playwright-report
+          path: |
+            admin-ui/playwright-report
+            admin-ui/test-results
+          retention-days: 7
+          if-no-files-found: ignore
 
       - name: Collect logs on failure
         if: failure()

@@ -34,7 +34,7 @@ export default async function routes(fastify: FastifyInstance) {
     schema: { hide: true },
     handler: async (request, reply) => {
       const suffix = (request.raw.url ?? '/console/').slice('/console/'.length);
-      return reply.redirect(308, `/admin/${suffix}`);
+      return reply.redirect(`/admin/${suffix}`, 308);
     },
   });
   // 裸 /console（不带斜杠）不落在通配路由里，单独补一条
@@ -42,7 +42,7 @@ export default async function routes(fastify: FastifyInstance) {
     method: ['GET', 'HEAD'],
     url: '/console',
     schema: { hide: true },
-    handler: async (_request, reply) => reply.redirect(308, '/admin/'),
+    handler: async (_request, reply) => reply.redirect('/admin/', 308),
   });
   fastify.register(adminApiRoutes);
   fastify.register(adminApiAuthRoutes);

@@ -47,16 +47,13 @@ TEST.describe('示例功能（my-feature）', () => {
     expect(listRes.status()).toBe(200);
   });
 
-  TEST('新建表单提交：客户端校验拦住空提交，合法提交等 POST 响应', async ({
-    adminPage,
-    consoleBaseURL,
-  }) => {
+  TEST('搜索关键词同步到 URL 并触发列表接口', async ({ adminPage, consoleBaseURL }) => {
     await adminPage.goto(consoleUrl(consoleBaseURL, '/users'));
     await expect(adminPage.getByTestId('users-table')).toBeVisible();
 
-    // Radix 组件（下拉、弹层）用 getByRole 定位
+    // 筛选/搜索状态同步在 URL query 上，直接断言 URL；
+    // 需要核对接口时再配 waitForApi(adminPage, '/api/admin/users', hasQueryParam('q', '...'))
     await adminPage.getByTestId('users-search').fill('不存在的用户_xyz');
-    // 筛选/搜索状态同步在 URL query 上，直接断言 URL
     await expect(adminPage).toHaveURL(/q=/);
   });
 

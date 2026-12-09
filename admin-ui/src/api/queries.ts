@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { client } from './client';
 import { toApiError } from './errors';
 import type { paths } from './schema';
@@ -41,15 +41,22 @@ export function useRuntimeConfig() {
 }
 
 export function useLogout() {
+  const queryClient = useQueryClient();
   return useMutation({
+    // mutationKey 供登录页的 useIsMutating 识别「登出还在进行中」（挡住自动弹回）
+    mutationKey: ['logout'],
     mutationFn: async () => {
       const { error, response } = await client.DELETE('/api/auth/session');
       if (error) throw toApiError(response, error);
       return null;
     },
-    // 注意：这里不能 queryClient.clear()。导航去 /login 走 React Router 的 transition，负载高时
-    // 迟迟不落地；缓存在登出响应一回来就清掉，会让还挂在受保护路由上的 RequireAuth 立刻观察到
-    // 未登录、抢先重定向到 /login?returnTo=…（AC-auth-21）。清缓存的时机由调用方定：侧栏在
-    // 路由离开受保护壳、守卫已卸载后清（AppSidebar 的卸载清理）
+    // 成功后清缓存是规格要求（06 §5.3.1：onSuccess 里 queryClient.clear()）；失败也按
+    // 已登出处理、一样清缓存（02 A1-登录 A1.4/A1.10），所以统一放在 onSettled。
+    // 竞态不在这里消除，而是靠调用方（AppSidebar.handleLogout）先用 flushSync 导航把
+    // 受保护壳和守卫同步卸载：清缓存发生时没有任何观察者挂在受保护页上，守卫与全局
+    // 401 处理都不会抢先把地址顶成 /login?returnTo=…（AC-auth-21）。
+    // 本 hook 的回调先于终态 dispatch 执行（v5 实现），clear 同步生效后观察者看到的
+    // 重组结果是「pending + 重新验证」，不会经过「还显示旧用户」的中间态
+    onSettled: () => queryClient.clear(),
   });
 }

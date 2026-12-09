@@ -1,4 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import { useIsMutating } from '@tanstack/react-query';
 import { CircleAlert, Eye, EyeOff, LoaderCircle, LockKeyhole, LogIn, MonitorPlay, User } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
@@ -18,7 +19,12 @@ import { homePathFor } from '../utils';
 
 export default function LoginPage() {
   const [searchParams] = useSearchParams();
-  const { data: user, isSuccess, isPending, isFetching } = useCurrentUser();
+  const { data: user, isSuccess, isPending } = useCurrentUser();
+  // 登出请求还在进行中时不自动跳转：flushSync 切过来（见 AppSidebar.handleLogout）的这一刻，
+  // 缓存里还是上一个已登录用户，要等登出的 onSettled 清掉缓存、重新验证拿到未登录后
+  // 再显示表单；否则会把人弹回受保护页，守卫重新验证拿到 401，抢在 /login 落地前
+  // 带上 returnTo 重定向（AC-auth-21）
+  const loggingOut = useIsMutating({ mutationKey: ['logout'] }) > 0;
   const login = useLogin();
   const [showPassword, setShowPassword] = useState(false);
 
@@ -31,10 +37,8 @@ export default function LoginPage() {
     document.title = '登录 · 管理后台';
   }, []);
 
-  // 自动跳转前必须等 current-user 的重新验证结束（isFetching）：登出后这里可能还读到
-  // 失效标记前的旧缓存，立刻弹回受保护页会让守卫重新拉取拿到 401，抢在 /login 落地前
-  // 带上 returnTo 重定向（AC-auth-21）
-  if (isSuccess && user && !isFetching) {
+  // 已登录访问时直接跳走（A1.6 第 3 条）；登出进行中除外
+  if (isSuccess && user && !loggingOut) {
     return <Navigate to={homePathFor(user, searchParams)} replace />;
   }
 

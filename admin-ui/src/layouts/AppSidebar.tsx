@@ -1,6 +1,5 @@
 import { ChevronsUpDown, LogOut, MonitorPlay, PanelLeftClose, PanelLeftOpen, UserRound } from 'lucide-react';
 import { useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import { NavLink, useMatch, useNavigate, useResolvedPath } from 'react-router-dom';
 import { useCurrentUser, useLogout } from '@/api/queries';
 import { NAV_ITEMS, type NavGroup, type NavItem } from '@/app/nav';
@@ -77,7 +76,6 @@ function SidebarContent({
   const { data: user } = useCurrentUser();
   const navigate = useNavigate();
   const logout = useLogout();
-  const queryClient = useQueryClient();
 
   const isAdmin = user?.role === 'admin';
   const visibleItems = NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin);
@@ -90,18 +88,16 @@ function SidebarContent({
 
   const handleLogout = () => {
     onNavigate?.();
-    // 把全部查询标记失效但「不自动重拉」（refetchType:'none'）：
-    // - 挂载中的观察者（包括还挂在受保护路由上的 RequireAuth）继续看到已有数据，不会
-    //   因重拉拿到 401 → null 而抢先重定向到 /login?returnTo=…（AC-auth-21；实测卸载
-    //   cleanup 里 clear() 也会在提交窗口内触发同样的竞态）
-    // - 登录页挂载时数据已 stale，会重新拉取拿到未登录，不会显示上一个账号
-    // - 再次登录后 login mutation 会再 invalidate(['auth'])，各页挂载即重拉，无陈旧数据
-    // 只失效 current-user：登录页挂载时会重新拉取（拿到未登录），不会复用上一个账号。
-    // refetchType:'none' 保证失效本身不触发重拉，守卫全程看到已有数据。其它查询的残留
-    // 缓存在会话真正失效后由 query-client.ts 的 401 onError 兜底清理并跳转
-    void queryClient.invalidateQueries({ queryKey: ['auth'], refetchType: 'none' });
-    void navigate('/login', { replace: true });
+    // 两条腿消除「退出后地址带上 returnTo」的竞态（AC-auth-21）：
+    // 1. 先 mutate 再导航：mutation 先置为 pending，flushSync 同步渲染登录页时
+    //    useIsMutating(['logout']) 的挡板已经生效，登录页不会因缓存里还是已登录而弹回
+    //    受保护页（弹回会让守卫重新验证拿到 401，抢在 /login 落地前带上 returnTo）。
+    // 2. flushSync 让这次路由切换同步提交（跳过 transition）：受保护壳和 RequireAuth
+    //    在这一刻就卸载。之后 useLogout 的 onSettled 里 queryClient.clear()（按规格保留）
+    //    发生时没有任何观察者挂在受保护页上，全局 401 处理也因为已在登录页不跳转。
+    // 清缓存的时点无论早晚都安全，这正是同步先行要保证的事
     logout.mutate();
+    void navigate('/login', { replace: true, flushSync: true });
   };
 
   return (

@@ -1,589 +1,195 @@
-# UI Testing Troubleshooting Guide
+# 管理台测试排障手册
 
-## Fixed Issues
+以 `admin-ui/tests/e2e/` 的真实踩坑为准。旧 EJS 后台时代的条目（ffmpeg 缺视频依赖、
+`playwright.ui.config.ts` 的 executablePath 等）已随 F-13 切换删除；环境里缺浏览器依赖
+一律先 `pnpm --dir admin-ui exec playwright install --with-deps chromium`。
 
-### Issue #0: ffmpeg 依赖缺失（视频录制功能）
+## Strict mode violation
 
-**Date:** 2025-12-30
+**现象：**
 
-**Symptoms:**
-```
-Error: browserContext.newPage: Executable doesn't exist at
-/Users/xxx/Library/Caches/ms-playwright/ffmpeg-1011/ffmpeg-mac
-
-╔═════════════════════════════════════════════════════════════════════════╗
-║ Looks like Playwright Test or Playwright was just installed or updated. ║
-║ Please run the following command to download new browsers:              ║
-║                                                                         ║
-║     npx playwright install                                              ║
-║                                                                         ║
-║ <3 Playwright Team                                                      ║
-╚═════════════════════════════════════════════════════════════════════════╝
-```
-
-**Root Cause:**
-ffmpeg 是 Playwright 用于视频录制功能的依赖，**仅用于测试失败时录制视频**。这不是业务逻辑验证所必需的。
-
-在 CI/CD 环境或某些系统上，`npx playwright install` 可能无法执行或不可行。
-
-**解决方案：禁用视频录制**
-
-由于 ffmpeg 仅用于测试失败时的调试视频，可以安全地禁用此功能：
-
-**方法 1：修改 playwright.config.ts**
-
-```typescript
-// playwright.ui.config.ts 或 playwright.config.ts
-import { defineConfig, devices } from '@playwright/test';
-
-export default defineConfig({
-  use: {
-    // 禁用视频录制
-    video: 'off',
-
-    // 或者仅在失败时保留（需要 ffmpeg）
-    // video: 'retain-on-failure',
-  },
-});
-```
-
-**方法 2：使用环境变量**
-
-```bash
-# 临时禁用视频录制
-VIDEO=off pnpm test:ui
-```
-
-**方法 3：在配置中完全禁用 trace**
-
-```typescript
-export default defineConfig({
-  use: {
-    video: 'off',
-    // 禁用 trace（trace 也需要 ffmpeg）
-    trace: 'off',
-  },
-});
-```
-
-**验证：**
-```bash
-# 禁用视频后测试应正常运行
-pnpm test:ui
-# 结果: 8 passed (无 ffmpeg 错误)
-```
-
-**注意事项：**
-- ❌ 禁用视频后，测试失败时将无法查看失败视频
-- ✅ 其他功能（截图、trace）仍然可用
-- ✅ 测试通过率不受影响
-- ✅ 测试执行速度可能更快
-
----
-
-### Issue #1: playwright.ui.config.ts Missing launchOptions
-
-**Date:** 2025-12-29
-
-**Symptoms:**
-```
-Error: browserType.launch: Executable doesn't exist at
-~/Library/Caches/ms-playwright/chromium_headless_shell-1200/...
-```
-
-**Root Cause:**
-`playwright.ui.config.ts` was missing the `launchOptions.executablePath` configuration to point to the local Chromium installation.
-
-**Configuration File:** `playwright.ui.config.ts`
-
-**Solution:**
-Add `launchOptions` to the chromium project configuration:
-
-```typescript
-// Before (incorrect)
-projects: [
-  {
-    name: 'chromium',
-    use: {
-      ...devices['Desktop Chrome'],
-      // Missing launchOptions!
-    },
-  },
-]
-
-// After (correct)
-projects: [
-  {
-    name: 'chromium',
-    use: {
-      ...devices['Desktop Chrome'],
-      channel: undefined,
-      launchOptions: {
-        executablePath: '/Applications/Chromium.app/Contents/MacOS/Chromium',
-      },
-    },
-  },
-]
-```
-
-**Verification:**
-```bash
-pnpm test:ui:storage --grep "UI-001"
-# Should pass: ✓ UI-001: 管理员登录 (4.0s)
-```
-
----
-
-### Issue #2: Strict Mode Violation in Locators
-
-**Date:** 2025-12-29
-
-**Symptoms:**
 ```
 Error: strict mode violation: locator('text=仪表盘') resolved to 3 elements
 ```
 
-**Root Cause:**
-Playwright's strict mode (enabled by default) requires locators to resolve to exactly one element. When using `text=` selectors, multiple matches may exist (e.g., sidebar, mobile sidebar, page title).
+**原因：** Playwright 默认要求 locator 恰好命中一个元素。管理台同一文案常在侧栏、移动抽屉、
+页面标题各出现一次；DataTable 更是同时渲染桌面 table 与移动 ul 两套行。
 
-**Test File:** `tests/ui/admin-storage-management.test.ts`
-
-**Lines Affected:** 340-344
-
-**Solution:**
-Use `.first()` to select the first matching element:
+**修复：**
 
 ```typescript
-// Before (incorrect)
-await expect(page.locator('text=仪表盘')).toBeVisible();
-await expect(page.locator('text=用户管理')).toBeVisible();
+// ✅ 首选唯一 testid（配置已设 testIdAttribute: 'data-testid'）
+await expect(adminPage.getByTestId('users-table')).toBeVisible();
 
-// After (correct)
-await expect(page.locator('text=仪表盘').first()).toBeVisible();
-await expect(page.locator('text=用户管理').first()).toBeVisible();
-```
+// ✅ 列表行用 fixtures 的 visibleRow：data-row-id + visible=true + .first()
+const row = visibleRow(adminPage, String(seeded.users.activePrimary.id));
+await expect(row).toBeVisible();
 
-**Alternative Solutions:**
-
-1. **Use more specific selectors:**
-```typescript
-// Select within sidebar only
-await expect(page.locator('#sidebar text=仪表盘').first()).toBeVisible();
-```
-
-2. **Use data-test attributes:**
-```typescript
-// HTML: <span data-test="sidebar-dashboard">仪表盘</span>
-await expect(page.locator('[data-test="sidebar-dashboard"]')).toBeVisible();
-```
-
-3. **Disable strict mode (not recommended):**
-```typescript
-// In playwright.config.ts
-use: {
-  strict: false, // Not recommended
-}
-```
-
-**Verification:**
-```bash
-pnpm test:ui:storage --grep "UI-001"
-# Should pass without strict mode violation errors
+// ✅ 缩小范围而不是无脑 .first()：先想清楚多出来的元素是谁
+await expect(adminPage.locator('nav[aria-label="主导航"]')).toContainText('用户管理');
 ```
 
 ---
 
-## Fix #3: Test Data Isolation and Stability
+## axe 误报：弹层未关完或颜色过渡半路
 
-**Date:** 2025-12-29
+**现象 A（aria-hidden-focus）：** 切完主题紧接着跑 axe，报 serious 级 `aria-hidden-focus`。
+**原因：** Radix 菜单有关闭退出动画，菜单还在时 Radix 给应用根节点加 `aria-hidden`，
+可聚焦元素被判定违规。测试机负载高时动画变慢，这个竞态真实撞到过。
 
-**Symptoms:**
-Tests were flaky and unreliable:
-- Dependent on existing database data
-- Different results on each run
-- No cleanup of test data
-- Used vague assertions like `> 0` or `true`
-
-**Root Cause:**
-Tests were reading/writing existing database data without proper isolation:
 ```typescript
-// Bad: Relying on existing data
-const users = await storagePage.getUserStorageList();
-expect(users.length).toBeGreaterThan(0);  // May pass or fail randomly
+// ✅ 等主题选项元素完全 detached（含退出动画）再继续；fixtures 的 applyTheme 已内置这段
+await page.getByTestId('theme-option-dark').click();
+await page.getByTestId('theme-option-dark').waitFor({ state: 'detached' });
 ```
 
-**Solution:**
-Implemented complete test data lifecycle management:
+**现象 B（color-contrast）：** 同一份代码本地全绿、CI 上 mobile project 的深色仪表盘偶发
+serious 级 color-contrast 违规。
+**原因：** 按钮/卡片带 `transition-all`（默认 150ms），切主题后立刻扫描，axe 读到的是过渡
+半路的插值色。
 
-1. **Data Preparation (beforeAll)**:
+**修复：** `expectNoAxeViolations` 已内置「等有限的 CSS 过渡/动画放完再扫」（无限循环的
+加载动画、骨架屏会被跳过，兜底 2 秒）。自己扫 axe 前也要做同样的等待；注意必须跳过
+`iterations === Infinity` 的动画，否则永远等不完。
+
+---
+
+## 造的在线机器/活跃会话被巡检改写
+
+**现象：** 断言「活跃会话数为 N」偶发失败；同一份代码在测试机上重跑又通过。
+**原因：** 后端点数巡检每 5 秒一轮，没有真实 gRPC 连接的机器上的 created/connected 会话
+被结算成 error（实测造数后 3.6～5.0 秒内必被结算）；机器巡检每 30 秒一轮，库里在线但无
+连接的机器被标离线。
+
+**修复：** 依赖在线机器 / 活跃会话的断言段放进 `guard.freshLive`（探针刻度对齐 + 90 秒
+重连窗口），不要直接用 `seeded` 里的机器/会话状态做强断言：
+
 ```typescript
-test.beforeAll(async () => {
-  const testTimestamp = Date.now();
-
-  // Create 5 specific test users
-  const testUsers = [
-    { username: `ui_test_normal_${testTimestamp}`, sessions: 10 * 1024 * 1024 },
-    { username: `ui_test_shared_${testTimestamp}`, sessions: 5 * 1024 * 1024, shared: 50 * 1024 * 1024 },
-    // ... more users
-  ];
-
-  for (const userData of testUsers) {
-    const userId = await db('users').insert({...});
-    createdUserIds.push(userId);
-  }
+await guard.freshLive(async (live) => {
+  await expect(adminPage.getByTestId('stat-active-sessions')).toContainText(...);
 });
 ```
 
-2. **Data Cleanup (afterAll)**:
-```typescript
-test.afterAll(async () => {
-  // Delete all created test users
-  for (const userId of createdUserIds) {
-    await db('users').where('id', userId).delete();
-    // Clean up file system
-    fs.rmSync(`data/user-data/${userId}`, { recursive: true });
-  }
-});
-```
-
-3. **Specific Numeric Assertions**:
-```typescript
-// Before (vague)
-expect(users.length).toBeGreaterThan(0);
-
-// After (specific)
-expect(users.length).toBeGreaterThanOrEqual(3);  // At least 3 users
-expect(storageSize).toBeGreaterThanOrEqual(10 * 1024 * 1024);  // >= 10 MB
-```
-
-**Verification:**
-```bash
-npx playwright test --config=playwright.ui.config.ts tests/ui/admin-storage-management.test.ts
-# Result: 8 passed consistently (44.3s)
-# - Creates 5 test users before tests
-# - Tests use specific numeric assertions
-# - Cleans up all test data after completion
-```
-
-**Benefits:**
-- ✅ Tests are completely self-contained
-- ✅ Can run on empty database
-- ✅ Consistent results every time
-- ✅ No data pollution between runs
+详见 [test-data-management.md](test-data-management.md) 第 3 节与 `admin-ui/tests/e2e/monitor-guard.ts` 的注释。
 
 ---
 
-## Fix #4: Dynamic Imports for Database Dependencies
+## Timeout 等元素超时
 
-**Date:** 2025-12-29
+**现象：**
 
-**Symptoms:**
 ```
-Error: Cannot access 'UserRole' before initialization
-Error: Fastify dependency loaded during test setup
+Error: Timed out 7000ms waiting for expect(locator).toBeVisible()
 ```
 
-**Root Cause:**
-Using static imports at module level caused Fastify to initialize during test file loading:
+**排查顺序：**
+
 ```typescript
-// Bad: Static import at module level
-import { db } from '../../src/config/database.js';
-import { hashPassword } from '../../src/utils/auth.js';
-// This tries to initialize database connection when test file loads
+// 1. 元素到底存不存在（可能选择器错了，或页面根本没渲染出来）
+const count = await adminPage.getByTestId('users-table').count();
+console.log('count =', count, 'url =', adminPage.url());
+
+// 2. 是不是在等接口数据：改成等真实响应，而不是干等元素
+const listApi = waitForApi(adminPage, '/api/admin/users');
+await adminPage.goto(consoleUrl(consoleBaseURL, '/users'));
+await listApi;
+await expect(adminPage.getByTestId('users-table')).toBeVisible();
+
+// 3. 是不是路由切换动画没走完（进度条还盖在上面）
+await waitForRouteSettled(adminPage);
 ```
 
-**Solution:**
-Use dynamic imports inside test functions:
-```typescript
-// Good: Dynamic import inside beforeAll
-test.beforeAll(async () => {
-  const { db } = await import('../../src/config/database.js');
-  const { hashPassword } = await import('../../src/utils/auth.js');
-
-  // Now database only connects when test runs, not when test loads
-  const userId = await db('users').insert({...});
-});
-```
-
-**Verification:**
-Tests now load without initializing Fastify or database connections prematurely.
+配置里 `actionTimeout` 15 秒、`expect` 7 秒——单独调大某个超时前，先确认不是选择器或
+等待策略的问题。
 
 ---
 
-## Common Error Patterns
+## Flaky：偶发通过偶发失败
 
-### Pattern 1: Timeout Waiting for Element
+| 原因 | 修复 |
+|------|------|
+| 弹层/菜单退出动画没走完就点下一个元素 | 等 `state: 'detached'`（见上面 axe 条目） |
+| 接口数据还没回来就断言 | `waitForApi` 等真实响应；「最终状态」用 `expect.poll` |
+| 管理台全局轮询让 `networkidle` 等不到 | 别用 networkidle，用 `waitForApi` 定向等 |
+| 造的数据被巡检改写 | `guard.freshLive` 安全窗口（见上文） |
+| 用例间数据残留 | 全部走 `seeded` / `guard`（自带前后清理）；自造数据 finally 里 `clearSeeded` |
+| 三个视口只有窄视口失败 | 桌面 table 与移动 ul 双渲染，行定位用 `visibleRow` |
 
-**Error:**
-```
-Error: Timed out 10000ms waiting for expect(locator).toBeVisible()
-```
+用 `test.step()` 分段能让失败信息更可读：
 
-**Possible Causes:**
-1. Element doesn't exist (wrong selector)
-2. Element is not visible (hidden by CSS)
-3. Element hasn't loaded yet (need to wait)
-4. Wrong page/URL (navigation issue)
-
-**Debug Steps:**
 ```typescript
-// 1. Take screenshot
-await page.screenshot({ path: 'debug.png' });
-
-// 2. Check if element exists at all
-const count = await page.locator('text=Something').count();
-console.log(`Found ${count} elements`);
-
-// 3. Check page state
-console.log(`Current URL: ${page.url()}`);
-console.log(`Page title: ${await page.title()}`);
-
-// 4. Wait longer
-await expect(page.locator('text=Something').first()).toBeVisible({ timeout: 30000 });
-```
-
-**Fix Strategies:**
-```typescript
-// Wait for navigation first
-await page.goto('/admin/storage');
-await page.waitForLoadState('networkidle');
-await page.waitForURL('**/storage');
-
-// Wait for element to be ready
-await page.waitForSelector('text=Storage Management', { state: 'attached' });
-await expect(page.locator('text=Storage Management').first()).toBeVisible();
+await test.step('打开用户列表并等接口返回', async () => { ... });
 ```
 
 ---
 
-### Pattern 2: Flaky Tests (Sometimes Pass, Sometimes Fail)
+## 端口 3000 被占用（EADDRINUSE）
 
-**Common Causes:**
-
-1. **Race condition with server startup**
-   ```typescript
-   // Bad: Assume server is ready
-   await page.goto('/api/users');
-
-   // Good: Wait for server
-   await page.waitForURL('**/login');
-   ```
-
-2. **Timing issues with animations**
-   ```typescript
-   // Bad: Click immediately after showing
-   await page.click('button');
-   await page.click('.modal button');
-
-   // Good: Wait for element to be ready
-   await page.click('button');
-   await page.waitForSelector('.modal button', { state: 'visible' });
-   await page.click('.modal button');
-   ```
-
-3. **Network not idle**
-   ```typescript
-   // Bad: Navigate and immediately check
-   await page.goto('/admin/users');
-   const count = await page.locator('table tbody tr').count();
-
-   // Good: Wait for network idle
-   await page.goto('/admin/users', { waitUntil: 'networkidle' });
-   const count = await page.locator('table tbody tr').count();
-   ```
-
-**General Solution:**
-Use `test.step()` for better error messages:
-```typescript
-await test.step('Navigate to storage page', async () => {
-  await storagePage.goto();
-});
-
-await test.step('Verify storage list loaded', async () => {
-  await page.waitForSelector('table tbody tr');
-  const rows = await storagePage.getUserStorageList();
-  expect(rows.length).toBeGreaterThan(0);
-});
+```bash
+# 查谁占着 3000（按端口定位，不要按进程名杀）
+lsof -iTCP:3000 -sTCP:LISTEN
 ```
+
+- 是自己之前起的管理端 → 复用它（e2e 不自己起服务，直接对着 `ADMIN_E2E_BASE_URL` 跑）；
+- 是别的进程 → 换端口起管理端，`ADMIN_E2E_BASE_URL` 指向新端口。
+
+注意：e2e 配置没有 webServer，**Playwright 不会替你起管理端**——先确认服务活着：
+`curl -sf http://localhost:3000/health`。
 
 ---
 
-### Pattern 3: Server Already Running
+## 登录失败：缺少管理员密码
 
-**Error:**
 ```
-Error: listen EADDRINUSE: address already in use :::3000
+Error: 缺少管理员密码：请通过环境变量 ADMIN_E2E_PASSWORD 传入
 ```
 
-**Cause:**
-Playwright's `webServer` tries to start a server on port 3000, but one is already running.
+fixtures 故意不设兜底密码。运行时带上三个环境变量：
 
-**Solutions:**
-
-1. **Kill existing server:**
 ```bash
-pkill -f "tsx src/server.ts"
-# or
-lsof -ti:3000 | xargs kill -9
+ADMIN_E2E_BASE_URL=http://localhost:3000 \
+ADMIN_E2E_USERNAME=admin \
+ADMIN_E2E_PASSWORD=<管理员密码> \
+pnpm --dir admin-ui run test:e2e
 ```
 
-2. **Use different port:**
-```bash
-PORT=3001 pnpm test:ui
-```
-
-3. **Let Playwright reuse existing server:**
-In `playwright.ui.config.ts`:
-```typescript
-webServer: {
-  reuseExistingServer: true, // Allow reusing server
-  // ...
-}
-```
+`ADMIN_E2E_USERNAME` 默认 `admin`，账号不存在或密码错时登录接口会返回 401 并在 fixtures
+里直接抛错（带 HTTP 状态与响应体）。
 
 ---
 
-### Pattern 4: Database Errors
+## 造数接口 404 / 403
 
-**Error:**
-```
-Error: connect ECONNREFUSED 127.0.0.1:3306
-Error: Unknown database 'playwright_test_user_sys'
-```
-
-**Solutions:**
-
-1. **Check MySQL is running:**
-```bash
-# macOS
-brew services list | grep mysql
-brew services start mysql
-
-# Linux
-sudo systemctl status mysql
-sudo systemctl start mysql
-```
-
-2. **Create test database:**
-```bash
-mysql -h 127.0.0.1 -u root -e "CREATE DATABASE IF NOT EXISTS playwright_test_user_sys;"
-```
-
-3. **Check connection string:**
-In `.env.test`:
-```
-DB_TYPE=mysql
-DB_HOST=127.0.0.1
-DB_PORT=3306
-DB_NAME=playwright_test_user_sys
-DB_USER=root
-DB_PASSWORD=<your_password>
-```
+`/api/admin/test/*` 只在管理端以 `ENABLE_E2E_TEST_ROUTES=true` 启动时注册。本地跑
+`pnpm dev:server` 时把这个环境变量带上，或直接用 docker compose 的 E2E 环境
+（见 `.github/workflows/e2e-smoke-test.yml` 的做法）。
 
 ---
 
 ## Debug Checklist
 
-When tests fail, go through this checklist:
+- [ ] `curl http://localhost:3000/health` 管理端活着？机器端注册了吗？
+- [ ] 用浏览器手动打开 `ADMIN_E2E_BASE_URL/admin`，页面正常？
+- [ ] 失败用例的 trace / 截图 / 视频（`test-results/`、`playwright-report/`）
+      `pnpm --dir admin-ui exec playwright show-report`
+- [ ] 单跑这一个 spec 一个 project 复现：`pnpm --dir admin-ui exec playwright test tests/e2e/xxx.spec.ts --project=desktop`
+- [ ] 浏览器控制台报错（trace 里有 console 记录）
+- [ ] 三个 project 是同一用例都挂还是只有 mobile？只有 mobile → 八成是桌面/移动双渲染定位问题
+- [ ] 测试机负载高吗？负载上百时动画/接口变慢，超时类失败先看机器负载再定性
 
-- [ ] Can I manually reproduce the issue?
-  - Open browser and navigate to the page
-  - Check if elements exist
-  - Check network tab for errors
-
-- [ ] Is the selector correct?
-  - Use Playwright Inspector: `pnpm test:ui:debug`
-  - Try selector in DevTools Console: `document.querySelectorAll('text=Something')`
-
-- [ ] Is timing the issue?
-  - Add explicit waits: `await page.waitForLoadState('networkidle')`
-  - Increase timeout: `{ timeout: 30000 }`
-
-- [ ] Is the server running?
-  - Check `http://localhost:3000` in browser
-  - Check server logs for errors
-
-- [ ] Is the database accessible?
-  - Run: `mysql -h 127.0.0.1 -u root -e "SHOW DATABASES;"`
-
-- [ ] Are there console errors?
-  - Check Playwright trace file
-  - Check browser console in headed mode
-
----
-
-## Quick Fixes
-
-### Fix 1: Disable Headless for Debugging
+## Useful Commands
 
 ```bash
-# Run with visible browser
-pnpm test:ui:headed
+# 列出所有用例（不执行）
+pnpm --dir admin-ui exec playwright test --list
 
-# Or set in config
-use: {
-  headless: false,
-}
-```
+# 跑单个 spec / 单个视口
+pnpm --dir admin-ui exec playwright test tests/e2e/users.spec.ts
+pnpm --dir admin-ui exec playwright test --project=mobile
 
-### Fix 2: Slow Down Tests
+# 带 Playwright API 调试日志
+DEBUG=pw:api pnpm --dir admin-ui exec playwright test tests/e2e/auth.spec.ts
 
-```typescript
-// Add delay between actions
-use: {
-  actionTimeout: 10 * 1000,  // Increase from default
-}
-
-// Or add explicit delays
-await page.waitForTimeout(1000); // For debugging only
-```
-
-### Fix 3: Ignore HTTPS Errors
-
-```typescript
-// Already configured, but if needed:
-use: {
-  ignoreHTTPSErrors: true,
-}
-```
-
-### Fix 4: Use Base URL
-
-```typescript
-// Instead of
-await page.goto('http://localhost:3000/admin');
-
-// Use baseURL (configured in playwright config)
-await page.goto('/admin');
-```
-
----
-
-## Getting Help
-
-When stuck, provide this information:
-
-1. **Test output** (full error message)
-2. **Screenshot** (if any)
-3. **Trace file**:
-   ```bash
-   npx playwright show-trace test-results/trace.zip
-   ```
-4. **Test code** (the failing test)
-5. **Configuration** (playwright config)
-
-### Useful Commands
-
-```bash
-# List all tests
-npx playwright test --config=playwright.ui.config.ts --list
-
-# Dry run (show what would run)
-npx playwright test --config=playwright.ui.config.ts --dry-run
-
-# Run specific file
-npx playwright test --config=playwright.ui.config.ts tests/ui/admin-storage-management.test.ts
-
-# Run with debug logs
-DEBUG=pw:api pnpm test:ui
+# 组件测试（vitest，不需要后端）
+pnpm --dir admin-ui run test
 ```

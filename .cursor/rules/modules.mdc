@@ -5,7 +5,5 @@ alwaysApply: false
 ---
 # modules 目录规则
 
-- 该目录旨在按功能模块组织代码，提升项目的可维护性和扩展性。
-- 每个子目录代表一个独立的业务模块，如 `admin`、`auth`、`user` 等。
-- 模块内部可以包含自己的 controllers、services、routes、models 等。
-- 目前该目录下的子目录为空，但提供了未来按模块划分代码的基础结构。
+- 当前仓库中没有 `src/modules` 目录（旧规则描述的占位结构已不存在，2026-12 核对）；功能按 controllers / routes / services 分层组织，没有独立的按业务模块划分的目录。
+- 若未来按功能模块重组代码，再恢复本规则。

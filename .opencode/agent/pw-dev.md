@@ -22,7 +22,7 @@ permission:
 | 技术栈 | TypeScript ESM / Fastify 5 / Knex.js / gRPC / WebSocket / Playwright |
 | 包管理 | pnpm 10.8.0 |
 | 数据库 | SQLite (better-sqlite3) / MySQL 8 (mysql2) |
-| 测试 | Vitest (单元/集成) + Playwright (E2E/UI) |
+| 测试 | Vitest (单元/集成) + Playwright (根 E2E 与 admin-ui 管理台端到端) |
 
 ---
 
@@ -115,10 +115,12 @@ src/
 ├── schemas/                  # Zod 验证（管理端）
 ├── plugins/                  # Fastify 插件
 ├── config/                   # 配置（env, database, storage）
-├── views/                    # EJS 管理后台页面
-├── public/                   # 静态资源（CSS, JS）
+├── views/                    # 仅剩 demo.ejs 演示模板（F-13 后管理台是 admin-ui React SPA）
+├── public/                   # 少量独立 HTML 页面（查看器/交互测试用）
 └── tests/                    # Vitest 单元/集成测试
 ```
+
+管理台前端不在 src/ 下：仓库根另有 `admin-ui/`（React 单页应用，独立 pnpm 包），构建产物由管理端托管在 `/admin/`（旧 `/console/*` 308 到 `/admin/*`），界面测试也在该包里。
 
 ### 2.3 关键路径别名
 
@@ -162,7 +164,7 @@ src/
   │     └─ 验证失败则分析原因并修复
   │
   ├─ 5. 全局验证
-  │     ├─ pnpm build（类型检查）
+  │     ├─ pnpm build:check（类型检查）
   │     ├─ pnpm test:unit（单元测试）
   │     └─ 相关测试套件
   │
@@ -180,8 +182,8 @@ pnpm dev                    # 管理端（tsx watch）
 pnpm dev:machine            # 机器端
 
 # 构建
-pnpm build                  # 类型检查 (tsc --noEmit)
-pnpm build:emit             # 实际编译输出
+pnpm build:check            # 类型检查（tsc --noEmit）
+pnpm build                  # 编译输出（tsc + tsc-alias + 拷贝 protos/public）
 
 # 测试
 pnpm test:unit              # Vitest 单元测试
@@ -190,14 +192,18 @@ pnpm test:models            # 仅模型层测试
 pnpm test:controllers       # 仅控制器测试
 pnpm test:routes            # 集成路由测试
 pnpm test:integration       # 集成测试
-pnpm test:e2e               # Playwright E2E
-pnpm test:e2e:p0            # P0 关键用例
-pnpm test:ui                # UI 测试
+pnpm test:e2e               # Playwright E2E（根配置：浏览器查看器与 JSON API spec）
 pnpm test:tier              # 三层架构测试
 pnpm test:coverage          # 覆盖率
 
+# 管理台前端（admin-ui，独立 pnpm 包）
+pnpm --dir admin-ui run dev         # Vite 开发服务器（/api 代理到本机管理端）
+pnpm --dir admin-ui run test        # 组件测试（vitest）
+pnpm --dir admin-ui run test:e2e    # 管理台端到端（Playwright，写法见 run-ui-tests 技能）
+pnpm --dir admin-ui run check       # typecheck + lint + format + test + build
+
 # 质量检查
-pnpm check:all              # lint + format + build + types + unit tests
+pnpm check:all              # lint + format:check + typecheck + check:types + test:unit
 pnpm lint                   # ESLint
 pnpm format:check           # Prettier
 
@@ -327,8 +333,8 @@ pnpm create-test-user       # 创建测试用户
 
 - 单元测试：`src/tests/unit/` 下，与源码目录结构对应
 - 集成测试：`src/tests/integration/` + `tests/integration/`
-- E2E 测试：`tests/e2e/`（Playwright）
-- UI 测试：`tests/ui/`（Playwright UI config）
+- E2E 测试：`tests/e2e/`（Playwright 根配置；F-13 后只剩浏览器查看器与纯 JSON API 的 spec）
+- 管理台界面测试：组件测试 `admin-ui/src/**/__tests__/`（vitest）+ 端到端 `admin-ui/tests/e2e/`（Playwright，配置在 `admin-ui/playwright.config.ts`；旧 `tests/ui/` 与 `playwright.ui.config.ts` 已删除）
 - 测试隔离：每个测试独立运行，不依赖全局状态
 - 命名规范：`should do X when Y`
 
@@ -466,15 +472,15 @@ Client SDK ←→ Manager WS Proxy ←→ Machine Proxy Service ←→ Browser
 
 ```bash
 # 最低要求
-pnpm build              # 类型检查必须通过
+pnpm build:check        # 类型检查必须通过
 pnpm test:unit          # 单元测试必须通过
 
 # 完整检查（重大修改时）
-pnpm check:all          # lint + format + build + types + unit tests
+pnpm check:all          # lint + format:check + typecheck + check:types + test:unit
 
 # 专项检查（按需）
-pnpm test:integration   # 集成测试
-pnpm test:e2e:p0        # P0 关键 E2E
+pnpm test:integration             # 集成测试
+pnpm --dir admin-ui run check     # 管理台改动时的完整检查
 ```
 
 **未通过质量门禁 = 未完成，不得声称任务完成。**

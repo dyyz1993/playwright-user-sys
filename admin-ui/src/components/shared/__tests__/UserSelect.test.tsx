@@ -355,4 +355,66 @@ describe('UserSelect', () => {
     await user.click(clear);
     expect(onChange).toHaveBeenCalledWith(null);
   });
+
+  it('展开态的无障碍结构：弹层和 listbox 都有名称，option 直接挂在 listbox 下（axe 的 aria-dialog-name 等 5 条）', async () => {
+    const onSearch = vi.fn().mockResolvedValue([
+      { id: 1, username: 'alice', credits: 1200 },
+      { id: 2, username: 'bob', credits: 50, disabledReason: '没有 API Key' },
+      { id: 3, username: 'carol', credits: 7 },
+    ]);
+    const user = userEvent.setup();
+    renderWithApp(<UserSelect value={null} onChange={vi.fn()} onSearch={onSearch} onLookup={noLookup()} />);
+
+    await user.click(screen.getByRole('combobox'));
+    const input = await screen.findByTestId('user-select-input');
+    await screen.findByTestId('user-select-option-1');
+
+    // aria-dialog-name：弹层容器有可读名称
+    const dialog = screen.getByRole('dialog', { name: '选择用户' });
+    // aria-input-field-name：listbox 有可读名称
+    const listbox = within(dialog).getByRole('listbox', { name: '用户列表' });
+    // aria-required-children / aria-required-parent / listitem：option 是 listbox 的直接子元素，中间没有 <li>
+    const options = within(listbox).getAllByRole('option');
+    expect(options.map((option) => option.getAttribute('data-testid'))).toEqual([
+      'user-select-option-1',
+      'user-select-option-2',
+      'user-select-option-3',
+    ]);
+    for (const option of options) expect(option.parentElement).toBe(listbox);
+    expect(dialog.querySelector('li')).toBeNull();
+    expect(within(dialog).queryByRole('listitem')).toBeNull();
+    // 输入框通过 aria-controls 指向 listbox，通过 aria-activedescendant 指向高亮的那一项
+    expect(input).toHaveAttribute('aria-controls', listbox.id);
+    expect(within(listbox).getByRole('option', { name: /alice/ })).toHaveAttribute(
+      'id',
+      input.getAttribute('aria-activedescendant')
+    );
+  });
+
+  it('用色：占位文字和候选项的积分数压在 --accent 底上也要够对比度（jsdom 量不了，这里守住用到的类）', async () => {
+    const onSearch = vi.fn().mockResolvedValue([
+      { id: 1, username: 'alice', credits: 1200 },
+      { id: 2, username: 'bob', credits: 50, disabledReason: '没有 API Key' },
+      { id: 3, username: 'carol', credits: 7 },
+    ]);
+    const user = userEvent.setup();
+    renderWithApp(<UserSelect value={null} onChange={vi.fn()} onSearch={onSearch} onLookup={noLookup()} />);
+
+    // 占位文字：不用 muted-foreground——指针停在按钮上时底色是 --accent，浅色主题只有 4.39:1
+    const placeholderText = screen.getByText('搜索并选择用户…');
+    expect(placeholderText).toHaveClass('text-neutral-text');
+    expect(placeholderText).not.toHaveClass('text-muted-foreground');
+
+    await user.click(screen.getByRole('combobox'));
+    await screen.findByTestId('user-select-option-1');
+
+    // 高亮的那一项底色是 --accent：积分数跟着整行换成 accent-foreground
+    const active = screen.getByTestId('user-select-option-1');
+    expect(active).toHaveClass('bg-accent');
+    expect(within(active).getByText('1,200')).toHaveClass('text-accent-foreground');
+    // 没高亮的可选项：平时是 muted-foreground，悬停时换色（所以按钮带 group）
+    const idle = screen.getByTestId('user-select-option-3');
+    expect(idle).toHaveClass('group');
+    expect(within(idle).getByText('7')).toHaveClass('text-muted-foreground', 'group-hover:text-accent-foreground');
+  });
 });

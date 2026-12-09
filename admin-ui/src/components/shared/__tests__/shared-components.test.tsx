@@ -95,6 +95,15 @@ describe('shared components', () => {
     expect(screen.getByTestId('code-copy')).toHaveAccessibleName('复制');
   });
 
+  it('CodeBlock 里能横向滚动的 <pre> 可以被键盘聚焦（axe 的 scrollable-region-focusable）', () => {
+    renderWithApp(<CodeBlock code="const x = 1;" language="ts" />);
+
+    const pre = screen.getByText('const x = 1;').closest('pre');
+    expect(pre).not.toBeNull();
+    expect(pre).toHaveAttribute('tabindex', '0');
+    expect(pre).toHaveClass('overflow-x-auto');
+  });
+
   it('renders BatchResultDialog and DetailDrawer', () => {
     renderWithApp(
       <div>

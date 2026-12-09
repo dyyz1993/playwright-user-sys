@@ -278,13 +278,16 @@ export function UserSelect({
               }}
               className={cn('h-9 min-w-0 flex-1 justify-between px-3 font-normal', value !== null && 'rounded-r-none')}
             >
+              {/* 占位文字和「用户 #id」「用户不存在」用 neutral-text，不用 muted-foreground：
+                  指针停在按钮上时底色是 --accent，muted-foreground 压上去浅色主题只有 4.39:1，neutral-text 是 6.82:1
+                  （深色主题两者同值） */}
               {selected ? (
                 <span className="flex min-w-0 items-center gap-2">
                   <UserAvatar username={selected.username} size="sm" />
                   <span className="truncate">{selected.username}</span>
                 </span>
               ) : value !== null ? (
-                <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                <span className="flex min-w-0 items-center gap-1.5 text-neutral-text">
                   {lookupOutcome === 'not-found' || lookupOutcome === 'error' ? (
                     <CircleAlert
                       aria-hidden
@@ -297,7 +300,7 @@ export function UserSelect({
                   <span className="truncate">{lookupOutcome === 'not-found' ? '用户不存在' : `用户 #${value}`}</span>
                 </span>
               ) : (
-                <span className="truncate text-muted-foreground">{placeholder}</span>
+                <span className="truncate text-neutral-text">{placeholder}</span>
               )}
               <ChevronsUpDown aria-hidden className="ml-2 h-4 w-4 shrink-0 text-muted-foreground" />
             </Button>

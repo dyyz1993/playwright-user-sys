@@ -106,47 +106,59 @@ export function UserSelectDropdown({
             加载中…
           </div>
         ) : (
-          <ul role="listbox" id={listId} aria-label="用户列表" className="space-y-0.5">
+          // option 直接挂在 listbox 下面，中间不包 <li>：<li> 不是 listbox 允许的子角色，包一层之后
+          // option 的父角色就断了（axe 的 aria-required-children / aria-required-parent / listitem 是同一个根因）
+          <div role="listbox" id={listId} aria-label="用户列表" className="space-y-0.5">
             {list.options.map((item, index) => {
               const isDisabled = Boolean(item.disabledReason);
               const isActive = index === list.activeIndex && !isDisabled;
               // 高亮只跟着键盘走，鼠标悬停只有 hover 样式：列表在指针不动的时候重绘（例如点完「重试」），
               // 浏览器会补发鼠标事件，悬停跟随会把键盘刚移过去的高亮抢回来
               return (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    role="option"
-                    id={`${listId}-option-${item.id}`}
-                    aria-selected={list.selectedId === item.id}
-                    aria-disabled={isDisabled || undefined}
-                    disabled={isDisabled}
-                    tabIndex={-1}
-                    data-testid={`${testId}-option-${item.id}`}
-                    onClick={() => list.onSelect(item)}
+                <button
+                  key={item.id}
+                  type="button"
+                  role="option"
+                  id={`${listId}-option-${item.id}`}
+                  aria-selected={list.selectedId === item.id}
+                  aria-disabled={isDisabled || undefined}
+                  disabled={isDisabled}
+                  tabIndex={-1}
+                  data-testid={`${testId}-option-${item.id}`}
+                  onClick={() => list.onSelect(item)}
+                  className={cn(
+                    'group flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors',
+                    isDisabled && 'cursor-not-allowed opacity-50',
+                    isActive && 'bg-accent text-accent-foreground',
+                    !isDisabled && !isActive && 'hover:bg-accent hover:text-accent-foreground',
+                    list.selectedId === item.id && 'font-medium'
+                  )}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <UserAvatar username={item.username} size="sm" />
+                    <span className="truncate">{item.username}</span>
+                    {item.disabledReason ? (
+                      <span className="shrink-0 text-xs text-muted-foreground">({item.disabledReason})</span>
+                    ) : null}
+                  </span>
+                  {/* 积分数平时是 muted-foreground；高亮 / 悬停时底色是 --accent，muted-foreground 压上去浅色主题
+                      只有 4.39:1，所以跟着整行的文字一起换色 */}
+                  <span
                     className={cn(
-                      'flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors',
-                      isDisabled && 'cursor-not-allowed opacity-50',
-                      isActive && 'bg-accent text-accent-foreground',
-                      !isDisabled && !isActive && 'hover:bg-accent hover:text-accent-foreground',
-                      list.selectedId === item.id && 'font-medium'
+                      'shrink-0 font-mono text-xs tabular-nums',
+                      isDisabled
+                        ? 'text-muted-foreground'
+                        : isActive
+                          ? 'text-accent-foreground'
+                          : 'text-muted-foreground group-hover:text-accent-foreground'
                     )}
                   >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <UserAvatar username={item.username} size="sm" />
-                      <span className="truncate">{item.username}</span>
-                      {item.disabledReason ? (
-                        <span className="shrink-0 text-xs text-muted-foreground">({item.disabledReason})</span>
-                      ) : null}
-                    </span>
-                    <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
-                      {formatNumber(item.credits)}
-                    </span>
-                  </button>
-                </li>
+                    {formatNumber(item.credits)}
+                  </span>
+                </button>
               );
             })}
-          </ul>
+          </div>
         )}
       </div>
     </>

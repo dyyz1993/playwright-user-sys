@@ -203,7 +203,7 @@ pnpm --dir admin-ui run test:e2e    # 管理台端到端（Playwright，写法�
 pnpm --dir admin-ui run check       # typecheck + lint + format + test + build
 
 # 质量检查
-pnpm check:all              # lint + format + build + types + unit tests
+pnpm check:all              # lint + format:check + typecheck + check:types + test:unit
 pnpm lint                   # ESLint
 pnpm format:check           # Prettier
 
@@ -476,7 +476,7 @@ pnpm build:check        # 类型检查必须通过
 pnpm test:unit          # 单元测试必须通过
 
 # 完整检查（重大修改时）
-pnpm check:all          # lint + format + build + types + unit tests
+pnpm check:all          # lint + format:check + typecheck + check:types + test:unit
 
 # 专项检查（按需）
 pnpm test:integration             # 集成测试

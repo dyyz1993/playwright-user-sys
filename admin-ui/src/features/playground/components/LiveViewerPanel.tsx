@@ -1,5 +1,6 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { Button } from '@/components/ui/button';
 import { useNow } from '@/lib/use-now';
 import { cn } from '@/lib/utils';
@@ -7,7 +8,6 @@ import { useAdminSessionDetail, useReleaseAdminSessionMutation } from '../api';
 import { LIVE_FOOTER_NOTE, LIVE_PANEL_DESKTOP_MEDIA, LIVE_RECONNECT_REFETCH_DELAY_MS } from '../constants';
 import type { LivePanelState } from '../types';
 import { formatElapsed, isSessionEndedStatus, livePanelState } from '../utils';
-import { FocusReturnConfirmDialog } from './FocusReturnConfirmDialog';
 import { LiveViewerHeader } from './LiveViewerHeader';
 import { LiveViewerStage } from './LiveViewerStage';
 
@@ -235,7 +235,7 @@ export function LiveViewerPanel({
         </div>
       ) : null}
 
-      <FocusReturnConfirmDialog
+      <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
         getReturnFocus={() => releaseButtonRef.current ?? rootRef.current}

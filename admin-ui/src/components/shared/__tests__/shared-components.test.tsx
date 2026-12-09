@@ -73,6 +73,37 @@ describe('shared components', () => {
     expect(onReveal).toHaveBeenCalledTimes(1);
   });
 
+  it('StatCard 根元素带 h-full：并排的卡片（有的带说明行、有的不带）等高', () => {
+    renderWithApp(<StatCard label="总占用" value="1.2 GB" testId="stat-equal-height" />);
+
+    expect(screen.getByTestId('stat-equal-height')).toHaveClass('h-full');
+  });
+
+  it('CopyButton 接受 className，并把 data-* 透传到按钮上（原有样式不丢）', () => {
+    renderWithApp(<CopyButton value="sk-123" label="复制" className="ml-2" data-track="copy-key" data-kind="key" />);
+
+    const button = screen.getByRole('button', { name: '复制' });
+    expect(button).toHaveClass('ml-2');
+    expect(button).toHaveClass('h-7');
+    expect(button).toHaveAttribute('data-track', 'copy-key');
+    expect(button).toHaveAttribute('data-kind', 'key');
+  });
+
+  it('CodeBlock 能给里面的复制按钮挂 testId', () => {
+    renderWithApp(<CodeBlock code="const x = 1;" language="ts" copyTestId="code-copy" />);
+
+    expect(screen.getByTestId('code-copy')).toHaveAccessibleName('复制');
+  });
+
+  it('CodeBlock 里能横向滚动的 <pre> 可以被键盘聚焦（axe 的 scrollable-region-focusable）', () => {
+    renderWithApp(<CodeBlock code="const x = 1;" language="ts" />);
+
+    const pre = screen.getByText('const x = 1;').closest('pre');
+    expect(pre).not.toBeNull();
+    expect(pre).toHaveAttribute('tabindex', '0');
+    expect(pre).toHaveClass('overflow-x-auto');
+  });
+
   it('renders BatchResultDialog and DetailDrawer', () => {
     renderWithApp(
       <div>

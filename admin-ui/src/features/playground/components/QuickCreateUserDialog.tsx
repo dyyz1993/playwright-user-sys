@@ -11,7 +11,7 @@ import { generateRandomPassword } from '@/lib/password';
 import { quickCreateUserFormSchema, type QuickCreateUserFormData, type QuickCreateUserFormInput } from '../schemas';
 import type { QuickCreateUserPayload } from '../types';
 import { buildCreateUserBody } from '../utils';
-import { FocusReturnConfirmDialog } from './FocusReturnConfirmDialog';
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { QuickCreateUserForm } from './QuickCreateUserForm';
 import { QuickCreateUserResult } from './QuickCreateUserResult';
 
@@ -179,7 +179,7 @@ export function QuickCreateUserDialog({
       </Dialog>
 
       {/* 放弃未保存的修改：按危险操作处理（焦点在「继续编辑」上，「放弃」是红色按钮） */}
-      <FocusReturnConfirmDialog
+      <ConfirmDialog
         open={discardOpen}
         onOpenChange={setDiscardOpen}
         getReturnFocus={() => discardReturnFocusRef.current}

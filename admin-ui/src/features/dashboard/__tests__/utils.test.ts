@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildCreateUserBody,
   buildRechargeBody,
   calcOnlineRate,
   formatUpdatedAt,
@@ -21,38 +20,6 @@ describe('dashboard utils', () => {
 
     const withReason = buildRechargeBody({ amount: 50, reason: '  测试充值  ' });
     expect(withReason).toEqual({ amount: 50, reason: '测试充值' });
-  });
-
-  it('buildCreateUserBody：邮箱为空时不含 email 字段，密码保留原值', () => {
-    const withoutEmail = buildCreateUserBody({
-      username: '  alice  ',
-      password: ' Pass1234 ',
-      email: '   ',
-      role: 'user',
-      credits: 0,
-    });
-    expect(withoutEmail).toEqual({
-      username: 'alice',
-      password: ' Pass1234 ',
-      role: 'user',
-      credits: 0,
-    });
-    expect('email' in withoutEmail).toBe(false);
-
-    const withEmail = buildCreateUserBody({
-      username: 'bob',
-      password: 'Password123',
-      email: '  bob@example.com ',
-      role: 'admin',
-      credits: 200,
-    });
-    expect(withEmail).toEqual({
-      username: 'bob',
-      password: 'Password123',
-      email: 'bob@example.com',
-      role: 'admin',
-      credits: 200,
-    });
   });
 
   it('getUsageLevel：89.9 为 normal，90 及以上为 critical', () => {

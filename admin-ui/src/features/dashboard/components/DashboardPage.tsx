@@ -15,7 +15,7 @@ import {
 } from '../api';
 import { formatUpdatedAt } from '../utils';
 import { MachineStatusList } from './MachineStatusList';
-import { QuickCreateUserDialog } from './QuickCreateUserDialog';
+import { QuickCreateUserDialog } from '@/components/shared/QuickCreateUserDialog';
 import { QuickRechargeDialog } from './QuickRechargeDialog';
 import { RecentSessionsTable } from './RecentSessionsTable';
 import { StatsCards } from './StatsCards';
@@ -145,8 +145,7 @@ export default function DashboardPage() {
           open={activeDialog === 'create'}
           onOpenChange={(next) => setActiveDialog(next ? 'create' : null)}
           onSubmit={(payload) => createUserMutation.mutateAsync(payload)}
-          onViewUser={(userId) => navigate(`/users?user=${userId}`)}
-          returnFocusRef={createTriggerRef}
+          onCreated={(created) => navigate(`/users?user=${created.id}`)}
         />
 
         <QuickRechargeDialog

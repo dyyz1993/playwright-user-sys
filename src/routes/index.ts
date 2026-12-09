@@ -11,6 +11,7 @@ import adminUiPlugin from '../plugins/admin-ui.plugin.js';
 import fileRoutes from './file.routes.js';
 import demoRoutes from './demo.routes.js';
 import cdpRoutes from './cdp.routes.js';
+import adminViewerRedirectRoutes from './admin/auth.routes.js';
 import { createAuthenticate } from './admin-api/authenticate.js';
 
 export default async function routes(fastify: FastifyInstance) {
@@ -23,6 +24,10 @@ export default async function routes(fastify: FastifyInstance) {
   fastify.register(sessionRoutes, { prefix: '/api/sessions' });
   fastify.register(machineRoutes, { prefix: '/api/machines' });
   fastify.register(fileRoutes);
+
+  // 旧后台唯一幸存的路由：/viewer 跳转（POST /api/sessions 响应里的 viewerUrl 指向它）。
+  // 原来由 admin.routes.ts 无前缀注册，路径在根上；07 第 9 节：保留就单独注册。
+  fastify.register(adminViewerRedirectRoutes);
 
   // 注册管理后台路由
   // 新后台前端静态产物：/admin/*（产物缺失时只打告警不托管，本地开发走 Vite dev server）

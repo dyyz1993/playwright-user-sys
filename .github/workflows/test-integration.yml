@@ -20,7 +20,7 @@ on:
 jobs:
   test-integration:
     # 5.7 腿（block-merge=true）失败只标红不拦合并，8.0 保持硬门禁
-    name: Integration MySQL ${{ matrix.mysql-version }} - ${{ matrix.test-name }}${{ matrix.block-merge && ' (non-blocking)' || '' }}
+    name: Integration MySQL ${{ matrix.mysql-version }} - ${{ matrix.test-case.name }}${{ matrix.block-merge && ' (non-blocking)' || '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     continue-on-error: ${{ matrix.block-merge }}
@@ -47,29 +47,31 @@ jobs:
       fail-fast: false
       matrix:
         mysql-version: [ "8.0", "5.7" ]
+        # 测试文件 × MySQL 版本 的叉积（对象数组作维度）；include 只补每条腿的门禁布尔
+        test-case:
+          - name: session-lifecycle
+            file: tests/integration/session-lifecycle.test.ts
+          - name: billing-flow
+            file: tests/integration/billing-flow.test.ts
+          - name: three-tier
+            file: tests/integration/three-tier-architecture.test.ts
+          - name: browser-params
+            file: tests/integration/browser-parameters.test.ts
+          - name: user-data
+            file: tests/integration/user-data-persistence.test.ts
+          - name: multi-user
+            file: tests/integration/multi-user-concurrency.test.ts
+          - name: security
+            file: tests/integration/security-vulnerabilities.test.ts
+          - name: fingerprint
+            file: tests/integration/fingerprint-isolation-tier.test.ts
+          - name: admin-models
+            file: tests/integration/admin-models.test.ts
         include:
           - mysql-version: "8.0"
             block-merge: false
           - mysql-version: "5.7"
             block-merge: true
-          - test-name: session-lifecycle
-            test-file: tests/integration/session-lifecycle.test.ts
-          - test-name: billing-flow
-            test-file: tests/integration/billing-flow.test.ts
-          - test-name: three-tier
-            test-file: tests/integration/three-tier-architecture.test.ts
-          - test-name: browser-params
-            test-file: tests/integration/browser-parameters.test.ts
-          - test-name: user-data
-            test-file: tests/integration/user-data-persistence.test.ts
-          - test-name: multi-user
-            test-file: tests/integration/multi-user-concurrency.test.ts
-          - test-name: security
-            test-file: tests/integration/security-vulnerabilities.test.ts
-          - test-name: fingerprint
-            test-file: tests/integration/fingerprint-isolation-tier.test.ts
-          - test-name: admin-models
-            test-file: tests/integration/admin-models.test.ts
 
     steps:
       - name: Checkout repository
@@ -103,7 +105,7 @@ jobs:
       - name: Build project
         run: pnpm build
 
-      - name: Run ${{ matrix.test-name }} (MySQL ${{ matrix.mysql-version }})
+      - name: Run ${{ matrix.test-case.name }} (MySQL ${{ matrix.mysql-version }})
         env:
           TZ: UTC
           NODE_ENV: test
@@ -128,7 +130,7 @@ jobs:
           MACHINE_REJECT_WHEN_OVERLOADED: "false"
           MACHINE_RECLAIM_IDLE_UNDER_PRESSURE: "false"
         run: |
-          NODE_OPTIONS="--max-old-space-size=4096" npx vitest run ${{ matrix.test-file }} --reporter=verbose --no-coverage
+          NODE_OPTIONS="--max-old-space-size=4096" npx vitest run ${{ matrix.test-case.file }} --reporter=verbose --no-coverage
 
   test-summary:
     needs: test-integration

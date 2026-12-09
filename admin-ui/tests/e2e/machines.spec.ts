@@ -104,7 +104,6 @@ TEST.describe('机器管理（machines）', () => {
       await expect(sessionsBlock).toContainText(`${data.sessions.createdId.slice(0, 8)}…`);
       // 进行中区块不包含已断开的会话
       await expect(sessionsBlock).not.toContainText(`${data.sessions.disconnectedId.slice(0, 8)}…`);
-      return data;
     });
     expect(live.sessions.connectedId).toBeTruthy();
   });

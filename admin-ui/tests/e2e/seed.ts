@@ -51,6 +51,20 @@ export type SeedData = {
     details?: unknown;
     created_at?: string;
   }>;
+  /** 云端用量流水（PR-2c）：直接插 remote_browser_usage 行 */
+  cloudUsage?: CloudUsageRowInput[];
+  /** 云端对账：直接插 remote_usage_reconciliation 行；note 里带造数前缀以便清理 */
+  cloudReconciliation?: Array<{
+    period: string;
+    provider_kind: string;
+    our_seconds?: number;
+    our_cost?: number;
+    reported_seconds?: number | null;
+    reported_cost?: number | null;
+    note?: string;
+  }>;
+  /** 价目重置为默认种子（cloudflare / hyperbrowser） */
+  cloudPricingReset?: boolean;
 };
 
 /** 各类数据新建后的 id，顺序与入参一致 */
@@ -60,6 +74,8 @@ export type SeedResult = {
   sessions: string[];
   creditHistory: number[];
   operationLogs: number[];
+  cloudUsage?: number[];
+  cloudReconciliation?: number[];
 };
 
 export const DEFAULT_SEED_PREFIX = 'e2e_';
@@ -683,4 +699,255 @@ export async function seedDefaultDataset(
     },
     uploadedFiles,
   };
+}
+
+// ---------- 云端浏览器页（PR-2c）的造数 ----------
+
+export type CloudUsageRowInput = {
+  session_id: string;
+  user_id: number;
+  machine_id?: string | null;
+  provider: string;
+  provider_kind: string;
+  provider_session_id?: string | null;
+  scheduling_tier: 'primary' | 'overflow' | 'fallback';
+  placement: 'cloud_only' | 'auto';
+  started_at: string;
+  segment_started_at?: string;
+  ended_at?: string | null;
+  duration_seconds: number;
+  end_reason?: string | null;
+  unit_price_per_hour?: number;
+  currency?: string;
+  billing_increment_seconds?: number;
+  free_daily_seconds?: number | null;
+  free_monthly_seconds?: number | null;
+  billable_seconds?: number;
+  estimated_cost?: number;
+  free_quota_seconds?: number;
+  charged_cost?: number;
+};
+
+export type CloudDatasetResult = {
+  user: { id: number; username: string };
+  machineId: string;
+  /** cloudUsage / cloudReconciliation 的插入 id（顺序与下面行数组一致），页面断言用不到时忽略 */
+  usageIds: number[];
+  reconciliationIds: number[];
+  /** 当月对账期（YYYY-MM），「录入对账」用例再用一次同一家同一个月 = 更新 */
+  currentPeriod: string;
+};
+
+/** 云端浏览器页的数据集：8 条流水（三档两放置、七种结束 + 一个在跑、两家 provider、一个重连段）+ 两条对账 + 价目种子重置 */
+export async function seedCloudDataset(request: APIRequestContext, prefix: string): Promise<CloudDatasetResult> {
+  const now = Date.now();
+  const iso = (ms: number): string => new Date(ms).toISOString();
+  const daysAgo = (days: number, hourOffset = 0): string =>
+    iso(now - days * 24 * 3600 * 1000 - hourOffset * 3600 * 1000);
+  const yesterdayEight = daysAgo(1);
+
+  const seeded = await seed(request, {
+    users: [{ username: `${prefix}cloud_user`, credits: 100 }],
+    machines: [{ hostname: `${prefix}cloud_gateway`, ip: '10.0.0.1', status: 'online', max_instances: 5 }],
+    // 价目重置为默认种子（cloudflare / hyperbrowser），流水里的价目快照与它一致
+    cloudPricingReset: true,
+    cloudReconciliation: [
+      {
+        period: `${new Date(now - 30 * 24 * 3600 * 1000).toISOString().slice(0, 7)}`,
+        provider_kind: 'cloudflare',
+        our_seconds: 3600,
+        our_cost: 0.09,
+        reported_seconds: 3600,
+        reported_cost: 0.09,
+        note: `${prefix} 一致期`,
+      },
+      {
+        period: `${new Date(now - 60 * 24 * 3600 * 1000).toISOString().slice(0, 7)}`,
+        provider_kind: 'cloudflare',
+        our_seconds: 1200,
+        our_cost: 0.03,
+        reported_seconds: 1300,
+        reported_cost: 0.04,
+        note: `${prefix} 有差额期`,
+      },
+    ],
+    cloudUsage: [],
+  });
+  const userId = seeded.users[0] as number;
+  const machineId = seeded.machines[0] as string;
+
+  // 第二次调用只补流水（流水要引用上面造出的 user / machine id）
+  const usageRows: CloudUsageRowInput[] = [
+    // 在跑：今天，provider 今日已用 45 秒（进度条 45/1800）
+    {
+      session_id: `${prefix}sess-running`,
+      user_id: userId,
+      machine_id: machineId,
+      provider: 'cf-free',
+      provider_kind: 'cloudflare',
+      provider_session_id: `${prefix}vendor-running`,
+      scheduling_tier: 'fallback',
+      placement: 'auto',
+      started_at: iso(now - 60_000),
+      ended_at: null,
+      duration_seconds: 45,
+      end_reason: null,
+      billable_seconds: 45,
+      estimated_cost: 0.001125,
+      free_quota_seconds: 0,
+      charged_cost: 0.001125,
+    },
+    // 主动释放：一天前
+    {
+      session_id: `${prefix}sess-released`,
+      user_id: userId,
+      machine_id: machineId,
+      provider: 'cf-free',
+      provider_kind: 'cloudflare',
+      provider_session_id: `${prefix}vendor-1`,
+      scheduling_tier: 'fallback',
+      placement: 'auto',
+      started_at: yesterdayEight,
+      ended_at: iso(Date.parse(yesterdayEight) + 90 * 1000),
+      duration_seconds: 90,
+      end_reason: 'released',
+      billable_seconds: 90,
+      estimated_cost: 0.00225,
+      free_quota_seconds: 0,
+      charged_cost: 0.00225,
+    },
+    // 空闲回收 + 免费额度全额抵扣：两天前
+    {
+      session_id: `${prefix}sess-idle`,
+      user_id: userId,
+      machine_id: machineId,
+      provider: 'cf-free',
+      provider_kind: 'cloudflare',
+      provider_session_id: `${prefix}vendor-2`,
+      scheduling_tier: 'fallback',
+      placement: 'auto',
+      started_at: daysAgo(2),
+      ended_at: iso(Date.parse(daysAgo(2)) + 600 * 1000),
+      duration_seconds: 600,
+      end_reason: 'idle_timeout',
+      free_daily_seconds: 600,
+      billable_seconds: 600,
+      estimated_cost: 0.015,
+      free_quota_seconds: 600,
+      charged_cost: 0,
+    },
+    // 远端连接断开：三天前
+    {
+      session_id: `${prefix}sess-remote-disc`,
+      user_id: userId,
+      machine_id: machineId,
+      provider: 'cf-free',
+      provider_kind: 'cloudflare',
+      provider_session_id: `${prefix}vendor-3`,
+      scheduling_tier: 'fallback',
+      placement: 'auto',
+      started_at: daysAgo(3),
+      ended_at: iso(Date.parse(daysAgo(3)) + 300 * 1000),
+      duration_seconds: 300,
+      end_reason: 'remote_disconnected',
+      billable_seconds: 300,
+      estimated_cost: 0.0075,
+      free_quota_seconds: 0,
+      charged_cost: 0.0075,
+    },
+    // 兜底清理 + 点名云端 + 重连段（segment_started_at 晚于 started_at）：四天前
+    {
+      session_id: `${prefix}sess-swept`,
+      user_id: userId,
+      machine_id: machineId,
+      provider: 'hb-1',
+      provider_kind: 'hyperbrowser',
+      provider_session_id: `${prefix}vendor-4`,
+      scheduling_tier: 'fallback',
+      placement: 'cloud_only',
+      started_at: daysAgo(4),
+      segment_started_at: iso(Date.parse(daysAgo(4)) + 60 * 1000),
+      ended_at: iso(Date.parse(daysAgo(4)) + 120 * 1000),
+      duration_seconds: 120,
+      end_reason: 'swept',
+      unit_price_per_hour: 0.1,
+      billable_seconds: 120,
+      estimated_cost: 0.003333,
+      free_quota_seconds: 0,
+      charged_cost: 0.003333,
+    },
+    // 机器离线 + 点名云端：五天前
+    {
+      session_id: `${prefix}sess-offline`,
+      user_id: userId,
+      machine_id: machineId,
+      provider: 'hb-1',
+      provider_kind: 'hyperbrowser',
+      provider_session_id: `${prefix}vendor-5`,
+      scheduling_tier: 'overflow',
+      placement: 'cloud_only',
+      started_at: daysAgo(5),
+      ended_at: iso(Date.parse(daysAgo(5)) + 240 * 1000),
+      duration_seconds: 240,
+      end_reason: 'machine_offline',
+      unit_price_per_hour: 0.1,
+      billable_seconds: 240,
+      estimated_cost: 0.006667,
+      free_quota_seconds: 0,
+      charged_cost: 0.006667,
+    },
+    // 无活动回收 + 主力档：六天前
+    {
+      session_id: `${prefix}sess-activity`,
+      user_id: userId,
+      machine_id: machineId,
+      provider: 'cf-free',
+      provider_kind: 'cloudflare',
+      provider_session_id: `${prefix}vendor-6`,
+      scheduling_tier: 'primary',
+      placement: 'cloud_only',
+      started_at: daysAgo(6),
+      ended_at: iso(Date.parse(daysAgo(6)) + 30 * 1000),
+      duration_seconds: 30,
+      end_reason: 'activity_timeout',
+      billable_seconds: 30,
+      estimated_cost: 0.00075,
+      free_quota_seconds: 0,
+      charged_cost: 0.00075,
+    },
+    // 其它过期：六天前的另一小时
+    {
+      session_id: `${prefix}sess-expired`,
+      user_id: userId,
+      machine_id: machineId,
+      provider: 'cf-free',
+      provider_kind: 'cloudflare',
+      provider_session_id: `${prefix}vendor-7`,
+      scheduling_tier: 'primary',
+      placement: 'auto',
+      started_at: daysAgo(6, 5),
+      ended_at: iso(Date.parse(daysAgo(6, 5)) + 15 * 1000),
+      duration_seconds: 15,
+      end_reason: 'expired',
+      billable_seconds: 15,
+      estimated_cost: 0.000375,
+      free_quota_seconds: 0,
+      charged_cost: 0.000375,
+    },
+  ];
+
+  const seededUsage = await seed(request, { cloudUsage: usageRows });
+
+  return {
+    user: { id: userId, username: `${prefix}cloud_user` },
+    machineId,
+    usageIds: seededUsage.cloudUsage ?? [],
+    reconciliationIds: seeded.cloudReconciliation ?? [],
+    currentPeriod: new Date(now).toISOString().slice(0, 7),
+  };
+}
+
+/** 云端价目重置为默认种子（改价目的用例结束后来一发，避免影响别的用例） */
+export async function resetCloudPricing(request: APIRequestContext): Promise<void> {
+  await seed(request, { cloudPricingReset: true });
 }

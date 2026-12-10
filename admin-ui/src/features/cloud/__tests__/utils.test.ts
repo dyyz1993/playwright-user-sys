@@ -155,7 +155,6 @@ describe('优先级条', () => {
     expect(onlyAuto).toBe('扩容档 3 个（20%）、兜底档 12 个（80%）；其中 15 个是本地满了自动落到云端的');
     expect(buildPrioritySummary(buildTierSegments(tiers), [])).toBe('扩容档 3 个（20%）、兜底档 12 个（80%）');
   });
-
 });
 
 describe('buildQuotaView', () => {

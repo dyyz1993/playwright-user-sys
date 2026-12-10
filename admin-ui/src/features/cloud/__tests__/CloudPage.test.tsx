@@ -166,15 +166,31 @@ const reconciliationPayload = {
   response: ok,
 };
 
+/** 按路径分发 mock 响应；调用的 query 参数自己记录下来断言（重载推不出形状，as never 收敛） */
+const overviewQueries: Record<string, unknown>[] = [];
+const usageQueries: Record<string, unknown>[] = [];
+
 function mockApi({
   overview = overviewPayload(),
   usage = usagePayload,
   pricing = pricingPayload,
   reconciliation = reconciliationPayload,
 }: { overview?: unknown; usage?: unknown; pricing?: unknown; reconciliation?: unknown } = {}) {
-  vi.mocked(client.GET).mockImplementation((async (path: string) => {
-    if (path === '/api/admin/cloud/overview') return overview;
-    if (path === '/api/admin/cloud/usage') return usage;
+  overviewQueries.length = 0;
+  usageQueries.length = 0;
+  vi.mocked(client.GET).mockImplementation((async (
+    path: string,
+    init?: { params?: { query?: Record<string, unknown> } }
+  ) => {
+    const query = init?.params?.query ?? {};
+    if (path === '/api/admin/cloud/overview') {
+      overviewQueries.push(query);
+      return overview;
+    }
+    if (path === '/api/admin/cloud/usage') {
+      usageQueries.push(query);
+      return usage;
+    }
     if (path === '/api/admin/cloud/pricing') return pricing;
     if (path === '/api/admin/cloud/reconciliation') return reconciliation;
     throw new Error(`unexpected path: ${path}`);
@@ -182,17 +198,12 @@ function mockApi({
 }
 
 /** 直接取请求的 query 对象：undefined 表示「没带这个参数」，比拼 URL 串可靠 */
-/** mock.calls 的元素在重载下推不出形状，这里按「(path, init)」收窄后再取 query */
 function overviewCalls(): Record<string, unknown>[] {
-  return (vi.mocked(client.GET).mock.calls as unknown as Array<[string, { params: { query: Record<string, unknown> } }]>)
-    .filter(([path]) => path === '/api/admin/cloud/overview')
-    .map(([, init]) => init.params.query);
+  return overviewQueries;
 }
 
 function usageCalls(): Record<string, unknown>[] {
-  return (vi.mocked(client.GET).mock.calls as unknown as Array<[string, { params: { query: Record<string, unknown> } }]>)
-    .filter(([path]) => path === '/api/admin/cloud/usage')
-    .map(([, init]) => init.params.query);
+  return usageQueries;
 }
 
 function lastUsageCall(): Record<string, unknown> {

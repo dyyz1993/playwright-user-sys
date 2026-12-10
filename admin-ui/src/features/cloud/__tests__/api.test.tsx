@@ -64,13 +64,26 @@ const reconciliationPayload = {
   response: okResponse,
 };
 
+/** mockImplementation 的重载推不出形状，用 as never 收敛；调用的 query 参数自己记录下来断言 */
+const overviewQueries: Record<string, unknown>[] = [];
+const usageQueries: Record<string, unknown>[] = [];
+
 describe('cloud api hooks', () => {
   let queryClient: QueryClient;
 
   beforeEach(() => {
     vi.resetAllMocks();
+    overviewQueries.length = 0;
+    usageQueries.length = 0;
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-    vi.mocked(client.GET).mockImplementation((async () => overviewPayload) as never);
+    vi.mocked(client.GET).mockImplementation((async (
+      path: string,
+      init?: { params?: { query?: Record<string, unknown> } }
+    ) => {
+      if (path === '/api/admin/cloud/overview') overviewQueries.push(init?.params?.query ?? {});
+      if (path === '/api/admin/cloud/usage') usageQueries.push(init?.params?.query ?? {});
+      return overviewPayload;
+    }) as never);
   });
 
   afterEach(() => {
@@ -82,10 +95,7 @@ describe('cloud api hooks', () => {
       wrapper: createWrapper(queryClient),
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(vi.mocked(client.GET)).toHaveBeenCalledWith(
-      '/api/admin/cloud/overview',
-      expect.objectContaining({ params: { query: { from: '2026-12-01', to: '2026-12-10' } } })
-    );
+    expect(overviewQueries).toEqual([{ from: '2026-12-01', to: '2026-12-10' }]);
   });
 
   it('流水把 URL 参数映射成接口参数；placement 一起携带', async () => {
@@ -100,19 +110,12 @@ describe('cloud api hooks', () => {
       wrapper: createWrapper(queryClient),
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    const calls = vi.mocked(client.GET).mock.calls as unknown as Array<[string, { params: { query: Record<string, unknown> } }]>;
-    const call = calls.find(([path]) => path === '/api/admin/cloud/usage');
-    expect(call).toBeTruthy();
-    expect(call?.[1]).toMatchObject({
-      params: {
-        query: expect.objectContaining({
-          userId: 9,
-          endReason: 'swept',
-          page: 2,
-          limit: 50,
-          placement: 'cloud_only',
-        }),
-      },
+    expect(usageQueries[usageQueries.length - 1]).toMatchObject({
+      userId: 9,
+      endReason: 'swept',
+      page: 2,
+      limit: 50,
+      placement: 'cloud_only',
     });
   });
 
@@ -122,10 +125,11 @@ describe('cloud api hooks', () => {
       wrapper: createWrapper(queryClient),
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    const calls = vi.mocked(client.GET).mock.calls as unknown as Array<[string, { params: { query: Record<string, unknown> } }]>;
-    const call = calls.find(([path]) => path === '/api/admin/cloud/usage');
-    expect(call?.[1]).toMatchObject({
-      params: { query: expect.objectContaining({ userId: undefined, endReason: undefined, page: 1, limit: 20 }) },
+    expect(usageQueries[usageQueries.length - 1]).toMatchObject({
+      userId: undefined,
+      endReason: undefined,
+      page: 1,
+      limit: 20,
     });
   });
 

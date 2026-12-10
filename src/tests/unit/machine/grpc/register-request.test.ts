@@ -77,12 +77,7 @@ describe('buildRegisterRequest', () => {
   it('max_sessions = min(MAX_SESSIONS, provider 并发上限之和)：MAX_SESSIONS 更小', () => {
     const runtime = runtimeOf([{ name: 'cf-free', kind: 'cloudflare', maxConcurrent: 100 }]);
 
-    const request = buildRegisterRequest(
-      { ...CONFIG, maxSessions: 4 },
-      '192.0.2.20',
-      SYSTEM_INFO,
-      runtime
-    );
+    const request = buildRegisterRequest({ ...CONFIG, maxSessions: 4 }, '192.0.2.20', SYSTEM_INFO, runtime);
 
     expect(request.max_sessions).toBe(4);
   });

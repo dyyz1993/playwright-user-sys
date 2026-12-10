@@ -188,7 +188,7 @@ describe('ensureColumns（MySQL SQL 生成，toSQL 断言、不连库）', () =>
 
   it('users.allow_cloud：integer not null default 0（MySQL 5.7 没有 boolean，落 tinyint）', () => {
     const sql = compileAlter('users', (t) => t.integer('allow_cloud').notNullable().defaultTo(0));
-    expect(sql).toContain('add `allow_cloud` int not null default \'0\'');
+    expect(sql).toContain("add `allow_cloud` int not null default '0'");
   });
 
   it('sessions 三个快照列：varchar(16) / varchar(64) / varchar(128)', () => {

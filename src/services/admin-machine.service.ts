@@ -142,7 +142,8 @@ export async function updateMachineConfig(
         schedulingTier: {
           before: existingMachine.schedulingTier,
           after: updatedMachine.schedulingTier,
-          changed: body.schedulingTier !== undefined && existingMachine.schedulingTier !== updatedMachine.schedulingTier,
+          changed:
+            body.schedulingTier !== undefined && existingMachine.schedulingTier !== updatedMachine.schedulingTier,
         },
       },
     });

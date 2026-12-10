@@ -1,10 +1,6 @@
 import { SessionModel } from '../models/session/index.js';
 import { MachineModel } from '../models/machine.model.js';
-import {
-  SessionStatus,
-  SessionCreateOptions,
-  WebhookEventType,
-} from '@shared/types/index.js';
+import { SessionStatus, SessionCreateOptions, WebhookEventType } from '@shared/types/index.js';
 import type { CloudPlacement, MachineInfo, SchedulingTier } from '@shared/types/index.js';
 import { logger } from '@shared/utils/logger.js';
 import { createWebhookEvent } from '../utils/webhook.js';

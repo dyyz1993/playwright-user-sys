@@ -6,7 +6,12 @@ import { describe, it, expect } from 'vitest';
 import { resolveCloudPlacement, CloudNotAllowedError } from '../../../services/cloud-placement.js';
 
 describe('resolveCloudPlacement', () => {
-  const noLocalCapability = { proxy: undefined, proxyBypass: undefined, sharedUserData: undefined, storageStatePath: undefined };
+  const noLocalCapability = {
+    proxy: undefined,
+    proxyBypass: undefined,
+    sharedUserData: undefined,
+    storageStatePath: undefined,
+  };
 
   it('带 proxy → local（代理只有本地机器有）', () => {
     expect(
@@ -28,7 +33,10 @@ describe('resolveCloudPlacement', () => {
 
   it('带 storageStatePath → local（本地登录态文件在云端读不到）', () => {
     expect(
-      resolveCloudPlacement({ options: { ...noLocalCapability, storageStatePath: 'data/state.json' }, allowCloud: true })
+      resolveCloudPlacement({
+        options: { ...noLocalCapability, storageStatePath: 'data/state.json' },
+        allowCloud: true,
+      })
     ).toBe('local');
   });
 
@@ -60,9 +68,7 @@ describe('resolveCloudPlacement', () => {
   });
 
   it('Demo 会话一律 local（即使账号开了云端、即使显式 cloud: true）', () => {
-    expect(
-      resolveCloudPlacement({ options: { ...noLocalCapability }, allowCloud: true, isDemo: true })
-    ).toBe('local');
+    expect(resolveCloudPlacement({ options: { ...noLocalCapability }, allowCloud: true, isDemo: true })).toBe('local');
     expect(
       resolveCloudPlacement({ options: { ...noLocalCapability, cloud: true }, allowCloud: true, isDemo: true })
     ).toBe('local');
@@ -70,7 +76,10 @@ describe('resolveCloudPlacement', () => {
 
   it('本地能力字段优先级最高：带 proxy + cloud: true 也落 local 而不是报错', () => {
     expect(
-      resolveCloudPlacement({ options: { ...noLocalCapability, proxy: 'http://192.0.2.1:8080', cloud: true }, allowCloud: false })
+      resolveCloudPlacement({
+        options: { ...noLocalCapability, proxy: 'http://192.0.2.1:8080', cloud: true },
+        allowCloud: false,
+      })
     ).toBe('local');
   });
 });

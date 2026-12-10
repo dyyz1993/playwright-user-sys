@@ -185,7 +185,7 @@ describe('proto-loader 实测：RegisterRequest.remote_backend（optional 消息
 });
 
 describe('proto-loader 实测：SessionResponse 的 remote_* 字段', () => {
-  it('RPT-07: 本地会话（不带 remote_*）→ 三个字段都是默认值（\'\' / \'\' / \'0\'）', () => {
+  it("RPT-07: 本地会话（不带 remote_*）→ 三个字段都是默认值（'' / '' / '0'）", () => {
     const sessionResponse = loadMessage(protoPath, 'machine.SessionResponse');
     const decoded = roundtrip(sessionResponse, {
       session_id: 'session-1',

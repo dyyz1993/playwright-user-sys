@@ -55,7 +55,10 @@ const trxStubs = vi.hoisted(() => {
 });
 
 vi.mock('../../../config/database.js', () => ({
-  db: Object.assign(vi.fn(() => trxStubs.users), { transaction: trxStubs.transaction, fn: { now: vi.fn() }, raw: vi.fn() }),
+  db: Object.assign(
+    vi.fn(() => trxStubs.users),
+    { transaction: trxStubs.transaction, fn: { now: vi.fn() }, raw: vi.fn() }
+  ),
 }));
 
 describe('管理接口的云端字段（改档位 / 改开关 + 审计）', () => {
@@ -130,9 +133,7 @@ describe('管理接口的云端字段（改档位 / 改开关 + 审计）', () =
     const service = await import('../../../services/user.service.js');
     await service.updateUser(7, { allowCloud: false }, 1);
 
-    expect(trxStubs.users.update).toHaveBeenCalledWith(
-      expect.objectContaining({ allow_cloud: 0 })
-    );
+    expect(trxStubs.users.update).toHaveBeenCalledWith(expect.objectContaining({ allow_cloud: 0 }));
   });
 
   it('路由 schema：非法档位被拒（路由回 400 的同一份校验）', async () => {

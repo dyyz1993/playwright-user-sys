@@ -183,8 +183,8 @@ describe('云端浏览器池化调度集成测试', () => {
 
     expect(response.statusCode).toBe(403);
     expect(JSON.stringify(response.json)).toContain('该账号未开通云端浏览器');
-    expect((await countCreatedSessionsOn(userId, LOCAL_MACHINE))).toBe(0);
-    expect((await countCreatedSessionsOn(userId, GATEWAY))).toBe(0);
+    expect(await countCreatedSessionsOn(userId, LOCAL_MACHINE)).toBe(0);
+    expect(await countCreatedSessionsOn(userId, GATEWAY)).toBe(0);
   });
 
   it('POOL-I4: cloud: true 且账号开了云端 → 即使主力有空也只落云端', async () => {

@@ -71,7 +71,8 @@ export type SessionListItemWithMachine = Session & SessionRelationColumns;
 function cloudSnapshotFields(raw: SessionDbRow): { backendType: string; remoteProvider: string | null } {
   return {
     backendType: typeof raw.backend_type === 'string' && raw.backend_type !== '' ? raw.backend_type : 'local',
-    remoteProvider: raw.remote_provider === undefined || raw.remote_provider === null ? null : String(raw.remote_provider),
+    remoteProvider:
+      raw.remote_provider === undefined || raw.remote_provider === null ? null : String(raw.remote_provider),
   };
 }
 

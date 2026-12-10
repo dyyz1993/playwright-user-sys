@@ -138,12 +138,7 @@ export class GrpcClient extends EventEmitter {
       };
 
       return new Promise((resolve, reject) => {
-        const request = buildRegisterRequest(
-          this.config,
-          getLocalIpAddress(),
-          systemInfo,
-          getRemoteBrowserRuntime()
-        );
+        const request = buildRegisterRequest(this.config, getLocalIpAddress(), systemInfo, getRemoteBrowserRuntime());
 
         logger.info('注册机器:', request);
 
@@ -171,12 +166,7 @@ export class GrpcClient extends EventEmitter {
           disk: 1000000000,
         };
 
-        const request = buildRegisterRequest(
-          this.config,
-          getLocalIpAddress(),
-          systemInfo,
-          getRemoteBrowserRuntime()
-        );
+        const request = buildRegisterRequest(this.config, getLocalIpAddress(), systemInfo, getRemoteBrowserRuntime());
 
         logger.info('使用默认磁盘空间注册机器:', request);
 

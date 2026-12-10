@@ -18,11 +18,14 @@ vi.mock('../../../config/database.js', () => {
     count: vi.fn().mockReturnThis(),
     first: vi.fn(async () => ({ count: 1 })),
   };
-  const db = Object.assign(vi.fn(() => chain), {
-    transaction: vi.fn(),
-    fn: { now: vi.fn() },
-    raw: vi.fn(),
-  });
+  const db = Object.assign(
+    vi.fn(() => chain),
+    {
+      transaction: vi.fn(),
+      fn: { now: vi.fn() },
+      raw: vi.fn(),
+    }
+  );
   return { db };
 });
 

@@ -6,7 +6,10 @@ export const MAX_MACHINE_INSTANCES = 1000;
 
 /** 调度档位（云端浏览器池化调度）：主力 / 扩容 / 兜底，文案给管理员的 400 提示用 */
 export const SCHEDULING_TIER_VALUES = ['primary', 'overflow', 'fallback'] as const;
-export const schedulingTierSchema = enumOf(SCHEDULING_TIER_VALUES, '无效的调度档位（可选: primary / overflow / fallback）');
+export const schedulingTierSchema = enumOf(
+  SCHEDULING_TIER_VALUES,
+  '无效的调度档位（可选: primary / overflow / fallback）'
+);
 
 // IPv4 点分十进制（每段 0-255），替换路由里手写的正则
 const IPV4_REGEX = /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/;

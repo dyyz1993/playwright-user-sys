@@ -158,9 +158,12 @@ vi.mock('../../../config/database.js', () => {
     first: vi.fn().mockResolvedValue({ allow_cloud: 0, count: 0 }),
   };
   return {
-    db: Object.assign(vi.fn(() => universalChain), {
-      transaction: vi.fn(),
-    }),
+    db: Object.assign(
+      vi.fn(() => universalChain),
+      {
+        transaction: vi.fn(),
+      }
+    ),
   };
 });
 
@@ -1314,10 +1317,10 @@ describe('SessionService', () => {
       await createBrowserSession(1, { sharedUserData: true });
       expect(affinityMock.find).not.toHaveBeenCalled();
       expect(MachineModel.findAvailable).toHaveBeenCalledWith({
-      preferMachineId: undefined,
-      backend: 'local',
-      tiers: ['primary', 'overflow'],
-    });
+        preferMachineId: undefined,
+        backend: 'local',
+        tiers: ['primary', 'overflow'],
+      });
     } finally {
       // 不能用 restoreAllMocks：它会把 uuid 等 vi.fn 的实现一起清掉
       envSpy.mockRestore();

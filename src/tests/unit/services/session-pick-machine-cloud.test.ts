@@ -253,9 +253,7 @@ describe('pickMachineForNewSession - 两趟选机器', () => {
     const machine = await pick(1, options, 'local', false);
 
     expect(machine.id).toBe('gateway-1');
-    expect(findAvailableMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({ tiers: ['fallback'] })
-    );
+    expect(findAvailableMock).toHaveBeenLastCalledWith(expect.objectContaining({ tiers: ['fallback'] }));
   });
 
   it('PICK-CLD-4: 兜底档自己也全熔断 → 抛第一趟记住的那个错误', async () => {

@@ -1,10 +1,6 @@
 import { SessionModel } from '../models/session/index.js';
 // 两个容量错误要 instanceof 判断，必须是值导入（type-only 导入运行时是 undefined）
-import {
-  MachineModel,
-  AllMachinesOverloadedError,
-  AllMachinesTrippedError,
-} from '../models/machine.model.js';
+import { MachineModel, AllMachinesOverloadedError, AllMachinesTrippedError } from '../models/machine.model.js';
 import { SessionStatus, SessionCreateOptions, WebhookEventType } from '@shared/types/index.js';
 import type { CloudPlacement, MachineInfo, SchedulingTier } from '@shared/types/index.js';
 import { logger } from '@shared/utils/logger.js';

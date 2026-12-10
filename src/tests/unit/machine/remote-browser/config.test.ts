@@ -180,3 +180,135 @@ describe('getRemoteBrowserRuntime（env + 文件）', () => {
     expect(second).toBe(first);
   });
 });
+
+describe('PR-3 新 kind（kernel / browserbase / hyperbrowser；browserless 被配置层拒绝）', () => {
+  const NEW_ENV_KEYS = ['KERNEL_KEY', 'BB_KEY', 'HB_KEY'];
+  const prevValues: Record<string, string | undefined> = {};
+
+  beforeEach(() => {
+    for (const key of NEW_ENV_KEYS) {
+      prevValues[key] = process.env[key];
+      delete process.env[key];
+    }
+  });
+
+  afterEach(() => {
+    for (const key of NEW_ENV_KEYS) {
+      if (prevValues[key] === undefined) delete process.env[key];
+      else process.env[key] = prevValues[key];
+    }
+  });
+
+  const THREE_KINDS_JSON = JSON.stringify({
+    providers: [
+      { name: 'k', kind: 'kernel', apiKeyEnv: 'KERNEL_KEY', maxConcurrent: 5, keepAliveMs: 60000 },
+      { name: 'bb', kind: 'browserbase', apiKeyEnv: 'BB_KEY', maxConcurrent: 3, region: 'ap-southeast-1' },
+      { name: 'hb', kind: 'hyperbrowser', apiKeyEnv: 'HB_KEY', maxConcurrent: 2 },
+    ],
+  });
+
+  it('三种 kind 全配置 + env 齐全：都构建出来，kind / name / 摘要对得上', () => {
+    fs.writeFileSync(configPath, THREE_KINDS_JSON, 'utf-8');
+    process.env.REMOTE_BROWSERS_CONFIG = configPath;
+    process.env.KERNEL_KEY = 'fake-kernel-key';
+    process.env.BB_KEY = 'fake-bb-key';
+    process.env.HB_KEY = 'fake-hb-key';
+
+    const runtime = getRemoteBrowserRuntime();
+    expect(runtime).not.toBeNull();
+    expect(runtime!.providers.map((provider) => provider.kind)).toEqual(['kernel', 'browserbase', 'hyperbrowser']);
+    expect(runtime!.findProvider('hb')).toBeDefined();
+    expect(runtime!.summary()).toContain('k(kernel');
+    // 密钥值绝不进日志
+    expect(allLogText()).not.toContain('fake-kernel-key');
+    expect(allLogText()).not.toContain('fake-bb-key');
+  });
+
+  it('kind=browserless：解析即拒绝，错误说清原因（实测每条 ws 连接新开一个浏览器）', () => {
+    // 字段齐全也一样拒：拒绝原因是模式不兼容，不是缺配置
+    const full = JSON.stringify({
+      providers: [
+        {
+          name: 'bl',
+          kind: 'browserless',
+          apiKeyEnv: 'BL_KEY',
+          maxConcurrent: 2,
+          maxSessionSeconds: 120,
+        },
+      ],
+    });
+    expect(() => parseRemoteBrowsersConfigJson(full)).toThrow(/browserless 暂不受支持/);
+    expect(() => parseRemoteBrowsersConfigJson(full)).toThrow(/每条 WebSocket 连接都会新开一个浏览器/);
+
+    // 字段残缺也是同一条拒绝原因（不会叠加「缺 apiKeyEnv」之类的噪音）
+    const bare = JSON.stringify({ providers: [{ name: 'a', kind: 'browserless', maxConcurrent: 1 }] });
+    expect(() => parseRemoteBrowsersConfigJson(bare)).toThrow(/browserless 暂不受支持/);
+    expect(() => parseRemoteBrowsersConfigJson(bare)).not.toThrow(/需要 apiKeyEnv/);
+  });
+
+  it('缺 apiKeyEnv / apiTokenEnv：解析期就报错（三种 kind 各来一遍）', () => {
+    for (const kind of ['kernel', 'browserbase', 'hyperbrowser']) {
+      const bad = JSON.stringify({ providers: [{ name: 'a', kind, maxConcurrent: 1 }] });
+      expect(() => parseRemoteBrowsersConfigJson(bad)).toThrow(new RegExp(`kind=${kind} 需要 apiKeyEnv`));
+    }
+  });
+
+  it('apiKeyEnv 与 apiTokenEnv 等价：kernel 只配 apiTokenEnv 也能构建', () => {
+    const aliased = JSON.stringify({
+      providers: [{ name: 'k', kind: 'kernel', apiTokenEnv: 'KERNEL_KEY', maxConcurrent: 1 }],
+    });
+    fs.writeFileSync(configPath, aliased, 'utf-8');
+    process.env.REMOTE_BROWSERS_CONFIG = configPath;
+    process.env.KERNEL_KEY = 'fake-kernel-key';
+    const runtime = getRemoteBrowserRuntime();
+    expect(runtime!.providers).toHaveLength(1);
+    expect(runtime!.providers[0].kind).toBe('kernel');
+  });
+
+  it('maxSessionSeconds 显式配置原样保留（不按 kind 夹取），不填留空（默认在构建时决定）', () => {
+    const config = parseRemoteBrowsersConfigJson(THREE_KINDS_JSON);
+    expect(config.providers.every((provider) => provider.maxSessionSeconds === undefined)).toBe(true);
+    const custom = parseRemoteBrowsersConfigJson(
+      JSON.stringify({
+        providers: [{ name: 'bb', kind: 'browserbase', apiKeyEnv: 'BB_KEY', maxConcurrent: 1, maxSessionSeconds: 900 }],
+      })
+    );
+    expect(custom.providers[0].maxSessionSeconds).toBe(900);
+  });
+
+  it('maxSessionSeconds 不填默认 600（browserbase / hyperbrowser）', () => {
+    fs.writeFileSync(configPath, THREE_KINDS_JSON, 'utf-8');
+    process.env.REMOTE_BROWSERS_CONFIG = configPath;
+    process.env.KERNEL_KEY = 'fake-kernel-key';
+    process.env.BB_KEY = 'fake-bb-key';
+    process.env.HB_KEY = 'fake-hb-key';
+
+    const runtime = getRemoteBrowserRuntime();
+    expect(runtime).not.toBeNull();
+    const bb = runtime!.findProvider('bb') as unknown as { maxSessionSeconds: number };
+    expect(bb.maxSessionSeconds).toBe(600);
+    const hb = runtime!.findProvider('hb') as unknown as { maxSessionSeconds: number };
+    expect(hb.maxSessionSeconds).toBe(600);
+  });
+
+  it('凭据 env 缺失：该 provider 跳过并 warn（只打环境变量名）；全缺 = 功能关闭', () => {
+    fs.writeFileSync(configPath, THREE_KINDS_JSON, 'utf-8');
+    process.env.REMOTE_BROWSERS_CONFIG = configPath;
+    process.env.KERNEL_KEY = 'fake-kernel-key';
+
+    const runtime = getRemoteBrowserRuntime();
+    expect(runtime).not.toBeNull();
+    expect(runtime!.providers).toHaveLength(1);
+    expect(runtime!.providers[0].kind).toBe('kernel');
+    const warnText = JSON.stringify(mockLogger.warn.mock.calls);
+    expect(warnText).toContain('BB_KEY');
+    expect(warnText).not.toContain('fake-bb-key');
+
+    // 全缺：没有可用 provider → 关闭
+    resetRemoteBrowserRuntimeForTests();
+    vi.clearAllMocks();
+    delete process.env.KERNEL_KEY;
+    expect(getRemoteBrowserRuntime()).toBeNull();
+    expect(JSON.stringify(mockLogger.warn.mock.calls)).toContain('没有可用的 provider');
+  });
+});

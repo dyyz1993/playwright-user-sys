@@ -3,16 +3,52 @@ import { z } from 'zod';
 import { logger } from '@shared/utils/logger.js';
 import { CloudflareRemoteBrowserProvider } from './providers/cloudflare.js';
 import { StaticWsRemoteBrowserProvider } from './providers/static-ws.js';
+import { KernelRemoteBrowserProvider } from './providers/kernel.js';
+import { BrowserbaseRemoteBrowserProvider } from './providers/browserbase.js';
+import { HyperbrowserRemoteBrowserProvider } from './providers/hyperbrowser.js';
 import { selectRemoteProvider } from './selector.js';
 import type { RemoteBrowserProvider } from './provider.js';
 
 /**
- * 远程浏览器后端配置（PR-1）。
+ * 远程浏览器后端配置（PR-1 起步，PR-3 扩到六种 kind）。
  *
  * 环境变量 REMOTE_BROWSERS_CONFIG 指向一个 JSON 文件；**没设这个 env 或文件不存在 =
  * 功能完全关闭**，机器端行为与没有这个功能时逐字节一致。
  * 文件里只放环境变量的名字（凭据名），不放密钥值；运行时从进程环境取值，
  * 取不到的 provider 跳过并 warn 一次，密钥值绝不进日志。
+ *
+ * 文件示例（providers 数组，kind 决定必填项）：
+ * ```json
+ * {
+ *   "providers": [
+ *     { "name": "cf-free", "kind": "cloudflare", "accountIdEnv": "CF_ACCOUNT_ID",
+ *       "apiTokenEnv": "CF_API_TOKEN", "maxConcurrent": 3, "keepAliveMs": 600000,
+ *       "dailyBudgetMinutes": 9 },
+ *     { "name": "kernel", "kind": "kernel", "apiKeyEnv": "KERNEL_API_KEY",
+ *       "maxConcurrent": 5, "keepAliveMs": 60000 },
+ *     { "name": "browserbase", "kind": "browserbase", "apiKeyEnv": "BROWSERBASE_API_KEY",
+ *       "maxConcurrent": 3, "region": "ap-southeast-1", "maxSessionSeconds": 600 },
+ *     // hyperbrowser 免费档每月 5,000 credits（月刷新）、1 个并发浏览器、无需绑卡；
+ *     // 每多一个并发要升级档位，所以免费档 maxConcurrent 填 1
+ *     { "name": "hyperbrowser", "kind": "hyperbrowser", "apiKeyEnv": "HYPERBROWSER_API_KEY",
+ *       "maxConcurrent": 1, "maxSessionSeconds": 600 },
+ *     { "name": "manual", "kind": "static-ws", "wsEndpointEnv": "TEST_WS", "maxConcurrent": 1 }
+ *   ]
+ * }
+ * ```
+ * 注意：kind=browserless 目前配置层直接拒绝（解析即报错）。实测（2026-12）这家
+ * 每条 WebSocket 连接都会新开一个浏览器，网关和客户端连上的不是同一个浏览器，
+ * 与「一个厂商会话 = 一个可多方同时接入的浏览器」的模型不符；适配器保留在
+ * providers/browserless.ts，等机器端支持单连接多路复用后再开放。
+ *
+ * 字段说明：
+ * - `apiKeyEnv` 是 `apiTokenEnv` 的通用别名（kernel / browserbase / hyperbrowser
+ *   三种 kind 二选一，都填时 apiKeyEnv 优先）；
+ * - `region`：browserbase 的会话区域（缺省 ap-southeast-1）、hyperbrowser 的会话区域
+ *   （缺省不传，走厂商默认）；其它 kind 忽略；
+ * - `maxSessionSeconds`：会话总时长上限（秒）；显式配置一律尊重（不按 kind 夹取），
+ *   不填默认 600，browserbase / hyperbrowser 换算成各家创建参数的会话时长；
+ * - `keepAliveMs`：cloudflare / kernel 的保活毫秒数（kernel 换算成 timeout_seconds）。
  *
  * 坏配置（JSON 解析失败、重复 name、非法 kind、maxConcurrent < 1、kind 缺必填字段）
  * 抛人话错误：机器端入口在启动时调用 getRemoteBrowserRuntime() 完成校验，配置坏了直接启动失败。
@@ -23,20 +59,41 @@ const nonEmptyString = z.string().trim().min(1);
 const remoteProviderItemSchema = z
   .object({
     name: nonEmptyString,
-    kind: z.enum(['cloudflare', 'static-ws']),
+    kind: z.enum(['cloudflare', 'static-ws', 'kernel', 'browserbase', 'hyperbrowser', 'browserless']),
     /** cloudflare：账号 ID 存在哪个环境变量里 */
     accountIdEnv: nonEmptyString.optional(),
     /** cloudflare：API Token 存在哪个环境变量里 */
     apiTokenEnv: nonEmptyString.optional(),
     /** static-ws：固定 ws 地址存在哪个环境变量里 */
     wsEndpointEnv: nonEmptyString.optional(),
+    /** kernel / browserbase / hyperbrowser：API Key 存在哪个环境变量里（apiTokenEnv 的通用别名） */
+    apiKeyEnv: nonEmptyString.optional(),
+    /** browserbase / hyperbrowser：会话区域 */
+    region: nonEmptyString.optional(),
+    /** 会话总时长上限（秒）；显式配置一律尊重，不填默认 600 */
+    maxSessionSeconds: z.coerce.number().int().positive().optional(),
     maxConcurrent: z.coerce.number().int().min(1, 'maxConcurrent 必须 >= 1'),
-    /** cloudflare：创建会话时带的 keep_alive（毫秒） */
+    /** cloudflare / kernel：创建会话时带的保活毫秒数（kernel 换算成 timeout_seconds） */
     keepAliveMs: z.coerce.number().int().positive().optional(),
-    /** cloudflare：当日运行分钟预算 */
+    /** 当日运行分钟预算（所有需要凭据的 kind 通用） */
     dailyBudgetMinutes: z.coerce.number().int().positive().optional(),
   })
   .superRefine((item, ctx) => {
+    // browserless 不作为可选 kind 提供（kind 枚举里保留它是为了给出说清原因的
+    // 错误，而不是泛泛的「非法 kind」）：实测（2026-12）这家每条 WebSocket 连接
+    // 都会新开一个浏览器，网关和客户端连上的不是同一个浏览器，与「一个厂商
+    // 会话 = 一个可多方同时接入的浏览器」的模型不符。适配器保留在
+    // providers/browserless.ts，等机器端支持单连接多路复用后再开放。
+    if (item.kind === 'browserless') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['kind'],
+        message:
+          'browserless 暂不受支持：这家每条 WebSocket 连接都会新开一个浏览器，网关和客户端连上的不是同一个浏览器（2026-12 实测）；等机器端支持单连接多路复用后再开放',
+      });
+      // 已有说明性的拒绝原因，不再叠加「缺 apiKeyEnv」之类的必填项检查
+      return;
+    }
     if (item.kind === 'cloudflare') {
       if (!item.accountIdEnv) {
         ctx.addIssue({
@@ -58,6 +115,18 @@ const remoteProviderItemSchema = z
         code: z.ZodIssueCode.custom,
         path: ['wsEndpointEnv'],
         message: 'kind=static-ws 需要 wsEndpointEnv',
+      });
+    }
+    // 这三种 kind 靠一把 API Key 鉴权：apiKeyEnv / apiTokenEnv 二选一
+    if (
+      (item.kind === 'kernel' || item.kind === 'browserbase' || item.kind === 'hyperbrowser') &&
+      !item.apiKeyEnv &&
+      !item.apiTokenEnv
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['apiKeyEnv'],
+        message: `kind=${item.kind} 需要 apiKeyEnv（或等价的 apiTokenEnv）`,
       });
     }
   });
@@ -139,6 +208,32 @@ function buildProviders(config: RemoteBrowsersConfig, env: NodeJS.ProcessEnv): R
           dailyBudgetMinutes: item.dailyBudgetMinutes,
         })
       );
+    } else if (item.kind === 'kernel' || item.kind === 'browserbase' || item.kind === 'hyperbrowser') {
+      const apiKey = resolveApiKey(item, env);
+      if (!apiKey) {
+        // 只打环境变量名，绝不打值
+        logger.warn(
+          `远程浏览器 provider "${item.name}" 跳过：环境变量未设置 (${item.apiKeyEnv ?? '-'}, ${item.apiTokenEnv ?? '-'})`
+        );
+        continue;
+      }
+      const base = {
+        name: item.name,
+        apiKey,
+        maxConcurrent: item.maxConcurrent,
+        dailyBudgetMinutes: item.dailyBudgetMinutes,
+        maxSessionSeconds: item.maxSessionSeconds,
+      };
+      if (item.kind === 'kernel') {
+        providers.push(new KernelRemoteBrowserProvider({ ...base, keepAliveMs: item.keepAliveMs }));
+      } else if (item.kind === 'browserbase') {
+        providers.push(new BrowserbaseRemoteBrowserProvider({ ...base, region: item.region }));
+      } else {
+        providers.push(new HyperbrowserRemoteBrowserProvider({ ...base, region: item.region }));
+      }
+      // kind=browserless 在解析层就已拒绝（见 remoteProviderItemSchema 的 superRefine），
+      // 不会走进 buildProviders；适配器保留在 providers/browserless.ts，等支持
+      // 单连接多路复用后再接回构建分支
     } else {
       const wsEndpoint = item.wsEndpointEnv ? env[item.wsEndpointEnv] : undefined;
       if (!wsEndpoint) {
@@ -155,6 +250,11 @@ function buildProviders(config: RemoteBrowsersConfig, env: NodeJS.ProcessEnv): R
     }
   }
   return providers;
+}
+
+/** 三种 API Key kind 的取值：apiKeyEnv / apiTokenEnv 等价，都填时 apiKeyEnv 优先 */
+function resolveApiKey(item: { apiKeyEnv?: string; apiTokenEnv?: string }, env: NodeJS.ProcessEnv): string | undefined {
+  return (item.apiKeyEnv ? env[item.apiKeyEnv] : undefined) ?? (item.apiTokenEnv ? env[item.apiTokenEnv] : undefined);
 }
 
 function buildRuntime(env: NodeJS.ProcessEnv, readFile: (p: string) => string): RemoteBrowserRuntime | null {

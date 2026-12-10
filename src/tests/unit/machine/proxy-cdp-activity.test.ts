@@ -12,6 +12,8 @@ const mockSessionManager = vi.hoisted(() => ({
   handleDisconnection: vi.fn(),
   getPort: vi.fn().mockReturnValue(9333),
   getPath: vi.fn().mockReturnValue('/devtools/browser/abc'),
+  // 本地会话：SessionInfo 在 Map 里且没有 remote 字段（远程会话的透传用例在 remote-browser/ 下）
+  getSession: vi.fn().mockReturnValue({ port: 9333, path: '/devtools/browser/abc' }),
 }));
 
 vi.mock('../../../machine/browser.service.js', () => ({

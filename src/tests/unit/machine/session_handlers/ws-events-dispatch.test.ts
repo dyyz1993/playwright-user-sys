@@ -7,6 +7,8 @@ vi.mock('../../../../machine/browser.service.js', () => ({
   browserService: {
     updateSessionActivity: vi.fn(),
     getTransformedCoordinates: vi.fn((_sessionId: string, x: number, y: number) => ({ tx: x, ty: y })),
+    // 文件操作守卫经 getSession 判断会话是否远程；undefined = 非远程，走原路径
+    getSession: () => undefined,
   },
 }));
 

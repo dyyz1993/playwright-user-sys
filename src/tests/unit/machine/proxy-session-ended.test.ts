@@ -8,13 +8,26 @@ import { EventEmitter } from 'events';
 import * as net from 'net';
 import type { IncomingMessage } from 'http';
 
-const mockSessionManager = vi.hoisted(() => ({
-  handleConnection: vi.fn(),
-  updateActivity: vi.fn(),
-  handleDisconnection: vi.fn(),
-  getPort: vi.fn(),
-  getPath: vi.fn(),
-}));
+const mockSessionManager = vi.hoisted(() => {
+  // Map 兜底的会话表：setSession/deleteSession 真正生效，getSession/getPort/getPath 从表里读
+  const sessions = new Map<string, { port?: number; path?: string | null }>();
+  return {
+    sessions,
+    handleConnection: vi.fn(),
+    updateActivity: vi.fn(),
+    handleDisconnection: vi.fn(),
+    getPort: vi.fn((id: string) => sessions.get(id)?.port ?? null),
+    getPath: vi.fn((id: string) => {
+      const session = sessions.get(id);
+      return session ? (session.path ?? null) : null;
+    }),
+    getSession: vi.fn((id: string) => sessions.get(id)),
+    setSession: vi.fn((id: string, ctx: { port?: number; path?: string | null }) => {
+      sessions.set(id, ctx);
+    }),
+    deleteSession: vi.fn((id: string) => sessions.delete(id)),
+  };
+});
 
 vi.mock('../../../machine/browser.service.js', () => ({
   sessionManager: mockSessionManager,
@@ -102,8 +115,15 @@ function allLogText(): string {
 beforeEach(async () => {
   vi.useFakeTimers();
   vi.clearAllMocks();
-  mockSessionManager.getPort.mockReturnValue(9333);
-  mockSessionManager.getPath.mockReturnValue('/devtools/browser/abc');
+  // 重装 Map 兜底的取值实现：清掉上一个用例遗留的 mockReturnValue 覆盖，会话表从空开始
+  // （SE-02/SE-03 仍可用 mockReturnValue 覆盖；SE-08 走 setSession 种会话）
+  mockSessionManager.sessions.clear();
+  mockSessionManager.getPort.mockImplementation((id: string) => mockSessionManager.sessions.get(id)?.port ?? null);
+  mockSessionManager.getPath.mockImplementation((id: string) => {
+    const session = mockSessionManager.sessions.get(id);
+    return session ? (session.path ?? null) : null;
+  });
+  mockSessionManager.getSession.mockImplementation((id: string) => mockSessionManager.sessions.get(id));
   const { sessionEndedThrottle } = await import('../../../machine/session-ended-throttle.js');
   sessionEndedThrottle.reset();
 });
@@ -134,7 +154,7 @@ describe('机器端 CDP 代理：会话不存在时握手阶段拒绝（issue #1
   });
 
   it('SE-02: 有端口但缺路径信息的会话同样 410（接入只会失败，让客户端别重试）', async () => {
-    mockSessionManager.getPath.mockReturnValue(null);
+    mockSessionManager.setSession(SESSION_ID, { port: 9333, path: null });
 
     const socket = await upgradeCdp(SESSION_ID);
 
@@ -143,6 +163,8 @@ describe('机器端 CDP 代理：会话不存在时握手阶段拒绝（issue #1
   });
 
   it('SE-03: 存在的会话照旧转发，不写任何拒绝响应', async () => {
+    mockSessionManager.setSession(SESSION_ID, { port: 9333, path: '/devtools/browser/abc' });
+
     const socket = await upgradeCdp(SESSION_ID);
 
     expect(mockProxy.ws).toHaveBeenCalledTimes(1);
@@ -332,17 +354,30 @@ describe('重连节流表 ReconnectThrottle', () => {
 describe('机器端代理日志不输出原始 URL', () => {
   it('SE-08: 升级请求的查询串里有凭证类参数时打码，路径和 sessionId 保留', async () => {
     const { ProxyService } = await import('../../../machine/proxy.service.js');
+    const { sessionManager } = await import('../../../machine/browser.service.js');
+    // 种一个本地会话：会话存在（有 port/path）才会走到带 redactUrl 的升级请求日志；
+    // 不存在的会话在握手阶段就回 410，到不了打码日志那一行
+    sessionManager.setSession(SESSION_ID, {
+      port: 9222,
+      path: '/devtools/browser/abc',
+      startTime: Date.now(),
+      lastActivity: Date.now(),
+    } as never);
     const service = new ProxyService({ proxyPort: 0 } as never);
     const socket = makeSocket();
     const req = {
       url: `/devtools/browser/abc?sessionId=${SESSION_ID}&token=TEST-SECRET-TOKEN&password=TEST-SECRET-PASS`,
       headers: { host: 'machine.local:8082' },
     } as unknown as IncomingMessage;
-    (service as unknown as { server: EventEmitter }).server.emit('upgrade', req, socket, Buffer.alloc(0));
+    try {
+      (service as unknown as { server: EventEmitter }).server.emit('upgrade', req, socket, Buffer.alloc(0));
 
-    const text = allLogText();
-    expect(text).not.toContain('TEST-SECRET-TOKEN');
-    expect(text).not.toContain('TEST-SECRET-PASS');
-    expect(text).toContain(`sessionId=${SESSION_ID}`);
+      const text = allLogText();
+      expect(text).not.toContain('TEST-SECRET-TOKEN');
+      expect(text).not.toContain('TEST-SECRET-PASS');
+      expect(text).toContain(`sessionId=${SESSION_ID}`);
+    } finally {
+      sessionManager.deleteSession(SESSION_ID);
+    }
   });
 });

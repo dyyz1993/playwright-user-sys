@@ -103,15 +103,34 @@ export interface BrowserLaunchOptions extends BrowserOptions {
 
 export interface BrowserInstance {
   browserWSEndpoint: string;
+  /** 本机 CDP 端口；远程会话没有本机端口，固定为 0 */
   port: number;
+  /** 本机 CDP 路径；远程会话没有本机端点，固定为空串 */
   path: string;
   screenshotUrl?: string;
 }
 
+/**
+ * 远程浏览器会话的附加信息（PR-1：机器端经 CDP 连第三方云浏览器）。
+ * 存在即表示该会话不是本机 launch 的浏览器：文件上传/下载、共享登录态等依赖本机磁盘的能力不可用。
+ */
+export interface SessionRemoteInfo {
+  /** 提供这个远程会话的 provider（remote-browser 配置里的 name） */
+  provider: string;
+  /** provider 侧的会话 id（cloudflare 返回的 sessionId；static-ws 用本机会话 id 占位），用于 closeSession 兜底关闭 */
+  providerSessionId?: string;
+  /** provider 返回的 CDP WebSocket 上游地址（wss），代理透传的目标 */
+  upstreamWs: string;
+  /** 连接建立时刻（Unix 毫秒） */
+  connectedAt: number;
+}
+
 export interface SessionInfo {
-  port: number;
+  /** 本机 CDP 端口；远程会话没有本机端点，不设置 */
+  port?: number;
   browser: Browser;
-  path: string;
+  /** 本机 CDP 路径；远程会话没有本机端点，不设置 */
+  path?: string;
   lastActivity: number;
   startTime: number;
   screenshotUrl?: string;
@@ -123,6 +142,8 @@ export interface SessionInfo {
   sharedUserData?: boolean;
   userDataDir?: string;
   activePageId?: string;
+  /** 远程浏览器会话的信息；本地启动的会话没有这个字段 */
+  remote?: SessionRemoteInfo;
 }
 
 export interface BrowserTabInfo {

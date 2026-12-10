@@ -36,6 +36,8 @@ describe('machine env schema: 缺省值', () => {
       // 2026-12 之前这个变量不生效，默认值直接取部署配置一直在用的 30 分钟（#99）
       SESSION_ACTIVITY_TIMEOUT: 1800000,
       SESSION_IDLE_RECLAIM_MIN_MS: 300000,
+      // 远程浏览器会话（PR-1）的保活 ping 间隔，默认 45 秒
+      REMOTE_KEEPALIVE_PING_MS: 45000,
       DATA_DIR: expect.stringMatching(/data$/),
       USER_DATA_DIR: undefined,
       MACHINE_ID: undefined,
@@ -77,6 +79,17 @@ describe('machine env schema: 缺省值', () => {
       expect(parseMachineEnv({ SHARED_CLEANUP_AGE_DAYS: '90' }).SHARED_CLEANUP_AGE_DAYS).toBe(90);
       for (const value of ['-1', '0', 'abc', '3651']) {
         expect(machineEnvSchema.safeParse({ SHARED_CLEANUP_AGE_DAYS: value }).success, value).toBe(false);
+      }
+    });
+  });
+
+  describe('REMOTE_KEEPALIVE_PING_MS（PR-1 远程浏览器会话保活间隔）', () => {
+    it('不设默认 45000，设了按设置值，0 / 负数 / 非法值报错', () => {
+      expect(parseMachineEnv({}).REMOTE_KEEPALIVE_PING_MS).toBe(45000);
+      expect(parseMachineEnv({ REMOTE_KEEPALIVE_PING_MS: '' }).REMOTE_KEEPALIVE_PING_MS).toBe(45000);
+      expect(parseMachineEnv({ REMOTE_KEEPALIVE_PING_MS: '30000' }).REMOTE_KEEPALIVE_PING_MS).toBe(30000);
+      for (const value of ['-1', '0', 'abc']) {
+        expect(machineEnvSchema.safeParse({ REMOTE_KEEPALIVE_PING_MS: value }).success, value).toBe(false);
       }
     });
   });

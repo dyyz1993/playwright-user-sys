@@ -99,6 +99,11 @@ export const machineEnvSchema = z.object({
    * gRPC 端口没配密钥时没有鉴权：这个下限保证刚停顿几秒的会话不会被回收，管理端传来的阈值只能比它长。
    */
   SESSION_IDLE_RECLAIM_MIN_MS: positiveIntSchema.default(300_000),
+  /**
+   * 远程会话（REMOTE_BROWSERS_CONFIG，见 remote-browser/config.ts）保活 ping 间隔（毫秒），默认 45 秒。
+   * 经机器端自己的 CDP 连接发 Browser.getVersion，兜住云侧的空闲回收
+   */
+  REMOTE_KEEPALIVE_PING_MS: unsetIfBlank(positiveIntSchema.default(45_000)),
 
   // ---- 存储 / 清理（B-09）----
   /**
@@ -194,6 +199,8 @@ export interface MachineConfig {
   sessionActivityTimeout: number;
   /** 提前回收的最小空闲时长（毫秒） */
   sessionIdleReclaimMinMs: number;
+  /** 远程会话保活 ping 间隔（毫秒） */
+  remoteKeepalivePingMs: number;
   dataDir: string;
   tempDir: string;
 }
@@ -230,6 +237,8 @@ export function loadConfig(): MachineConfig {
     sessionActivityTimeout: machineEnv.SESSION_ACTIVITY_TIMEOUT,
 
     sessionIdleReclaimMinMs: machineEnv.SESSION_IDLE_RECLAIM_MIN_MS,
+
+    remoteKeepalivePingMs: machineEnv.REMOTE_KEEPALIVE_PING_MS,
 
     dataDir: dataDir,
 

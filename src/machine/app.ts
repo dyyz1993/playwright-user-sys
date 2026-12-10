@@ -1,4 +1,5 @@
 import { CONFIG, MachineConfig, loadConfig } from './config.js';
+import { getRemoteBrowserRuntime } from './remote-browser/config.js';
 import { logger } from '@shared/utils/logger.js';
 import { browserService } from './browser.service.js';
 import { ProxyService } from './proxy.service.js';
@@ -184,6 +185,11 @@ export class MachineServer {
     try {
       // 设置状态为启动中
       this.setState(MachineState.STARTING);
+
+      // 远程浏览器后端（PR-1）：配置了 REMOTE_BROWSERS_CONFIG 时在这里完成加载与校验，
+      // 坏配置（坏 JSON / 重复 name / 非法 kind / maxConcurrent < 1 / kind 缺必填字段）直接启动失败；
+      // 未配置或文件不存在 = 功能关闭，这里不做任何事
+      getRemoteBrowserRuntime();
 
       logger.info('机器端配置:', {
         machineId: this.config.machineId,

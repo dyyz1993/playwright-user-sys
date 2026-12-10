@@ -32,6 +32,8 @@ import { CONFIG } from './config.js';
 import { resolvePathInsideRoots, storageStateFileSchema } from './grpc/launch-request.schema.js';
 import { isBrowserArgAllowed, rejectDisallowedBrowserArgs } from '@shared/validation/browser-args.js';
 import { recordBrowserPid, removeBrowserPid } from './browser-pid-registry.js';
+import { getRemoteBrowserRuntime } from './remote-browser/config.js';
+import { launchRemoteBrowser, closeRemoteSessionResources } from './remote-browser/remote-launch.js';
 import type { SessionCloseReason } from '@shared/types/grpc.js';
 
 const puppeteer = puppeteerStealth.default;
@@ -57,6 +59,22 @@ export async function launchBrowser(
       (error as unknown as Record<string, unknown>).code = 'MAX_SESSIONS_REACHED';
       throw error;
     }
+
+    // 远程浏览器后端（PR-1）：配置了 REMOTE_BROWSERS_CONFIG 且加载成功才走远程分支；
+    // 未配置 = getRemoteBrowserRuntime() 为 null = 功能完全关闭，与原有本地路径逐字节一致。
+    // 按会话代理 / 共享登录态依赖本机基础设施（本机代理链、本机磁盘上的 profile），
+    // 远程会话给不了，宁可显式失败也不静默降级。
+    const remoteRuntime = getRemoteBrowserRuntime();
+    if (remoteRuntime) {
+      if (options.proxy) {
+        throw new Error('远程会话暂不支持按会话代理：代理链是机器端本机的基础设施，云端浏览器无法使用');
+      }
+      if (options.sharedUserData) {
+        throw new Error('共享登录态在远程会话不可用：登录态 profile 存在机器端本机磁盘上');
+      }
+      return await launchRemoteBrowser(state, remoteRuntime, sessionId, options);
+    }
+
     logger.info(`开始启动浏览器 (sessionId: ${sessionId})`);
     const timeout = 120000;
     const userId = options.userId;
@@ -389,12 +407,22 @@ export async function cleanupFailedLaunch(state: LifecycleState, sessionId: stri
   const session = state.sessions.get(sessionId);
   if (session && session.browser) {
     try {
-      if (session.browser.process() != null) {
+      // 远程会话没有本机进程（process() 为 null），connect 的浏览器 close 会终止远端浏览器
+      const isRemote = Boolean(session.remote);
+      if (isRemote || session.browser.process() != null) {
         await session.browser.close();
         logger.info(`Cleaned up potentially dangling browser process for failed launch (sessionId: ${sessionId})`);
       }
     } catch (closeError: unknown) {
       logger.warn(`清理失败启动的浏览器时出错 (sessionId: ${sessionId}):`, closeError);
+    }
+  }
+  if (session?.remote) {
+    // 兜底关闭远端会话：第三方按运行时长计费，孤儿会话一直在烧钱。失败也只记日志，别挡住后面的清理
+    try {
+      await closeRemoteSessionResources(sessionId, session.remote);
+    } catch (remoteCloseError: unknown) {
+      logger.warn(`清理失败启动的远程会话时出错 (sessionId: ${sessionId}):`, remoteCloseError);
     }
   }
   cleanupSessionMaps(state, sessionId);
@@ -463,6 +491,16 @@ async function performCloseBrowser(
       if (registeredSessionId === sessionId) {
         state.userSharedBrowsers.delete(sessionUserId);
         logger.info(`清理共享浏览器记录 (userId: ${sessionUserId}, sessionId: ${sessionId})`);
+      }
+    }
+
+    // 远程会话：先兜底关闭远端会话（防孤儿计费），再 browser.close()（connect 的浏览器 close 会终止远端）。
+    // 两条各自 try/catch：一条失败不能挡住另一条
+    if (sessionRef.remote) {
+      try {
+        await closeRemoteSessionResources(sessionId, sessionRef.remote);
+      } catch (remoteCloseError: unknown) {
+        logger.warn(`关闭远程会话的远端资源失败 (sessionId: ${sessionId}):`, remoteCloseError);
       }
     }
 

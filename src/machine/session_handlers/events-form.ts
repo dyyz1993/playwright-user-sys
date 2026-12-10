@@ -83,7 +83,9 @@ async function setFileInputFiles(
       await cdpSession.send('DOM.setFileInputFiles', { files, backendNodeId });
       return;
     } finally {
-      await cdpSession.detach().catch(() => {});
+      await cdpSession.detach().catch(() => {
+        // 文件已设置完，分离 CDP 会话失败不影响结果
+      });
     }
   }
 

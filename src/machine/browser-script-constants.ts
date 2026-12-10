@@ -16,7 +16,9 @@ export const ANTI_DETECTION_SCRIPT = `
         try {
           var real = await origEnumerate();
           if (real && real.length > 0) return real;
-        } catch (_error) {}
+        } catch (_error) {
+          // 枚举失败按无真实设备处理，回退到伪造设备列表
+        }
         return fakeDevices;
       },
       configurable: true

@@ -117,11 +117,32 @@ export const statusMethods = {
 
       // 已记录的消耗只增不减：点数监控按会话墙钟把 duration / credits_used 记在会话行上，
       // 而客户端断开时机器上报的是"客户端累计附着时长"，通常更短。以前直接覆盖会把值改小，
-      // 客户端在保活期内重连后监控按墙钟把差额再扣一遍，同一段时间收两次钱
+      // 客户端在保活期内重连后监控按墙钟把差额再扣一遍，同一段时间收两次钱。
+      // 时长合并因此是三档取最大，机器上报值、已记录值、墙钟任何一个更大都不回退：
+      // 墙钟这一档兜的是"两个记账来源都落后于真实经过的时间"——机器上报的是附着时长、
+      // 点数监控按轮询间隔记账（实测 35 秒的会话两个值都只记到 12 秒，落库少扣点）；
+      // 墙钟用本事务里刚取的 now（同一时刻也写进 end_time），最接近真实
       const recordedDuration = session.duration || 0;
       if (recordedDuration > finalDuration) {
         logger.info(`保留已记录的较长持续时间 (${id}): 已记录 ${recordedDuration}秒 > 本次 ${finalDuration}秒`);
         finalDuration = recordedDuration;
+      }
+
+      const now = new Date();
+      let wallClock = 0;
+      if (session.start_time) {
+        let startTime: Date;
+        const startTimeValue = session.start_time as Date | string;
+        if (typeof startTimeValue === 'string') {
+          startTime = new Date(startTimeValue.replace(' ', 'T') + '.000Z');
+        } else {
+          startTime = new Date(startTimeValue);
+        }
+        wallClock = Math.floor((now.getTime() - startTime.getTime()) / 1000);
+      }
+      if (wallClock > finalDuration) {
+        logger.info(`墙钟持续时间更长，采用墙钟 (${id}): 墙钟 ${wallClock}秒 > 本次 ${finalDuration}秒`);
+        finalDuration = wallClock;
       }
 
       const creditsUsed = calculateCreditsUsed(finalDuration);
@@ -146,7 +167,7 @@ export const statusMethods = {
           ])
           .update({
             status: finalStatus,
-            end_time: new Date(),
+            end_time: now,
             duration: finalDuration,
             credits_used: creditsUsed,
             updated_at: new Date(),

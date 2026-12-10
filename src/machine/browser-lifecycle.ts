@@ -175,7 +175,9 @@ export async function launchBrowser(
               logger.warn(`清理超时孤儿浏览器进程失败 (sessionId: ${sessionId}):`, killErr);
             }
           })
-          .catch(() => {});
+          .catch(() => {
+            // 兜底防未处理 rejection：内部清理已各自记日志
+          });
       }
       throw launchError;
     }

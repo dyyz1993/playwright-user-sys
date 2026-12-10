@@ -246,6 +246,12 @@ export class ProxyService {
           proxyOptions.headers = remoteHeaders;
         }
         proxyOptions.secure = true; // wss 上游按默认策略校验证书
+        // 厂商地址原样发出，不拼客户端请求的路径和查询串：http-proxy 的默认规则是
+        // 「目标路径 + 客户端请求的路径和查询串」（common.setupOutgoing → urlJoin），
+        // 厂商地址自带查询串（token、keepAlive）时会把客户端的 /?sessionId=… 接进
+        // 厂商查询串里，拼出畸形请求行；实测这种连接一断开，厂商会把该会话的
+        // 其它连接一起重置（会话直接消失）。ignorePath=true 时请求行就是 target.path。
+        proxyOptions.ignorePath = true;
         logger.info(
           `收到 WebSocket 升级请求，转发到远程上游 (sessionId: ${sessionId}, provider: ${session.remote.provider})`
         );

@@ -58,7 +58,28 @@ export const serviceImplementation = {
       const request = parsed.data;
       logger.info('收到机器注册请求:', request);
 
+      // 机器类型自报（云端浏览器池化调度）：remote_backend 带了且 providers 非空 → 云端网关；
+      // 带了且为空 → 明确自报本地；没带（旧机器端，线上是 undefined / null）→ 不改动已有的机器类型和 provider 列表
+      const remoteBackend = request.remote_backend ?? undefined;
+      const providers = remoteBackend?.providers ?? [];
+      const backendType = remoteBackend ? (providers.length > 0 ? ('remote' as const) : ('local' as const)) : undefined;
+      const remoteProvidersJson = remoteBackend
+        ? providers.length > 0
+          ? JSON.stringify(
+              providers.map((provider) => ({
+                name: provider.name,
+                kind: provider.kind,
+                maxConcurrent: provider.max_concurrent,
+              }))
+            )
+          : null
+        : undefined;
+
       const existingMachine = await MachineModel.findById(request.machine_id);
+
+      // 只在「第一次见到这台机器且它是云端网关」时落兜底档（云端默认兜底，不抢本地机器的活）；
+      // 其它情况不碰 scheduling_tier——管理员改过的档位不能被重新注册冲掉
+      const schedulingTier = !existingMachine && backendType === 'remote' ? ('fallback' as const) : undefined;
 
       if (existingMachine) {
         await MachineModel.update(request.machine_id, {
@@ -68,6 +89,8 @@ export const serviceImplementation = {
           proxyPort: request.proxy_port,
           maxInstances: request.max_sessions,
           status: 'online',
+          ...(backendType !== undefined ? { backendType } : {}),
+          ...(remoteProvidersJson !== undefined ? { remoteProvidersJson } : {}),
         });
 
         logger.info(
@@ -77,6 +100,8 @@ export const serviceImplementation = {
             grpcPort: request.grpc_port,
             proxyPort: request.proxy_port,
             maxInstances: request.max_sessions,
+            backendType: backendType ?? '(不变)',
+            remoteProviders: remoteProvidersJson === undefined ? '(不变)' : remoteProvidersJson,
           })}`
         );
 
@@ -89,6 +114,9 @@ export const serviceImplementation = {
           grpcPort: request.grpc_port,
           proxyPort: request.proxy_port,
           maxInstances: request.max_sessions,
+          ...(backendType !== undefined ? { backendType } : {}),
+          ...(schedulingTier !== undefined ? { schedulingTier } : {}),
+          ...(remoteProvidersJson !== undefined ? { remoteProvidersJson } : {}),
         });
 
         logger.info(
@@ -99,6 +127,9 @@ export const serviceImplementation = {
             grpcPort: request.grpc_port,
             proxyPort: request.proxy_port,
             maxInstances: request.max_sessions,
+            backendType: backendType ?? 'local',
+            schedulingTier: schedulingTier ?? 'primary',
+            remoteProviders: remoteProvidersJson ?? null,
           })}`
         );
 

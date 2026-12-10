@@ -204,13 +204,19 @@ describe('machine health - /screenshots 静态文件', () => {
     }
   });
 
-  function get(urlPath: string): Promise<{ status: number; body: string }> {
+  function get(urlPath: string): Promise<{ status: number; contentType: string; body: string }> {
     return new Promise((resolve, reject) => {
       http
         .get(baseUrl + urlPath, (res) => {
           const chunks: Buffer[] = [];
           res.on('data', (c: Buffer) => chunks.push(c));
-          res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }));
+          res.on('end', () =>
+            resolve({
+              status: res.statusCode ?? 0,
+              contentType: String(res.headers['content-type'] ?? ''),
+              body: Buffer.concat(chunks).toString('utf8'),
+            })
+          );
         })
         .on('error', reject);
     });
@@ -248,6 +254,53 @@ describe('machine health - /screenshots 静态文件', () => {
       }
     } finally {
       fs.rmSync(secretDir, { recursive: true, force: true });
+    }
+  });
+
+  // 云端会话的截图是 .webp（PR-4），本地会话仍是 .jpeg：Content-Type 按后缀给，不再写死 image/jpeg
+  it('Content-Type 按后缀：.webp → image/webp', async () => {
+    const dir = path.join(CONFIG.dataDir, 'screenshots');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `remote-${Date.now()}.webp`);
+    fs.writeFileSync(file, 'webp-bytes');
+    try {
+      const res = await get(`/screenshots/${path.basename(file)}`);
+      expect(res.status).toBe(200);
+      expect(res.contentType).toBe('image/webp');
+    } finally {
+      fs.rmSync(file, { force: true });
+    }
+  });
+
+  it('Content-Type 按后缀：.jpeg / .jpg → image/jpeg', async () => {
+    const dir = path.join(CONFIG.dataDir, 'screenshots');
+    fs.mkdirSync(dir, { recursive: true });
+    const jpegFile = path.join(dir, `local-${Date.now()}.jpeg`);
+    const jpgFile = path.join(dir, `local-${Date.now()}.jpg`);
+    fs.writeFileSync(jpegFile, 'jpeg-bytes');
+    fs.writeFileSync(jpgFile, 'jpg-bytes');
+    try {
+      const jpegRes = await get(`/screenshots/${path.basename(jpegFile)}`);
+      expect(jpegRes.contentType).toBe('image/jpeg');
+      const jpgRes = await get(`/screenshots/${path.basename(jpgFile)}`);
+      expect(jpgRes.contentType).toBe('image/jpeg');
+    } finally {
+      fs.rmSync(jpegFile, { force: true });
+      fs.rmSync(jpgFile, { force: true });
+    }
+  });
+
+  it('Content-Type 按后缀：不认识的后缀 → application/octet-stream', async () => {
+    const dir = path.join(CONFIG.dataDir, 'screenshots');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `odd-${Date.now()}.png`);
+    fs.writeFileSync(file, 'png-bytes');
+    try {
+      const res = await get(`/screenshots/${path.basename(file)}`);
+      expect(res.status).toBe(200);
+      expect(res.contentType).toBe('application/octet-stream');
+    } finally {
+      fs.rmSync(file, { force: true });
     }
   });
 });

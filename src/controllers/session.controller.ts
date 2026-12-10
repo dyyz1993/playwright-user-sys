@@ -39,6 +39,7 @@ import { logger } from '@shared/utils/logger.js';
 import * as sessionService from '../services/session.service.js';
 import { CloudNotAllowedError } from '../services/cloud-placement.js';
 import { connectionManager } from '../services/machine-grpc/index.js';
+import { screenshotWaiters, resolveScreenshotWaitTimeoutMs } from '../services/screenshot-waiter.service.js';
 
 interface User {
   id: number;
@@ -356,18 +357,42 @@ export async function getSessionScreenshot(request: FastifyRequest<IdParamRoute>
       return sendError(reply, '无权访问该会话', 403);
     }
 
+    // 记下请求前的截图地址：等待结束后对比是否真的拿到了新图（只用于日志）
+    const previousScreenshotUrl = session.screenshot_url ?? null;
     if (session.machine_id) {
+      // 发截图请求之前先登记等待：机器回报这个会话的新截图（session_screenshot 落库成功后）会唤醒，
+      // 截图失败（session_screenshot_failed）也会唤醒；「被唤醒」和「到上限」先到为准。
+      // 上限分两档（resolveScreenshotWaitTimeoutMs）：remote_provider 非空 = 云端会话，链路慢、
+      // 实测 12~23 秒才存下新图，用云端上限（默认 20 秒）；本地会话仍是 8 秒
+      const isRemoteSession = Boolean(session.remote_provider);
+      const wait = screenshotWaiters.waitFor(sessionId, resolveScreenshotWaitTimeoutMs(isRemoteSession));
+      // 客户端中途断开也立刻摘掉等待者（cancel 幂等；正常返回 / 超时后 raw 'close' 再触发一次是无害空操作）
+      request.raw.once('close', () => wait.cancel());
       try {
         const { connectionManager } = await import('../services/machine-grpc/index.js');
         await connectionManager.requestScreenshot(session.machine_id, sessionId);
-        await new Promise((resolve) => setTimeout(resolve, 3000));
       } catch (screenshotErr: unknown) {
+        // 发请求出错（机器离线等）：立刻摘掉等待、不等了，直接返回现有的图（原先这种情况会白等 3 秒）
+        wait.cancel();
         logger.warn(`触发实时截图失败 (sessionId: ${sessionId}):`, screenshotErr);
         // 非关键优化：实时截图失败不影响已有截图的返回
+      }
+      const waitResult = await wait.promise;
+      if (waitResult === 'timeout') {
+        logger.info(`等待新截图超时，返回现有截图 (sessionId: ${sessionId})`);
       }
     }
 
     const refreshedSession = await SessionModel.findById(sessionId);
+    if (
+      session.machine_id &&
+      refreshedSession?.screenshot_url &&
+      refreshedSession.screenshot_url !== previousScreenshotUrl
+    ) {
+      logger.debug(
+        `截图接口等到新图 (sessionId: ${sessionId}): ${previousScreenshotUrl} -> ${refreshedSession.screenshot_url}`
+      );
+    }
     if (!refreshedSession?.screenshot_url) {
       return sendError(reply, '会话没有截图', 404);
     }

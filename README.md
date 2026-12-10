@@ -141,6 +141,7 @@ pnpm test:coverage    # 测试覆盖率
 - 管理员和普通用户角色区分
 - 用户点数计费系统
 - 实例机器集群管理
+- 云端浏览器兜底容量（本地机器满了，自动落到第三方云浏览器）
 - WebSocket 代理连接
 - Webhook 事件通知
 - API 文档（Swagger 和 Scalar）
@@ -166,6 +167,10 @@ cd docker
 cp .env.example .env   # 编辑配置
 docker compose -f docker-compose.prod.yml up -d
 ```
+
+### 云端浏览器（兜底容量）
+
+本地机器满了或不可用时，可以让机器端经 CDP 去连第三方的云浏览器（Cloudflare Browser Rendering、Hyperbrowser 等），自己不启动浏览器。做法是再跑一个「云端网关」——和普通机器同一个镜像，只是多一个配置文件；管理端默认把它当「兜底」档，只有打开了「允许使用云端浏览器」的账号、在本地机器都满的时候才会用上。配置步骤和限制见 [部署指南 · 云端浏览器](./DEPLOY.md#云端浏览器兜底容量)。
 
 ### Chrome 文件配置
 

@@ -120,7 +120,7 @@ export const heartbeatSchema = z.object({
   host_cpu_usage: metricSchema.optional(),
 });
 
-/** http(s) 绝对地址或以 / 开头的相对路径（machine 现在上报的是 /screenshots/xxx.jpeg） */
+/** http(s) 绝对地址或以 / 开头的相对路径（machine 现在上报的是 /screenshots/xxx：本地会话 .jpeg，云端会话 .webp） */
 const screenshotUrlSchema = z
   .string()
   .max(1024, 'screenshot_url 最长 1024 个字符')
@@ -131,6 +131,11 @@ const screenshotUrlSchema = z
 export const sessionScreenshotSchema = z.object({
   session_id: sessionIdSchema,
   screenshot_url: screenshotUrlSchema,
+});
+
+/** 机器端截图失败回报（session_screenshot_failed）：不带原因，管理端收到后唤醒等新截图的请求 */
+export const sessionScreenshotFailedSchema = z.object({
+  session_id: sessionIdSchema,
 });
 
 /**
@@ -182,6 +187,10 @@ export const heartbeatMessageSchema = z.object({ machine_id: machineIdSchema, he
 export const sessionScreenshotMessageSchema = z.object({
   machine_id: machineIdSchema,
   session_screenshot: sessionScreenshotSchema.nullable(),
+});
+export const sessionScreenshotFailedMessageSchema = z.object({
+  machine_id: machineIdSchema,
+  session_screenshot_failed: sessionScreenshotFailedSchema.nullable(),
 });
 export const sessionStatusMessageSchema = z.object({
   machine_id: machineIdSchema,

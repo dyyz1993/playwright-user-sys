@@ -130,10 +130,10 @@ export interface CloseBrowserRequest {
 }
 
 /**
- * machine 主动回收会话时带的原因（SessionStatusUpdate.reason）。
+ * machine 主动结束会话时带的原因（SessionStatusUpdate.reason）。
  * 取值同时写在 proto、machine 的 request.schema 和 manager 的 schemas 里，改一处要同步另外两处。
  */
-export type SessionCloseReason = 'idle_timeout' | 'resource_pressure';
+export type SessionCloseReason = 'idle_timeout' | 'resource_pressure' | 'remote_disconnected';
 
 export interface SessionStatusUpdate {
   session_id: string;
@@ -205,6 +205,11 @@ export interface SessionScreenshot {
   screenshot_url: string;
 }
 
+/** 会话截图失败回报：机器端截图没成（takeScreenshot 出错）时发送，成功时不发 */
+export interface SessionScreenshotFailed {
+  session_id: string;
+}
+
 export interface CloseBrowserCommand {
   session_id: string;
 }
@@ -244,6 +249,7 @@ export interface MachineMessage {
   heartbeat?: Heartbeat;
   session_status?: SessionStatusUpdate;
   session_screenshot?: SessionScreenshot;
+  session_screenshot_failed?: SessionScreenshotFailed;
 }
 
 /** 实时截图命令：machine 截图后通过 MachineMessage.session_screenshot 回报 */

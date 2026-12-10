@@ -7,6 +7,7 @@ import {
   heartbeatMessageSchema,
   sessionStatusMessageSchema,
   sessionScreenshotMessageSchema,
+  sessionScreenshotFailedMessageSchema,
   closeBrowserRequestSchema,
   machineStatusRequestSchema,
   machineIdSchema,
@@ -398,5 +399,39 @@ describe('manager 侧 gRPC schema —— session_screenshot', () => {
       session_screenshot: { ...valid.session_screenshot, session_id: 'a/b' },
     });
     expect(result.success).toBe(false);
+  });
+});
+
+describe('manager 侧 gRPC schema —— session_screenshot_failed（截图失败回报）', () => {
+  const valid = {
+    machine_id: 'machine-001',
+    session_screenshot_failed: { session_id: 'sess-1' },
+  };
+
+  it('线上往返后的合法消息通过', () => {
+    const result = sessionScreenshotFailedMessageSchema.safeParse(overTheWire('machine.MachineMessage', valid));
+    expect(result.success).toBe(true);
+  });
+
+  it.each([
+    ['session_id 为空串（proto 默认值）', { session_id: '' }],
+    ['session_id 含非法字符', { session_id: 'a/b' }],
+    ['session_id 超长', { session_id: 'a'.repeat(129) }],
+    ['session_id 不是字符串', { session_id: 123 }],
+  ])('非法消息（%s）被拒', (_label, failed) => {
+    const result = sessionScreenshotFailedMessageSchema.safeParse({
+      ...valid,
+      session_screenshot_failed: failed,
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('没带 session_screenshot_failed（其他消息）不受影响', () => {
+    expect(
+      sessionScreenshotFailedMessageSchema.safeParse({
+        machine_id: 'machine-001',
+        session_screenshot_failed: null,
+      }).success
+    ).toBe(true);
   });
 });

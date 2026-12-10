@@ -190,6 +190,94 @@ PROXY_PORT=8083
 
 ---
 
+## 云端浏览器（兜底容量）
+
+本地机器满了或不可用时，可以让机器端不在本机开浏览器，而是经 CDP 去连第三方的云浏览器（Cloudflare Browser Rendering、Hyperbrowser、Kernel、Browserbase，只要对方给 CDP 地址就能接）。做法是再跑一个「云端网关」：它和普通机器用**同一个镜像**，区别只是配置了远程浏览器后端，自己不跑浏览器，所以几乎不占 CPU 和内存。管理端把它当成一台机器，默认放在「兜底」档——主力、扩容都满（或不可用）时才会派过去；没打开「允许使用云端浏览器」的账号永远不会用到云端。
+
+### 1. 配置文件
+
+环境变量 `REMOTE_BROWSERS_CONFIG` 指向一个 JSON 文件。不设这个变量、或者文件不存在，这个功能就是关闭的，机器端的行为和以前一样。文件里只写凭据的**环境变量名**，密钥本身放在容器（或服务）的环境变量里，不会进日志：
+
+```json
+{
+  "providers": [
+    { "name": "cf-free", "kind": "cloudflare", "accountIdEnv": "CF_ACCOUNT_ID", "apiTokenEnv": "CF_API_TOKEN",
+      "maxConcurrent": 1, "keepAliveMs": 600000, "dailyBudgetMinutes": 9 },
+    { "name": "hb-free", "kind": "hyperbrowser", "apiKeyEnv": "HYPERBROWSER_API_KEY",
+      "maxConcurrent": 1, "maxSessionSeconds": 600 }
+  ]
+}
+```
+
+| 字段 | 必填 | 说明 |
+|------|------|------|
+| `name` | 是 | 这家的名字。同一个文件里不能重名；流水、统计里按它区分 |
+| `kind` | 是 | `cloudflare` / `hyperbrowser` / `kernel` / `browserbase` / `static-ws`（`static-ws` 是给自建浏览器的，填 `wsEndpointEnv`）。`browserless` 目前不支持，写上去启动时会直接报错 |
+| `accountIdEnv` / `apiTokenEnv` / `apiKeyEnv` | 是 | 凭据所在的环境变量名。取不到值的 provider 会被跳过并打一条 warn；一个可用的都没有，功能保持关闭 |
+| `maxConcurrent` | 是 | 这家允许的并发浏览器数，按厂商套餐填。网关上报的并发上限是 `MAX_SESSIONS` 和各家 `maxConcurrent` 之和里较小的那个 |
+| `maxSessionSeconds` | 否 | 单个会话的时长上限，默认 600。带 keepAlive 的厂商不会因为客户端断开就停，必须有上限 |
+| `keepAliveMs` | 否 | cloudflare / kernel 的保活间隔，兜住厂商的空闲回收 |
+| `dailyBudgetMinutes` | 否 | 这家每天最多用多少分钟（UTC 零点重置）。到了就不再往这家派新会话，适合给免费额度设上限 |
+| `region` | 否 | browserbase / hyperbrowser 的会话区域，不填走厂商默认 |
+
+配置写错（JSON 解析失败、重名、`kind` 不认识、缺必填字段、`maxConcurrent` 小于 1）时机器端**启动失败**并打出具体是哪一项，不会带着半截配置上线。
+
+### 2. 启动网关（Docker）
+
+把 `docker-compose.prod.yml` 里 machine-1 的服务段整段复制一份，改成下面这样（镜像、数据卷、其余环境变量都和 machine-1 一样；网关不启动本地浏览器，用不到 Chrome）：
+
+```yaml
+  cloud-gateway-1:
+    image: ghcr.io/dyyz1993/playwright-user-sys-machine:${IMAGE_TAG:-latest}
+    container_name: playwright-cloud-gateway-1
+    restart: always
+    ports:
+      - "8086:8082"      # 客户端经这个端口连云端浏览器，和别的 machine 错开
+    env_file:
+      - .env.cloud        # 云端厂商的凭据，权限 600，不要进仓库
+    environment:
+      # ……和 machine-1 相同的那些（MANAGER_HOST、GRPC_AUTH_SECRET、JWT_SECRET 等）……
+      - MACHINE_ID=cloud-gateway-1
+      - MACHINE_NAME=cloud-gateway-1
+      - MAX_SESSIONS=${MAX_SESSIONS}
+      - REMOTE_BROWSERS_CONFIG=/app/config/remote-browsers.json
+    volumes:
+      - ./config/remote-browsers.json:/app/config/remote-browsers.json:ro
+    depends_on:
+      - manager
+```
+
+`.env.cloud`（换成自己的值）：
+
+```
+CF_ACCOUNT_ID=...
+CF_API_TOKEN=...
+HYPERBROWSER_API_KEY=...
+```
+
+启动后看日志里的 `远程浏览器后端已启用: cf-free(cloudflare, 并发上限 1), hb-free(hyperbrowser, 并发上限 1)`，再打开管理后台的「机器」页，网关应该在线、类型是「云端」。
+
+**顺序**：先把管理端升到支持云端的版本，再启动网关。旧版管理端不认识网关上报的字段，不会把它当兜底档。
+
+### 3. 管理端要做的三件事
+
+1. **机器页**：确认网关的档位是「兜底」（默认就是；也可以改成主力或扩容）。
+2. **用户页**：编辑用户，打开「允许使用云端浏览器」。不打开的账号永远用不到云端，本地满了照旧报「并发已满」。
+3. **云端浏览器页**：看哪些会话是兜底的、各家用了多少额度、按什么价目估算的费用，以及和厂商账单对账。
+
+### 4. 限制
+
+- **有些会话只走本地**：带代理、共享登录态或登录态文件的会话不会被派到云端（浏览器目录和登录态文件在机器本地盘上），只找本地机器；本地满了照旧报「并发已满」。
+- **云端会话不支持本机文件上传 / 下载**。
+- **长会话不稳定**：厂商会回收会话（发版、到时长上限），连接一断会话就结束，结束原因记为 `remote_disconnected`。云端适合短会话兜底。
+- **免费额度很小**：以厂商当前公布的为准（2026-12：Cloudflare 免费档每天 10 分钟；Hyperbrowser 免费档每月 5,000 credits、1 个并发）。所以默认兜底，不建议当主力。
+- **网络**：网关所在的主机要能直连厂商的 API 和 WebSocket 地址；机器端目前不支持给这些连接配代理。
+- **启动比本地慢**：云端会话创建要 6～12 秒（本地 2 秒左右）。
+- **云端会话的截图是 WebP**：`screenshot_url` 以 `.webp` 结尾（本地会话仍是 `.jpeg`）。网关到厂商的下行链路慢（实测只有几 KB/s），WebP 尺寸不变、字节约为 jpeg80 的一半，质量可用 `REMOTE_SCREENSHOT_QUALITY` 调（默认 50，机器端环境变量）。配套地，管理端截图接口等新图的上限云端单独一档：`REMOTE_SCREENSHOT_WAIT_TIMEOUT_MS`（默认 20000 毫秒，实测云端慢的时候 12～23 秒才存下新图）；本地会话仍是 `SCREENSHOT_WAIT_TIMEOUT_MS`（默认 8000 毫秒）。
+- **画面帧率看链路**：实时画面是网关从云端浏览器取帧、再转给客户端的，帧率取决于网关到厂商的那一段链路。云端会话的起点码率比本地低（quality 40、最宽 1024，自适应回升也不越过这一档）。实测 Hyperbrowser 免费档 8 秒只有 1～3 帧（每帧约 30 KB），同一条连接上传大消息也慢（100 KB 约 2.5 秒）。跑自动化（小消息往返 200～300 毫秒）没问题，盯着画面看会嫌卡；换厂商前先拿实时画面看一眼。
+
+---
+
 ## 故障排查
 
 详见 [故障排查文档](./website/guide/troubleshooting.md)

@@ -31,6 +31,9 @@ export function handleTargetChangeHandler(_sessionId: string) {
  */
 export interface PageInitSettings {
   timezone?: string;
+  /** 远程浏览器会话（云端）：文件选择器观察只为本机文件上传服务（filePaths 是机器端本机路径，
+   *  handleFileChooserSelect 对远程会话直接拒绝），不再给新页面挂 observer */
+  remoteSession?: boolean;
   /** 新页面要不要显示页面内的远端光标：每个新页面创建时读一次。缺省为显示 */
   shouldInjectRemoteCursor?: () => boolean;
 }
@@ -141,11 +144,13 @@ export function createTargetHandler(
       }
 
       // 远端文件选择拦截挂在 puppeteer 的 Page 上（不是初始化脚本），两条路径都在这里接；
-      // 接不上不影响后面的步骤
-      try {
-        await observeRemoteFileChooser(sessionId, page);
-      } catch (fileChooserError: unknown) {
-        logger.warn(`Failed to observe remote file chooser for session ${sessionId}:`, fileChooserError);
+      // 接不上不影响后面的步骤。远程会话跳过：本机文件上传在云端会话入口就被拒绝（remote-file-guard）
+      if (!settings.remoteSession) {
+        try {
+          await observeRemoteFileChooser(sessionId, page);
+        } catch (fileChooserError: unknown) {
+          logger.warn(`Failed to observe remote file chooser for session ${sessionId}:`, fileChooserError);
+        }
       }
 
       // 指纹注入已提前到 handler 首位（见上），此处不再处理

@@ -50,6 +50,8 @@ interface StreamInfo {
   baselineEveryNthFrame: number;
   startTime: number;
   lastFrameTime: number;
+  /** 云端会话（经 CDP 连第三方云浏览器）：起点码率更低，自适应回升也压在这一档 */
+  remote: boolean;
 }
 
 interface StreamConfig {
@@ -70,7 +72,33 @@ const DEFAULT_STREAM_CONFIG: StreamConfig = {
   clip: null,
 };
 
+/**
+ * 云端会话的起点：到网关的下行链路慢（实测 3~9 KB/s），起点码率更低
+ * （实测 jpeg 40、最宽 640 帧数最多，取稍高一档的 40 / 1024x640 保清晰度）。
+ * 自适应回升的上限也压在这一档：客户端报上来的统计看不到「远端浏览器 → 网关」这一段的拥塞
+ */
+const REMOTE_STREAM_CONFIG: StreamConfig = {
+  format: 'webp',
+  quality: 40,
+  maxWidth: 1024,
+  maxHeight: 640,
+  everyNthFrame: 1,
+  clip: null,
+};
+
 const MAX_STREAM_QUALITY = 60;
+/** 云端会话的质量上限：自适应往回升时不越过它（不升回 60） */
+const REMOTE_MAX_STREAM_QUALITY = 40;
+
+/** 分辨率阶梯（下标即 resolutionStep）：本地从 0（1280）起步，云端起步就压在中间一档 */
+const STREAM_RESOLUTIONS = [
+  { width: 1280, height: 800 },
+  { width: 1024, height: 640 },
+  { width: 864, height: 540 },
+];
+/** 自适应回升时允许的最低 resolutionStep：本地可以回 0（1280），云端最多回到 1（1024，不回 1280） */
+const LOCAL_MIN_RESOLUTION_STEP = 0;
+const REMOTE_MIN_RESOLUTION_STEP = 1;
 
 interface StreamClientStats {
   fps: number;
@@ -82,10 +110,10 @@ interface StreamClientStats {
 
 const activeStreams = new Map<WebSocket, StreamInfo>();
 
-function buildStreamConfig(sessionConfig: SessionConfig | null): StreamConfig {
+function buildStreamConfig(sessionConfig: SessionConfig | null, isRemoteSession: boolean): StreamConfig {
   const fps = sessionConfig?.fps ?? 30;
   return {
-    ...DEFAULT_STREAM_CONFIG,
+    ...(isRemoteSession ? REMOTE_STREAM_CONFIG : DEFAULT_STREAM_CONFIG),
     everyNthFrame: Math.max(1, Math.round(30 / fps)),
     clip: sessionConfig?.clip ?? null,
   };
@@ -397,16 +425,11 @@ function adaptStreamQuality(streamInfo: StreamInfo): void {
     streamInfo.config.quality = nextQuality;
 
     if (bufferPoor && streamInfo.adaptationDownStreak >= 2) {
-      const resolutions = [
-        { width: 1280, height: 800 },
-        { width: 1024, height: 640 },
-        { width: 864, height: 540 },
-      ];
-      const nextStep = Math.min(resolutions.length - 1, streamInfo.resolutionStep + 1);
+      const nextStep = Math.min(STREAM_RESOLUTIONS.length - 1, streamInfo.resolutionStep + 1);
       if (nextStep !== streamInfo.resolutionStep) {
         streamInfo.resolutionStep = nextStep;
-        streamInfo.config.maxWidth = resolutions[nextStep].width;
-        streamInfo.config.maxHeight = resolutions[nextStep].height;
+        streamInfo.config.maxWidth = STREAM_RESOLUTIONS[nextStep].width;
+        streamInfo.config.maxHeight = STREAM_RESOLUTIONS[nextStep].height;
         changed = true;
       }
     }
@@ -420,19 +443,18 @@ function adaptStreamQuality(streamInfo: StreamInfo): void {
     streamInfo.adaptationUpStreak++;
     if (streamInfo.adaptationUpStreak < 3) return;
 
-    const nextQuality = Math.min(MAX_STREAM_QUALITY, streamInfo.config.quality + 4);
+    // 升档上限按会话类型分档：本地最高 60 / 1280，云端最高 40 / 1024
+    //（客户端统计看不到「远端浏览器 → 网关」这一段的拥塞，不能让客户端的「良好」把云端会话升回去）
+    const maxQuality = streamInfo.remote ? REMOTE_MAX_STREAM_QUALITY : MAX_STREAM_QUALITY;
+    const minResolutionStep = streamInfo.remote ? REMOTE_MIN_RESOLUTION_STEP : LOCAL_MIN_RESOLUTION_STEP;
+    const nextQuality = Math.min(maxQuality, streamInfo.config.quality + 4);
     changed = nextQuality !== streamInfo.config.quality;
     streamInfo.config.quality = nextQuality;
 
-    if (streamInfo.resolutionStep > 0) {
+    if (streamInfo.resolutionStep > minResolutionStep) {
       streamInfo.resolutionStep--;
-      const resolutions = [
-        { width: 1280, height: 800 },
-        { width: 1024, height: 640 },
-        { width: 864, height: 540 },
-      ];
-      streamInfo.config.maxWidth = resolutions[streamInfo.resolutionStep].width;
-      streamInfo.config.maxHeight = resolutions[streamInfo.resolutionStep].height;
+      streamInfo.config.maxWidth = STREAM_RESOLUTIONS[streamInfo.resolutionStep].width;
+      streamInfo.config.maxHeight = STREAM_RESOLUTIONS[streamInfo.resolutionStep].height;
       changed = true;
     }
     if (streamInfo.config.everyNthFrame > 1) {
@@ -575,7 +597,8 @@ export async function handleStreamConnection(ws: WebSocket, sessionId: string): 
     }
 
     const initialFps = initialConfig.fps ?? 30;
-    const streamConfig = buildStreamConfig(initialConfig);
+    const isRemoteSession = browserService.isRemoteSession(sessionId);
+    const streamConfig = buildStreamConfig(initialConfig, isRemoteSession);
     const streamInfo: StreamInfo = {
       ws,
       page,
@@ -597,13 +620,15 @@ export async function handleStreamConnection(ws: WebSocket, sessionId: string): 
       lastAdaptAt: 0,
       adaptationDownStreak: 0,
       adaptationUpStreak: 0,
-      resolutionStep: 0,
+      // 云端会话的起点就在分辨率阶梯的中间一档（1024x640）
+      resolutionStep: isRemoteSession ? REMOTE_MIN_RESOLUTION_STEP : LOCAL_MIN_RESOLUTION_STEP,
       baselineEveryNthFrame: streamConfig.everyNthFrame,
       currentFps: initialFps,
       config: streamConfig,
       frameCount: 0,
       startTime: 0,
       lastFrameTime: Date.now(),
+      remote: isRemoteSession,
     };
     activeStreams.set(ws, streamInfo);
 
@@ -625,7 +650,7 @@ export async function handleStreamConnection(ws: WebSocket, sessionId: string): 
       if (!currentStreamInfo) return;
 
       const newFps = updatedConfig.fps ?? 30;
-      const newStreamConfig = buildStreamConfig(updatedConfig);
+      const newStreamConfig = buildStreamConfig(updatedConfig, currentStreamInfo.remote);
       const hadClip = Boolean(currentStreamInfo.config.clip);
       const hasClip = Boolean(newStreamConfig.clip);
       currentStreamInfo.config = newStreamConfig;

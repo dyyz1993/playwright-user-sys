@@ -593,6 +593,30 @@ describe('断线原因（remote_disconnected）与关闭日志', () => {
   });
 });
 
+describe('启动截图上限（截图挂住不挡会话就绪）', () => {
+  it('R2-P16: takeScreenshot 永不返回 → 启动在上限内照常完成，screenshotUrl 为 undefined，其余步骤照常', async () => {
+    vi.useFakeTimers();
+    const page = makePage();
+    // 模拟真实网关上见过的情况：Page.captureScreenshot 挂住 33 秒直到页面被关
+    state.takeScreenshot = vi.fn(() => new Promise<string | undefined>(() => {}));
+    mockConnect.mockResolvedValue(makeRemoteBrowser(page));
+
+    const launchPromise = launchBrowser(state, SESSION_ID, { userId: 7 });
+    // 让启动跑到挂住的那一步，再推进 5.1 秒：截图上限定时器到点，启动照常完成
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.advanceTimersByTimeAsync(5_100);
+    const instance = await launchPromise;
+
+    expect(instance.screenshotUrl).toBeUndefined();
+    expect(instance.remote).toBeDefined();
+    expect(state.sessions.get(SESSION_ID)?.remote).toBeDefined();
+    // 其余步骤照常完成（焦点注入、合并脚本、会话注册都在）
+    expect(injectFocusinScript).toHaveBeenCalledTimes(1);
+    expect(page.evaluateOnNewDocument).toHaveBeenCalledTimes(1);
+    expect(state.takeScreenshot).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('注册之前失败的兜底（防 keepAlive 型适配器的孤儿计费会话）', () => {
   it('R2-P14: connect 成功后 pages() 失败 → closeSession 恰好一次、本地连接释放、错误原样上抛、会话不注册', async () => {
     const page = makePage();

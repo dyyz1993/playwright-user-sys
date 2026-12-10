@@ -25,6 +25,14 @@ const puppeteer = puppeteerStealth.default;
 /** 本地路径的启动超时是 120000，这里保持一致 */
 const REMOTE_CONNECT_TIMEOUT_MS = 120_000;
 
+/**
+ * 启动截图的等待上限（毫秒）。来历：启动时实测 0.65~1.2 秒；真实网关上见过一次挂 33 秒——
+ * 负载高时 Page.captureScreenshot 排不上队，直到页面被关才报 TargetCloseError。
+ * 启动到点不等了（screenshotUrl 给 undefined，会话照常就绪）；没截完的图不取消——
+ * takeScreenshot 自己会存盘并经 sessionScreenshot 回报管理端。
+ */
+const REMOTE_SCREENSHOT_TIMEOUT_MS = 5_000;
+
 // ---------------------------------------------------------------------------
 // 启动步骤打点（PR-1b）：每一步 CDP 往返 debug 级记耗时，收尾打一条汇总。
 // 远程启动是一长串串行 CDP 往返，没有打点就没法定位「十秒花在哪」。
@@ -640,7 +648,15 @@ export async function launchRemoteBrowser(
     logger.info(
       `远程浏览器已就绪 (sessionId: ${sessionId}, provider: ${provider.name}, providerSessionId: ${created.providerSessionId ?? '-'})`
     );
-    const screenshotUrl = await screenshotPromise;
+    // 启动截图最多等 REMOTE_SCREENSHOT_TIMEOUT_MS：到点还没截完就让启动照常完成（会话其实
+    // 早就可用了，不能让建会话的 RPC 跟着 page.screenshot 挂住），screenshotUrl 给 undefined。
+    // 没截完的图不取消——takeScreenshot 自己会存盘并经 sessionScreenshot 回报管理端（会话已
+    // 注册，管理端能更新；会话若已关，只是更新一条已关闭会话的截图地址，无害）。
+    const screenshotTimeoutPromise = new Promise<undefined>((resolve) => {
+      const screenshotTimeoutTimer = setTimeout(() => resolve(undefined), REMOTE_SCREENSHOT_TIMEOUT_MS);
+      screenshotTimeoutTimer.unref();
+    });
+    const screenshotUrl = await Promise.race([screenshotPromise, screenshotTimeoutPromise]);
     timer.summary();
     // remote 带出远端信息：gRPC SessionResponse 用它回 remote_provider / remote_session_id / remote_started_at_ms
     return { browserWSEndpoint: created.wsEndpoint, port: 0, path: '', screenshotUrl, remote };

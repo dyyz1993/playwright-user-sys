@@ -200,7 +200,10 @@ describe('proto-loader 实测：SessionResponse 的 remote_* 字段', () => {
     expect(decoded.remote_started_at_ms).toBe('0');
   });
 
-  it('RPT-08: 远程会话 → 三个字段原样往返；int64 按 longs:String 解成字符串数字', () => {
+  it('RPT-08: 远程会话 → 三个字段原样往返；int64 按 longs:String 解成字符串（不是 number / Long 对象）', () => {
+    // 本仓库机器端（src/machine/grpc/index.ts）与管理端（src/services/machine-grpc/index.ts）
+    // 的 loadSync 选项逐项相同，都是 longs: String——管理端拿到的 remote_started_at_ms
+    // 是十进制字符串，PR-2b 用它算墙钟前要先转 number
     const sessionResponse = loadMessage(protoPath, 'machine.SessionResponse');
     const decoded = roundtrip(sessionResponse, {
       session_id: 'session-2',
@@ -216,5 +219,8 @@ describe('proto-loader 实测：SessionResponse 的 remote_* 字段', () => {
     expect(decoded.remote_provider).toBe('cf-free');
     expect(decoded.remote_session_id).toBe('provider-session-abc');
     expect(decoded.remote_started_at_ms).toBe('1760000000000');
+    expect(typeof decoded.remote_started_at_ms).toBe('string');
+    expect(typeof decoded.remote_started_at_ms).not.toBe('object');
+    expect(typeof decoded.remote_started_at_ms).not.toBe('number');
   });
 });

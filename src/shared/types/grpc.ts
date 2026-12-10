@@ -116,7 +116,12 @@ export interface SessionResponse {
   /** 远程浏览器会话才带：provider 名 / 厂商会话 id；本地会话没有（undefined / 空串） */
   remote_provider?: string;
   remote_session_id?: string;
-  /** 厂商会话的创建时刻（Unix 毫秒）。proto int64 + longs:String → 线上是字符串数字 */
+  /**
+   * 厂商会话的创建时刻（Unix 毫秒）。两种形态：机器端构造响应时给 number（proto int64 序列化）；
+   * 管理端解出来是十进制**字符串**（不是 number、不是 Long 对象）——本仓库两侧 loadSync 都用
+   * longs: String（src/machine/grpc/index.ts / src/services/machine-grpc/index.ts），
+   * 实测见 remote-backend-proto.test.ts RPT-08。PR-2b 拿它当墙钟起点前要先转 number；PR-2a 不落库
+   */
   remote_started_at_ms?: number | string;
 }
 

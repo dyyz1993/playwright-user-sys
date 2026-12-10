@@ -59,12 +59,17 @@ vi.mock('../../../config/env.js', async (importOriginal) => {
   };
 });
 
-// MachineModel.findAvailable 由用例逐个编排（默认全 null：三趟都找不到）
+// MachineModel.findAvailable 由用例逐个编排（默认全 null：三趟都找不到）。
+// 错误类保留真实实现：session.service 按 instanceof 判断「主力+扩容全部熔断/过载」后走兜底趟
 const findAvailableMock = vi.hoisted(() => vi.fn());
 
-vi.mock('../../../models/machine.model.js', () => ({
-  MachineModel: { findAvailable: findAvailableMock },
-}));
+vi.mock('../../../models/machine.model.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../models/machine.model.js')>();
+  return {
+    ...actual,
+    MachineModel: { ...actual.MachineModel, findAvailable: findAvailableMock },
+  };
+});
 
 const LOCAL_MACHINE = {
   id: 'machine-a',
@@ -192,5 +197,81 @@ describe('pickMachineForNewSession - 两趟选机器', () => {
     const pick = await importPick();
 
     await expect(pick(1, options, 'remote', true)).rejects.toThrow('云端浏览器并发已满');
+  });
+
+  // ---- 主力 + 扩容「全部熔断 / 全部过载」也要能走到兜底档（设计 §3.2：都不行含全部熔断） ----
+
+  /** 第一趟（tiers 含 primary）抛指定错误，兜底趟（tiers 只有 fallback）按 fallbackResult 走 */
+  function arrangeAllTrippedInFirstPass(firstError: Error, fallbackResult: unknown): void {
+    findAvailableMock.mockImplementation(async (callOptions: { tiers?: string[] }) => {
+      if (callOptions.tiers?.includes('fallback')) {
+        if (fallbackResult instanceof Error) throw fallbackResult;
+        return fallbackResult;
+      }
+      throw firstError;
+    });
+  }
+
+  it('PICK-CLD-1: 主力+扩容全熔断、兜底可用 → 选兜底，第二次调用 tiers 是 [fallback]', async () => {
+    const { AllMachinesTrippedError } = await import('../../../models/machine.model.js');
+    arrangeAllTrippedInFirstPass(new AllMachinesTrippedError(5000), GATEWAY);
+    const pick = await importPick();
+
+    const machine = await pick(1, options, 'local', false);
+
+    expect(machine.id).toBe('gateway-1');
+    // 第一趟 1 次（熔断跳过回收），第二趟兜底 1 次
+    expect(findAvailableMock).toHaveBeenCalledTimes(2);
+    expect(findAvailableMock).toHaveBeenNthCalledWith(1, {
+      preferMachineId: undefined,
+      backend: 'local',
+      tiers: ['primary', 'overflow'],
+    });
+    expect(findAvailableMock).toHaveBeenNthCalledWith(2, {
+      preferMachineId: undefined,
+      backend: 'local',
+      tiers: ['fallback'],
+    });
+  });
+
+  it('PICK-CLD-2: 主力+扩容全熔断、兜底没有容量 → 抛的还是 AllMachinesTrippedError（不是 NoCapacityError）', async () => {
+    const { AllMachinesTrippedError } = await import('../../../models/machine.model.js');
+    arrangeAllTrippedInFirstPass(new AllMachinesTrippedError(5000), null);
+    const pick = await importPick();
+
+    await expect(pick(1, options, 'local', false)).rejects.toMatchObject({
+      name: 'AllMachinesTrippedError',
+    });
+    expect(findAvailableMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('PICK-CLD-3: 主力+扩容全部过载且拒绝开关开、兜底可用 → 选兜底', async () => {
+    const { AllMachinesOverloadedError } = await import('../../../models/machine.model.js');
+    arrangeAllTrippedInFirstPass(new AllMachinesOverloadedError(['machine-a'], { 'machine-a': 'cpu 99%' }), GATEWAY);
+    const pick = await importPick();
+
+    const machine = await pick(1, options, 'local', false);
+
+    expect(machine.id).toBe('gateway-1');
+    expect(findAvailableMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ tiers: ['fallback'] })
+    );
+  });
+
+  it('PICK-CLD-4: 兜底档自己也全熔断 → 抛第一趟记住的那个错误', async () => {
+    const { AllMachinesTrippedError } = await import('../../../models/machine.model.js');
+    const firstPassError = new AllMachinesTrippedError(12000);
+    const fallbackError = new AllMachinesTrippedError(4000);
+    arrangeAllTrippedInFirstPass(firstPassError, fallbackError);
+    const pick = await importPick();
+
+    try {
+      await pick(1, options, 'local', false);
+      expect.fail('应当抛出第一趟的错误');
+    } catch (error) {
+      // 是第一趟那个实例（「约 12 秒」），不是兜底趟自己的（「约 4 秒」）
+      expect(error).toBe(firstPassError);
+      expect((error as Error).message).not.toBe(fallbackError.message);
+    }
   });
 });

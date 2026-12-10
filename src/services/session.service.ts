@@ -1,5 +1,10 @@
 import { SessionModel } from '../models/session/index.js';
-import { MachineModel } from '../models/machine.model.js';
+// 两个容量错误要 instanceof 判断，必须是值导入（type-only 导入运行时是 undefined）
+import {
+  MachineModel,
+  AllMachinesOverloadedError,
+  AllMachinesTrippedError,
+} from '../models/machine.model.js';
 import { SessionStatus, SessionCreateOptions, WebhookEventType } from '@shared/types/index.js';
 import type { CloudPlacement, MachineInfo, SchedulingTier } from '@shared/types/index.js';
 import { logger } from '@shared/utils/logger.js';
@@ -55,10 +60,13 @@ export class NoCapacityError extends Error {
 /**
  * 选一台能接新会话的机器（issue #100 + 云端浏览器池化调度）：
  * 1. 第一趟在「主力 + 扩容」里找（backend 按放置意图限定：local / any / remote），拿到就用；
- *    全部熔断 / 全部过载的错误原样上抛（调用方回 503）
+ *    这一趟「主力 + 扩容全部熔断 / 全部过载」抛出的 AllMachinesTrippedError / AllMachinesOverloadedError
+ *    先记下来继续走兜底趟（设计 §3.2：兜底档 = 「主力和扩容都不行（含回收空闲之后）才用」，全部熔断
+ *    也是「都不行」——本地机器全都启动失败恰恰是最需要云端兜底的场景）
  * 2. 没有已连接机器或全部满员 → 提前回收开着时，先在满员的机器上回收 1 个空闲会话再选一次（仍在主力 + 扩容）
- * 3. 还是没有 → 第二趟在「兜底」档里找（云端网关默认兜底，主力和扩容都不行才动它）
- * 4. 还是没有 → NoCapacityError；没开云端的账号在存在云端机器时补一句提示
+ * 3. 还是没有 → 第二趟在「兜底」档里找；拿到机器就用（日志注明进兜底的原因），兜底趟自己也抛错则抛第一趟的错误
+ * 4. 兜底也没有 → 第一趟记过错误就原样抛（保持 503 + Retry-After 语义）；否则 NoCapacityError，
+ *    没开云端的账号在存在云端机器时补一句提示
  *
  * 会话亲和（feat/session-affinity）：登录态只存在于一台机器本地盘的会话
  * （sharedUserData / storageStatePath，见 session-affinity.service.ts），把推断出的目标机器
@@ -88,14 +96,28 @@ async function pickMachineForNewSession(
     placement === 'local' ? 'local' : placement === 'remote' ? 'remote' : 'any';
   const firstPassTiers: SchedulingTier[] = ['primary', 'overflow'];
 
-  // 抛出的 AllMachinesOverloadedError / AllMachinesTrippedError 不接：原样往上抛
-  const machine = await MachineModel.findAvailable({ preferMachineId, backend, tiers: firstPassTiers });
+  // 第一趟：主力 + 扩容。全部熔断 / 全部过载的错误记住并继续兜底趟；其它错误（查找出错等）照常上抛
+  let firstPassError: AllMachinesTrippedError | AllMachinesOverloadedError | undefined;
+  const tryFindInFirstPass = async (): Promise<MachineInfo | null> => {
+    try {
+      return await MachineModel.findAvailable({ preferMachineId, backend, tiers: firstPassTiers });
+    } catch (error: unknown) {
+      if (error instanceof AllMachinesTrippedError || error instanceof AllMachinesOverloadedError) {
+        logger.warn(`主力 + 扩容档全部熔断 / 过载（${error.name}），记住该错误并继续尝试兜底档: ${error.message}`);
+        firstPassError = error;
+        return null;
+      }
+      throw error;
+    }
+  };
+
+  const machine = await tryFindInFirstPass();
   if (machine) {
     return machine;
   }
 
-  // 开关调用时读取
-  if (env.MACHINE_RECLAIM_IDLE_UNDER_PRESSURE !== 'false') {
+  // 第一趟没抛错才做回收：全部熔断时回收了也选不回来（findAvailable 还是抛同一个错），直接走兜底趟
+  if (!firstPassError && env.MACHINE_RECLAIM_IDLE_UNDER_PRESSURE !== 'false') {
     // 回收只是尽力腾位置：出错按回收不到处理，最终由 NoCapacityError 统一表达
     let reclaimed: string[] = [];
     try {
@@ -106,8 +128,8 @@ async function pickMachineForNewSession(
     }
 
     if (reclaimed.length > 0) {
-      // 回收后第二次选择可能抛过载 / 熔断错误，同样原样上抛（仍在主力 + 扩容里找）
-      const machine = await MachineModel.findAvailable({ preferMachineId, backend, tiers: firstPassTiers });
+      // 回收后第二次选择仍可能抛过载 / 熔断错误，同样记住并继续兜底趟
+      const machine = await tryFindInFirstPass();
       if (machine) {
         return machine;
       }
@@ -115,10 +137,30 @@ async function pickMachineForNewSession(
   }
 
   // 第二趟：兜底档。第一趟（主力 + 扩容，含回收）返回空才会走到这里
-  const fallbackMachine = await MachineModel.findAvailable({ preferMachineId, backend, tiers: ['fallback'] });
-  if (fallbackMachine) {
-    logger.info(`主力与扩容档无容量，会话落到兜底档机器 ${fallbackMachine.id}`);
-    return fallbackMachine;
+  try {
+    const fallbackMachine = await MachineModel.findAvailable({ preferMachineId, backend, tiers: ['fallback'] });
+    if (fallbackMachine) {
+      logger.info(
+        firstPassError
+          ? `主力与扩容档全部熔断 / 过载（${firstPassError.name}），会话落到兜底档机器 ${fallbackMachine.id}`
+          : `主力与扩容档无容量，会话落到兜底档机器 ${fallbackMachine.id}`
+      );
+      return fallbackMachine;
+    }
+  } catch (fallbackError: unknown) {
+    // 兜底档自己也全熔断 / 全过载：抛第一趟记住的错误（更早、更根本的原因，Retry-After 语义不变）
+    if (firstPassError) {
+      logger.warn(`兜底档也无机器可用，抛出主力 + 扩容档的错误: ${firstPassError.message}`);
+      throw firstPassError;
+    }
+    throw fallbackError;
+  }
+
+  // 兜底趟没拿到机器（没有兜底机器，或都满了）：抛第一趟记住的错误，不要换成 NoCapacity
+  // （调用方照旧拿到 503 + Retry-After 语义）
+  if (firstPassError) {
+    logger.warn(`兜底档无机器可用，抛出主力 + 扩容档的错误: ${firstPassError.message}`);
+    throw firstPassError;
   }
 
   // 一台机器都没连上时说「并发已满」会误导排障，区分开

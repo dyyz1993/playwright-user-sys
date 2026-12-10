@@ -211,7 +211,8 @@ TEST.describe('云端浏览器（cloud）', () => {
 
     // 录入当月：从 cloudflare 行的「更新」打开（厂商已预选，避开下拉的键鼠交互）；厂商认 600 秒 / $0.02；
     // 我们记的（服务端按流水算）= 1,440 秒 / $0.037，差额 840 秒 / $0.017
-    await adminPage.getByTestId('cloud-reconciliation-update-cloudflare').click();
+    // 造数的两条对账都是 cloudflare，「更新」按钮的 testId 相同，取第一行
+    await adminPage.getByTestId('cloud-reconciliation-update-cloudflare').first().click();
     const dialog = adminPage.getByTestId('cloud-reconciliation-dialog');
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('combobox')).toContainText('Cloudflare Browser Run');

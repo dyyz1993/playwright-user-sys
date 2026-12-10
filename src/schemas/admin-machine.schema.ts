@@ -1,8 +1,12 @@
 import { z } from 'zod';
-import { MAX_BATCH_SIZE } from './admin.schema.js';
+import { enumOf, MAX_BATCH_SIZE } from './admin.schema.js';
 
 /** 单台机器允许配置的最大浏览器实例数（新加的上限，取明显够用的宽值） */
 export const MAX_MACHINE_INSTANCES = 1000;
+
+/** 调度档位（云端浏览器池化调度）：主力 / 扩容 / 兜底，文案给管理员的 400 提示用 */
+export const SCHEDULING_TIER_VALUES = ['primary', 'overflow', 'fallback'] as const;
+export const schedulingTierSchema = enumOf(SCHEDULING_TIER_VALUES, '无效的调度档位（可选: primary / overflow / fallback）');
 
 // IPv4 点分十进制（每段 0-255），替换路由里手写的正则
 const IPV4_REGEX = /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/;
@@ -42,6 +46,8 @@ export const addMachineInputSchema = z.object({
   grpcPort: z.number().optional(),
   proxyPort: z.number().optional(),
   maxInstances: z.number().optional(),
+  // 新增机器时的初始档位（机器端注册不会覆盖管理员设置的档位）；不传走列默认 primary
+  schedulingTier: schedulingTierSchema.optional(),
 });
 
 // 添加机器请求模式
@@ -60,10 +66,13 @@ export const addMachineBodySchema = addMachineInputSchema.extend({
     .max(MAX_MACHINE_INSTANCES, '最大实例数必须在1-1000之间')
     // 页面不填时按 10 处理，和原来路由 schema 里的 default 一致
     .default(10),
+  schedulingTier: schedulingTierSchema.optional(),
 });
 
-// 更新机器配置请求模式（路由用）
-export const updateMachineInputSchema = addMachineInputSchema.partial();
+// 更新机器配置请求模式（路由用）。backendType 不在这里：机器类型由机器端注册自报，管理员不可改
+export const updateMachineInputSchema = addMachineInputSchema.partial().extend({
+  schedulingTier: schedulingTierSchema.optional(),
+});
 
 // 更新机器配置请求模式。文案沿用 admin-machine-api 路由原来的 400 文案
 export const updateMachineBodySchema = updateMachineInputSchema.extend({

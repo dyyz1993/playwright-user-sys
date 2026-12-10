@@ -96,6 +96,8 @@ export async function updateUser(userId: number, data: UpdateUserServiceInput, a
     if (data.role !== undefined) updateData.role = data.role;
     if (data.status !== undefined) updateData.status = data.status;
     if (data.webhook_url !== undefined) updateData.webhook_url = data.webhook_url;
+    // 云端浏览器开关：落库 0/1；审计日志的 details 直接序列化 updateData，改动会自动带出来
+    if (data.allowCloud !== undefined) updateData.allow_cloud = data.allowCloud ? 1 : 0;
     if (data.password) {
       updateData.password = await hashPassword(data.password);
     }
@@ -429,4 +431,6 @@ export interface UpdateUserServiceInput {
   status?: UserStatus;
   webhook_url?: string | null;
   role?: UserRole;
+  /** 是否允许使用云端浏览器（云端浏览器池化调度） */
+  allowCloud?: boolean;
 }

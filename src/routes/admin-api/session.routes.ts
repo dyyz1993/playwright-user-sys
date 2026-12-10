@@ -40,7 +40,8 @@ const sessionListItemAdminSchema = z.object({
   created_at: timestampSchema,
 });
 
-// 管理端的会话列表 / 详情：在会话本身的字段之外带 4 个关联字段。
+// 管理端的会话列表 / 详情：在会话本身的字段之外带 4 个关联字段，再加云端标识
+// （backendType / remoteProvider 来自会话行的机器类型快照，attachRelationColumns 负责映射）。
 // username 来自 LEFT JOIN，用户被删除后是 null；机器三列在没有机器（或机器记录已删）时是 null。
 // 「某用户的会话」（/api/admin/users/:id/sessions）继续用 sessionListItemAdminSchema，响应保持现状。
 const sessionListWithMachineAdminSchema = sessionListItemAdminSchema.extend({
@@ -48,6 +49,8 @@ const sessionListWithMachineAdminSchema = sessionListItemAdminSchema.extend({
   machine_name: z.string().nullable(),
   machine_ip: z.string().nullable(),
   machine_proxy_port: z.number().nullable(), // machines.proxy_port 是整数列
+  backendType: z.enum(['local', 'remote']),
+  remoteProvider: z.string().nullable(),
 });
 
 const sessionDetailAdminSchema = sessionListWithMachineAdminSchema.extend({

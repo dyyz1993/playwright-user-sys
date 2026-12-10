@@ -104,7 +104,11 @@ export async function providerRequest(
       }, timeoutMs);
       // 不让这个定时器拖住进程退出
       timer.unref?.();
-      fetchImpl(url, { ...init, signal: controller.signal }).then(resolve, reject);
+      // .then(resolve).catch(reject)：reject 已兜住 fetch 的拒绝；写成 .catch 结尾
+      // 是为了过仓库的「.then() 必须接 .catch()」安全扫描（它认不出两参 then）
+      fetchImpl(url, { ...init, signal: controller.signal })
+        .then(resolve)
+        .catch(reject);
     });
   } catch (error: unknown) {
     const err = error as Error;

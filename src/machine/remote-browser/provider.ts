@@ -33,7 +33,7 @@ export interface RemoteCapacityCheck {
 export interface RemoteBrowserProvider {
   /** 配置里的 provider 名（日志、SessionInfo.remote.provider 引用） */
   readonly name: string;
-  readonly kind: 'cloudflare' | 'static-ws';
+  readonly kind: 'cloudflare' | 'static-ws' | 'kernel' | 'browserbase' | 'hyperbrowser' | 'browserless';
   /** 配置的并发上限 */
   readonly maxConcurrent: number;
   /** 当前活跃会话数（本机进程内计数，不做远端对账——那是后续项） */

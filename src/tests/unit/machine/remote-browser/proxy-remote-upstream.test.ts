@@ -100,7 +100,9 @@ describe('远程会话的 CDP 代理透传', () => {
 
     expect(mockProxy.ws).toHaveBeenCalledTimes(1);
     const options = mockProxy.ws.mock.calls[0][3];
-    expect(options).toMatchObject({ target: UPSTREAM_WS, ws: true, secure: true });
+    // ignorePath=true：厂商地址原样发出，不拼客户端的路径和查询串（厂商地址自带
+    // token / keepAlive 查询串时，拼接会产出畸形请求行，见 proxy-upstream-path.test.ts）
+    expect(options).toMatchObject({ target: UPSTREAM_WS, ws: true, secure: true, ignorePath: true });
     expect(options.headers).toBeUndefined(); // static-ws 没有附加头
     expect(mockSessionManager.handleConnection).toHaveBeenCalledWith(SESSION_ID);
   });

@@ -41,8 +41,9 @@ export function appendQueryParam(endpoint: string, key: string, value: string): 
  * - 关闭  PUT   /session/{id}/stop（官方明确幂等；404 当成功）
  * - 列表  GET   /sessions
  * 连接鉴权：wsEndpoint 预授权，连接和代理透传不用带 key（不实现 connectionHeaders）。
- * 给 wsEndpoint 追加 keepAlive=true：不设它时我们的 CDP 连接一断会话即停，
- * 网关的断线兜底 / keepalive 重连都需要会话还活着。
+ * 给 wsEndpoint 追加 keepAlive=true：不设它时，与厂商的 CDP 连接一断（客户端断开、
+ * 网关按会话结束处理）会话立即停；keepAlive 让客户端断开后厂商会话不立刻结束，
+ * 网关的关闭路径才能兜底停掉远端、防止孤儿计费。网关自己目前不做断线重连。
  *
  * 免费档实测（真实账号，2026-12）：每月 5,000 credits（月刷新）、1 个并发浏览器、
  * 无需绑卡——每多一个并发要升级档位，配置示例里免费档 maxConcurrent 填 1。

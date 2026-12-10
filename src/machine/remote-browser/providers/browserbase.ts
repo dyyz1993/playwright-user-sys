@@ -35,8 +35,9 @@ interface BrowserbaseCreateSessionResponse {
  * - 关闭  POST   /sessions/{id}，body {"status":"REQUEST_RELEASE"}（404 当成功）
  * - 列表  GET    /sessions
  * 连接鉴权：connectUrl 自带凭据，连接和代理透传不用再带头（不实现 connectionHeaders）。
- * keepAlive 必须为 true：否则我们自己的 CDP 连接一断远端会话就没了（网关断线兜底、
- * keepalive ping 失败都会断开重连，没有 keepAlive 等于会话随时蒸发）。
+ * keepAlive 必须为 true：不设它时，与厂商的 CDP 连接一断（客户端断开、网关按会话
+ * 结束处理）远端会话立刻结束；keepAlive 让客户端断开后厂商会话不立刻结束，
+ * 网关的关闭路径才能兜底关掉远端、防止孤儿计费。网关自己目前不做断线重连。
  */
 export class BrowserbaseRemoteBrowserProvider extends BaseRemoteBrowserProvider {
   readonly kind = 'browserbase' as const;

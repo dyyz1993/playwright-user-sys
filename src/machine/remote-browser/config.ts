@@ -6,7 +6,6 @@ import { StaticWsRemoteBrowserProvider } from './providers/static-ws.js';
 import { KernelRemoteBrowserProvider } from './providers/kernel.js';
 import { BrowserbaseRemoteBrowserProvider } from './providers/browserbase.js';
 import { HyperbrowserRemoteBrowserProvider } from './providers/hyperbrowser.js';
-import { BrowserlessRemoteBrowserProvider } from './providers/browserless.js';
 import { selectRemoteProvider } from './selector.js';
 import type { RemoteBrowserProvider } from './provider.js';
 
@@ -33,25 +32,22 @@ import type { RemoteBrowserProvider } from './provider.js';
  *     // 每多一个并发要升级档位，所以免费档 maxConcurrent 填 1
  *     { "name": "hyperbrowser", "kind": "hyperbrowser", "apiKeyEnv": "HYPERBROWSER_API_KEY",
  *       "maxConcurrent": 1, "maxSessionSeconds": 600 },
- *     // browserless 免费档每月 1,000 units（1 unit = 30 秒，约 8.3 小时）、2 个并发、
- *     // 单会话最长 120 秒（超过服务端在握手阶段拒绝）、无需绑卡；
- *     // maxSessionSeconds 不填默认 120，显式配更大的值（付费档）会被尊重
- *     { "name": "browserless", "kind": "browserless", "apiKeyEnv": "BROWSERLESS_API_KEY",
- *       "maxConcurrent": 2, "wsBaseUrlEnv": "BROWSERLESS_HOST" },
  *     { "name": "manual", "kind": "static-ws", "wsEndpointEnv": "TEST_WS", "maxConcurrent": 1 }
  *   ]
  * }
  * ```
+ * 注意：kind=browserless 目前配置层直接拒绝（解析即报错）。实测（2026-12）这家
+ * 每条 WebSocket 连接都会新开一个浏览器，网关和客户端连上的不是同一个浏览器，
+ * 与「一个厂商会话 = 一个可多方同时接入的浏览器」的模型不符；适配器保留在
+ * providers/browserless.ts，等机器端支持单连接多路复用后再开放。
+ *
  * 字段说明：
- * - `apiKeyEnv` 是 `apiTokenEnv` 的通用别名（kernel / browserbase / hyperbrowser /
- *   browserless 四种 kind 二选一，都填时 apiKeyEnv 优先）；
+ * - `apiKeyEnv` 是 `apiTokenEnv` 的通用别名（kernel / browserbase / hyperbrowser
+ *   三种 kind 二选一，都填时 apiKeyEnv 优先）；
  * - `region`：browserbase 的会话区域（缺省 ap-southeast-1）、hyperbrowser 的会话区域
  *   （缺省不传，走厂商默认）；其它 kind 忽略；
  * - `maxSessionSeconds`：会话总时长上限（秒）；显式配置一律尊重（不按 kind 夹取），
- *   不填时默认值按 kind 定：browserless 默认 120（免费档单会话最长 120 秒，超过会被
- *   服务端在握手阶段拒绝）、其它 kind 默认 600；browserbase / hyperbrowser /
- *   browserless 换算成各家创建参数的会话时长；
- * - `wsBaseUrlEnv`：browserless 的主机地址所在的环境变量名（缺省走免费档默认区域主机）；
+ *   不填默认 600，browserbase / hyperbrowser 换算成各家创建参数的会话时长；
  * - `keepAliveMs`：cloudflare / kernel 的保活毫秒数（kernel 换算成 timeout_seconds）。
  *
  * 坏配置（JSON 解析失败、重复 name、非法 kind、maxConcurrent < 1、kind 缺必填字段）
@@ -70,14 +66,11 @@ const remoteProviderItemSchema = z
     apiTokenEnv: nonEmptyString.optional(),
     /** static-ws：固定 ws 地址存在哪个环境变量里 */
     wsEndpointEnv: nonEmptyString.optional(),
-    /** kernel / browserbase / hyperbrowser / browserless：API Key 存在哪个环境变量里（apiTokenEnv 的通用别名） */
+    /** kernel / browserbase / hyperbrowser：API Key 存在哪个环境变量里（apiTokenEnv 的通用别名） */
     apiKeyEnv: nonEmptyString.optional(),
-    /** browserless：主机地址存在哪个环境变量里（缺省走免费档默认区域主机） */
-    wsBaseUrlEnv: nonEmptyString.optional(),
     /** browserbase / hyperbrowser：会话区域 */
     region: nonEmptyString.optional(),
-    /** 会话总时长上限（秒）；显式配置一律尊重，不填时默认值按 kind 定
-     *  （browserless 免费档单会话最长 120 秒、超过握手被拒，默认 120；其它 kind 默认 600） */
+    /** 会话总时长上限（秒）；显式配置一律尊重，不填默认 600 */
     maxSessionSeconds: z.coerce.number().int().positive().optional(),
     maxConcurrent: z.coerce.number().int().min(1, 'maxConcurrent 必须 >= 1'),
     /** cloudflare / kernel：创建会话时带的保活毫秒数（kernel 换算成 timeout_seconds） */
@@ -86,6 +79,21 @@ const remoteProviderItemSchema = z
     dailyBudgetMinutes: z.coerce.number().int().positive().optional(),
   })
   .superRefine((item, ctx) => {
+    // browserless 不作为可选 kind 提供（kind 枚举里保留它是为了给出说清原因的
+    // 错误，而不是泛泛的「非法 kind」）：实测（2026-12）这家每条 WebSocket 连接
+    // 都会新开一个浏览器，网关和客户端连上的不是同一个浏览器，与「一个厂商
+    // 会话 = 一个可多方同时接入的浏览器」的模型不符。适配器保留在
+    // providers/browserless.ts，等机器端支持单连接多路复用后再开放。
+    if (item.kind === 'browserless') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['kind'],
+        message:
+          'browserless 暂不受支持：这家每条 WebSocket 连接都会新开一个浏览器，网关和客户端连上的不是同一个浏览器（2026-12 实测）；等机器端支持单连接多路复用后再开放',
+      });
+      // 已有说明性的拒绝原因，不再叠加「缺 apiKeyEnv」之类的必填项检查
+      return;
+    }
     if (item.kind === 'cloudflare') {
       if (!item.accountIdEnv) {
         ctx.addIssue({
@@ -109,12 +117,9 @@ const remoteProviderItemSchema = z
         message: 'kind=static-ws 需要 wsEndpointEnv',
       });
     }
-    // 这四种 kind 靠一把 API Key 鉴权：apiKeyEnv / apiTokenEnv 二选一
+    // 这三种 kind 靠一把 API Key 鉴权：apiKeyEnv / apiTokenEnv 二选一
     if (
-      (item.kind === 'kernel' ||
-        item.kind === 'browserbase' ||
-        item.kind === 'hyperbrowser' ||
-        item.kind === 'browserless') &&
+      (item.kind === 'kernel' || item.kind === 'browserbase' || item.kind === 'hyperbrowser') &&
       !item.apiKeyEnv &&
       !item.apiTokenEnv
     ) {
@@ -226,34 +231,9 @@ function buildProviders(config: RemoteBrowsersConfig, env: NodeJS.ProcessEnv): R
       } else {
         providers.push(new HyperbrowserRemoteBrowserProvider({ ...base, region: item.region }));
       }
-    } else if (item.kind === 'browserless') {
-      const apiKey = resolveApiKey(item, env);
-      if (!apiKey) {
-        logger.warn(
-          `远程浏览器 provider "${item.name}" 跳过：环境变量未设置 (${item.apiKeyEnv ?? '-'}, ${item.apiTokenEnv ?? '-'})`
-        );
-        continue;
-      }
-      // 显式配了 wsBaseUrlEnv 就必须能取到值：取不到说明环境少配了，
-      // 悄悄回落到默认区域会把流量发到错的区域，所以跳过这个 provider
-      let host: string | undefined;
-      if (item.wsBaseUrlEnv) {
-        host = env[item.wsBaseUrlEnv];
-        if (!host) {
-          logger.warn(`远程浏览器 provider "${item.name}" 跳过：环境变量未设置 (${item.wsBaseUrlEnv})`);
-          continue;
-        }
-      }
-      providers.push(
-        new BrowserlessRemoteBrowserProvider({
-          name: item.name,
-          apiKey,
-          maxConcurrent: item.maxConcurrent,
-          dailyBudgetMinutes: item.dailyBudgetMinutes,
-          maxSessionSeconds: item.maxSessionSeconds,
-          host,
-        })
-      );
+      // kind=browserless 在解析层就已拒绝（见 remoteProviderItemSchema 的 superRefine），
+      // 不会走进 buildProviders；适配器保留在 providers/browserless.ts，等支持
+      // 单连接多路复用后再接回构建分支
     } else {
       const wsEndpoint = item.wsEndpointEnv ? env[item.wsEndpointEnv] : undefined;
       if (!wsEndpoint) {
@@ -272,7 +252,7 @@ function buildProviders(config: RemoteBrowsersConfig, env: NodeJS.ProcessEnv): R
   return providers;
 }
 
-/** 四种 API Key kind 的取值：apiKeyEnv / apiTokenEnv 等价，都填时 apiKeyEnv 优先 */
+/** 三种 API Key kind 的取值：apiKeyEnv / apiTokenEnv 等价，都填时 apiKeyEnv 优先 */
 function resolveApiKey(item: { apiKeyEnv?: string; apiTokenEnv?: string }, env: NodeJS.ProcessEnv): string | undefined {
   return (item.apiKeyEnv ? env[item.apiKeyEnv] : undefined) ?? (item.apiTokenEnv ? env[item.apiTokenEnv] : undefined);
 }

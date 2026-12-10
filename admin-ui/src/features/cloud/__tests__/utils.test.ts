@@ -78,9 +78,9 @@ describe('formatCloudMoney', () => {
 });
 
 describe('formatCostDifference', () => {
-  it('差额只做减法：厂商认的 − 我们记的', () => {
-    expect(formatCostDifference(0.4, 0.42, 'USD')).toBe('$0.02');
-    expect(formatCostDifference(0.42, 0.4, 'USD')).toBe('-$0.02');
+  it('差额只做减法：我们记的 − 厂商认的（与接口的秒数差额同方向）', () => {
+    expect(formatCostDifference(0.42, 0.4, 'USD')).toBe('$0.02');
+    expect(formatCostDifference(0.4, 0.42, 'USD')).toBe('-$0.02');
     expect(formatCostDifference(0.4, 0.4, 'USD')).toBe('0');
     expect(formatCostDifference(0.4, null, 'USD')).toBeNull();
   });

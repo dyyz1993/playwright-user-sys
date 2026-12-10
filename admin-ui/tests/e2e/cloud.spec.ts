@@ -209,8 +209,9 @@ TEST.describe('云端浏览器（cloud）', () => {
     await expect(mismatched).toContainText('-100 秒');
     await expect(mismatched).toContainText('$0.01');
 
-    // 录入当月：从 cloudflare 行的「更新」打开（厂商已预选，避开下拉的键鼠交互）；厂商认 600 秒 / $0.02；
-    // 我们记的（服务端按流水算）= 1,440 秒 / $0.037，差额 840 秒 / $0.017
+    // 录入当月：从 cloudflare 行的「更新」打开（厂商已预选，避开下拉的键鼠交互）；厂商认 600 秒 / $0.02。
+    // 我们记的由服务端按「该厂商的流水」算：cloudflare 6 行 = 1,080 秒 / $0.027（hyperbrowser 的 360 秒另算）
+    // → 差额 480 秒 / $0.007
     // 造数的两条对账都是 cloudflare，「更新」按钮的 testId 相同，取第一行
     await adminPage.getByTestId('cloud-reconciliation-update-cloudflare').first().click();
     const dialog = adminPage.getByTestId('cloud-reconciliation-dialog');
@@ -229,9 +230,9 @@ TEST.describe('云端浏览器（cloud）', () => {
       .getByTestId('cloud-reconciliation')
       .locator('[data-row-id]')
       .filter({ hasText: `${prefix} 当月对账` });
-    await expect(currentRow).toContainText('1,440 秒 / $0.037');
-    await expect(currentRow).toContainText('840 秒');
-    await expect(currentRow).toContainText('$0.017');
+    await expect(currentRow).toContainText('1,080 秒 / $0.027');
+    await expect(currentRow).toContainText('480 秒');
+    await expect(currentRow).toContainText('$0.007');
   });
 
   TEST(

@@ -47,10 +47,10 @@ export function formatCloudMoney(amount: number | null | undefined, currency: st
   return amount < 0 ? `-${symbol}${abs}` : `${symbol}${abs}`;
 }
 
-/** 费用差额（只做减法）：厂商认的 − 我们记的；厂商侧缺数时返回 null */
+/** 费用差额（只做减法）：我们记的 − 厂商认的（与接口的秒数差额同方向）；厂商侧缺数时返回 null */
 export function formatCostDifference(ourCost: number, reportedCost: number | null, currency: string): string | null {
   if (reportedCost === null) return null;
-  return formatCloudMoney(reportedCost - ourCost, currency);
+  return formatCloudMoney(ourCost - reportedCost, currency);
 }
 
 // ---------- 时长 ----------

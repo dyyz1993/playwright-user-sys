@@ -15,6 +15,7 @@ vi.mock('../../../config/database.js', () => {
   const chain = {
     whereIn: vi.fn().mockReturnThis(),
     where: vi.fn().mockReturnThis(),
+    whereRaw: vi.fn().mockReturnThis(),
     count: vi.fn().mockReturnThis(),
     first: vi.fn(async () => ({ count: 1 })),
   };
@@ -271,5 +272,65 @@ describe('pickMachineForNewSession - 两趟选机器', () => {
       expect(error).toBe(firstPassError);
       expect((error as Error).message).not.toBe(fallbackError.message);
     }
+  });
+});
+
+// ---- 评审 5：带本地专属选项的请求在本地满时，报错补一句说明（503 不变，不带 403 触发短语） ----
+
+describe('pickMachineForNewSession - 本地专属选项的容量报错提示', () => {
+  const FORCE_LOCAL_OPTIONS: Array<[string, Record<string, unknown>]> = [
+    ['proxy', { proxy: 'http://192.0.2.9:8080' }],
+    ['proxyBypass', { proxyBypass: 'example.com' }],
+    ['sharedUserData', { sharedUserData: true }],
+    ['storageStatePath', { storageStatePath: '/data/login-state.json' }],
+  ];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    reclaimMock.result = [];
+    findAvailableMock.mockResolvedValue(null);
+  });
+
+  it.each(FORCE_LOCAL_OPTIONS)('带 %s 的请求本地满、云端有空位：503 文案说明只能用本地机器', async (_label, opts) => {
+    const pick = await importPick();
+
+    const error = await pick(1, opts, 'local', true).then(
+      () => null,
+      (e: unknown) => e
+    );
+
+    expect(error).toBeInstanceOf(NoCapacityError);
+    expect((error as Error).message).toContain('所有机器并发已满');
+    expect((error as Error).message).toContain('只能使用本地机器');
+    // 不能带 403 触发短语
+    expect((error as Error).message).not.toContain('该账号未开通云端浏览器');
+  });
+
+  it('云端也没有空位：文案不提示（别把没有的兜底说成有）', async () => {
+    const dbModule = await import('../../../config/database.js');
+    const dbFn = dbModule.db as unknown as () => { first: (v?: unknown) => Promise<unknown> };
+    const chain = dbFn();
+    (chain.first as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ count: 0 });
+
+    const pick = await importPick();
+    const error = await pick(1, { proxy: 'http://192.0.2.9:8080' }, 'local', true).then(
+      () => null,
+      (e: unknown) => e
+    );
+
+    expect(error).toBeInstanceOf(NoCapacityError);
+    expect((error as Error).message).toBe('所有机器并发已满，请稍后再试');
+  });
+
+  it('不带本地专属选项的请求文案一字不变（base message 原样）', async () => {
+    const pick = await importPick();
+
+    const error = await pick(1, {}, 'local', true).then(
+      () => null,
+      (e: unknown) => e
+    );
+
+    expect(error).toBeInstanceOf(NoCapacityError);
+    expect((error as Error).message).toBe('所有机器并发已满，请稍后再试');
   });
 });

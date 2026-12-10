@@ -172,9 +172,32 @@ async function pickMachineForNewSession(
     throw new NoCapacityError('云端浏览器并发已满，请稍后再试');
   }
 
+  // 评审 5：请求带了只有本地机器才支持的能力（代理 / 按站点代理分流 / 共享登录态 / 本地登录态文件）
+  // → 放置意图必是 local，本地满而云端网关还有空位时，补一句说明为什么兜底用不上。
+  // 文案不能带「该账号未开通云端浏览器」这个 403 触发短语；不带这些选项的请求文案一字不变
+  const forcedLocalByOptions = Boolean(
+    options.proxy || options.proxyBypass || options.sharedUserData || options.storageStatePath
+  );
+  let hasFreeRemoteCapacity = false;
+  if (forcedLocalByOptions) {
+    const freeRemoteRow = await db('machines')
+      .whereIn('id', connectionManager.getAllConnectedMachines())
+      .where('backend_type', 'remote')
+      .whereRaw('instance_count < max_instances')
+      .count('id as count')
+      .first();
+    hasFreeRemoteCapacity = freeRemoteRow ? Number(freeRemoteRow.count) > 0 : false;
+    if (hasFreeRemoteCapacity) {
+      logger.error('本地专属会话无容量（本地机器并发槽已满），而云端网关有空位但做不了这类会话');
+      throw new NoCapacityError(
+        '所有机器并发已满，请稍后再试（这个会话带了代理 / 共享登录态 / 本地登录态文件，只能使用本地机器，云端兜底用不上）'
+      );
+    }
+  }
+
   // 没开云端的账号：本地机器无容量而云端网关还有富余时，补一句提示（确实存在云端机器才补，别误导）
   let hasRemoteMachine = false;
-  if (!allowCloud) {
+  if (!allowCloud && !forcedLocalByOptions) {
     const remoteRow = await db('machines')
       .whereIn('id', connectionManager.getAllConnectedMachines())
       .where('backend_type', 'remote')

@@ -123,6 +123,9 @@ describe('云端会话兜底清理（swept）', () => {
       updated_at: stale,
     });
 
+    // 机器端确认过活跃列表为空（列表已知且不含它）→ 可以清
+    noteHeartbeatSessionList('gw-sweep', []);
+
     const swept = await sweepStaleRemoteSessions({ now: NOW });
     expect(swept).toBe(1);
 
@@ -139,6 +142,22 @@ describe('云端会话兜底清理（swept）', () => {
 
     // 再跑一遍：已经终态的不再是候选
     expect(await sweepStaleRemoteSessions({ now: NOW })).toBe(0);
+  });
+
+  it('评审 3：心跳列表未知（管理端刚重启、还没收到这台机器的心跳）→ 跳过不结算', async () => {
+    const { userId } = await seedFixtures();
+    const stale = new Date(NOW.getTime() - 2 * 3600 * 1000);
+    await seedRemoteSession('sweep-unknown-list', userId, stale);
+
+    // 不调用 noteHeartbeatSessionList：getLastActiveSessionIds 返回 undefined
+
+    const swept = await sweepStaleRemoteSessions({ now: NOW });
+    expect(swept).toBe(0);
+    const session = await db('sessions').where({ id: 'sweep-unknown-list' }).first();
+    expect(session.status).toBe(SessionStatus.CONNECTED);
+    expect(session.end_time).toBeNull();
+    const usage = await db('remote_browser_usage').where({ session_id: 'sweep-unknown-list' }).first();
+    expect(usage.end_reason).toBeNull();
   });
 
   it('机器心跳的活跃会话列表里还有它的会话不动；新的会话（60 分钟内）不动', async () => {

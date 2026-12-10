@@ -51,9 +51,18 @@ export async function sweepStaleRemoteSessions(options: SweepOptions = {}): Prom
   let swept = 0;
   for (const session of candidates) {
     try {
-      // 机器端心跳的活跃会话列表里还有它 → 不动（可能是时钟 / 宽限的边缘情况，交给正常路径）
+      // 拿不到这台机器最近一次心跳的活跃列表（管理端刚重启、还没收到心跳）→ 跳过：
+      // 此时无法确认机器上没有这个浏览器，贸然按 swept 结算且不通知机器，浏览器就成了
+      // 没人管的远端会话（继续计费，用户之后释放时 releaseSession 看到已是终态也不会再关它）。
+      // 列表已知（含空列表）且不含它才清。
       const activeIds = session.machine_id ? getLastActiveSessionIds(session.machine_id) : undefined;
-      if (activeIds && activeIds.includes(session.id)) {
+      if (!activeIds) {
+        logger.info(
+          `云端会话兜底清理: ${session.id} 跳过（机器 ${session.machine_id ?? '-'} 的心跳活跃列表未知，等下轮或心跳对账确认）`
+        );
+        continue;
+      }
+      if (activeIds.includes(session.id)) {
         continue;
       }
 

@@ -129,7 +129,7 @@ const PRICING_SEEDS: Array<{
     budget: null,
     sourceUrl: 'https://www.browserless.io/pricing',
     notes:
-      '单价待定；粒度 30 秒为推断（unit 口径，不足一个 unit 的取整未查到）；免费档 1,000 units/月、单会话最长 2 分钟',
+      '暂不受支持：机器端配置层已拒绝 kind=browserless（2026-12 实测每条连接新开一个浏览器，与会话模型不兼容），此行仅留档、不会派到。免费档 1,000 units/月、单会话最长 2 分钟；粒度 30 秒为推断（unit 口径，不足一个 unit 的取整未查到），单价待定',
   },
   {
     kind: 'static-ws',

@@ -58,6 +58,9 @@ export const cloudOverviewQueryInputSchema = z.object({
 
 // ---------- 流水 ----------
 
+/** 流水的放置方式：cloud_only 请求点名云端 / auto 系统兜底 */
+const placementValues = ['cloud_only', 'auto'] as const;
+
 /** GET /api/admin/cloud/usage 的查询参数（按开始时间倒序分页） */
 export const cloudUsageQueryInputSchema = z.object({
   from: cloudDateStringSchema().optional(),
@@ -67,6 +70,7 @@ export const cloudUsageQueryInputSchema = z.object({
   provider: z.string().trim().max(64).optional(),
   providerKind: z.string().trim().max(64).optional(),
   endReason: enumOf(REMOTE_USAGE_END_REASONS, '无效的结束原因').optional(),
+  placement: enumOf(placementValues, '无效的放置方式（可选: cloud_only / auto）').optional(),
   page: pageField(1),
   limit: limitField(20, MAX_PAGE_SIZE),
 });

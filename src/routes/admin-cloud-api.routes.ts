@@ -100,6 +100,14 @@ export default async function adminCloudApiRoutes(fastify: FastifyInstance): Pro
                     estimatedCost: cloudMoneySchema,
                   })
                 ),
+                byPlacement: z.array(
+                  z.object({
+                    placement: z.string(),
+                    sessions: z.number(),
+                    seconds: z.number(),
+                    estimatedCost: cloudMoneySchema,
+                  })
+                ),
                 byEndReason: z.array(
                   z.object({
                     endReason: z.string(),
@@ -156,6 +164,7 @@ export default async function adminCloudApiRoutes(fastify: FastifyInstance): Pro
         provider: query.provider,
         providerKind: query.providerKind,
         endReason: query.endReason,
+        placement: query.placement,
         page: query.page,
         limit: query.limit,
       });

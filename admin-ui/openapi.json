@@ -14204,6 +14204,33 @@
                             "additionalProperties": false
                           }
                         },
+                        "byPlacement": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "placement": {
+                                "type": "string"
+                              },
+                              "sessions": {
+                                "type": "number"
+                              },
+                              "seconds": {
+                                "type": "number"
+                              },
+                              "estimatedCost": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "placement",
+                              "sessions",
+                              "seconds",
+                              "estimatedCost"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
                         "byEndReason": {
                           "type": "array",
                           "items": {
@@ -14230,6 +14257,7 @@
                         "byProviderKind",
                         "byAccount",
                         "byTier",
+                        "byPlacement",
                         "byEndReason"
                       ],
                       "additionalProperties": false
@@ -14391,6 +14419,18 @@
             },
             "in": "query",
             "name": "endReason",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "cloud_only",
+                "auto"
+              ]
+            },
+            "in": "query",
+            "name": "placement",
             "required": false
           },
           {

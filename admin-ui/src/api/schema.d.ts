@@ -6835,6 +6835,12 @@ export interface paths {
                                     seconds: number;
                                     estimatedCost: number;
                                 }[];
+                                byPlacement: {
+                                    placement: string;
+                                    sessions: number;
+                                    seconds: number;
+                                    estimatedCost: number;
+                                }[];
                                 byEndReason: {
                                     endReason: string;
                                     sessions: number;
@@ -6906,6 +6912,7 @@ export interface paths {
                     provider?: string;
                     providerKind?: string;
                     endReason?: "released" | "disconnected" | "idle_timeout" | "activity_timeout" | "machine_offline" | "remote_disconnected" | "swept" | "expired";
+                    placement?: "cloud_only" | "auto";
                     page?: number;
                     limit?: number;
                 };

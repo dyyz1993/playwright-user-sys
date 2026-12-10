@@ -1,6 +1,7 @@
 import { createBrowserRouter, redirect, type RouteObject } from 'react-router-dom';
 import { ForbiddenPage, NotFoundPage, RouteErrorBoundary } from '@/components/shared/pages';
 import { HomeRedirect, RequireAdmin, RequireAuth, authRoutes } from '@/features/auth';
+import { cloudRoutes } from '@/features/cloud';
 import { creditRoutes } from '@/features/credits';
 import { dashboardRoutes } from '@/features/dashboard';
 import { fileRoutes } from '@/features/files';
@@ -20,6 +21,7 @@ const adminChildren: RouteObject[] = [
   ...userRoutes,
   ...sessionRoutes,
   ...machineRoutes,
+  ...cloudRoutes,
   ...logRoutes,
   ...creditRoutes,
   ...storageRoutes,

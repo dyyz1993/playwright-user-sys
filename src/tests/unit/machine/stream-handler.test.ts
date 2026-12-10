@@ -66,7 +66,7 @@ function createPage(cdpSession: FakeCdpSession) {
   return page;
 }
 
-async function setupStream(sessionId: string) {
+async function setupStream(sessionId: string, options?: { remote?: boolean }) {
   const cdpSession = new FakeCdpSession();
   const page = createPage(cdpSession);
   const websocket = new FakeWebSocket();
@@ -79,9 +79,27 @@ async function setupStream(sessionId: string) {
     wsEndpoint: 'ws://127.0.0.1:9222/devtools/browser/test',
     config: { fps: 15 },
     sessionId,
+    // remote 有值 = 云端会话（经 CDP 连第三方云浏览器），截图 / 推流按云端链路降码率
+    ...(options?.remote
+      ? {
+          remote: {
+            provider: 'cloudflare',
+            upstreamWs: 'wss://upstream.example',
+            connectedAt: Date.now(),
+            createRequestedAt: Date.now(),
+          },
+        }
+      : {}),
   });
   await handleStreamConnection(websocket as unknown as WebSocket, sessionId);
   return { cdpSession, page, websocket };
+}
+
+function lastScreencastStart(cdpSession: FakeCdpSession): Record<string, unknown> | undefined {
+  const starts = (cdpSession.send as unknown as import('vitest').Mock).mock.calls.filter(
+    (call: unknown[]) => call[0] === 'Page.startScreencast'
+  );
+  return starts.at(-1)?.[1] as Record<string, unknown> | undefined;
 }
 
 describe('stream handler frame backpressure', () => {
@@ -216,6 +234,112 @@ describe('stream adaptive quality', () => {
     };
     expect(recoveryConfig?.quality).toBe(56);
     expect(recoveryConfig).toMatchObject({ maxWidth: 1280, maxHeight: 800, everyNthFrame: 2 });
+    websocket.close();
+  });
+});
+
+describe('stream start config —— 云端会话起点码率更低（PR-4）', () => {
+  afterEach(() => {
+    browserService.deleteSession('stream-remote-start-test');
+    browserService.deleteSession('stream-local-start-test');
+  });
+
+  it('云端会话起点：quality 40、1024x640（fps 15 → everyNthFrame 2，clip 逻辑不变）', async () => {
+    const { cdpSession, websocket } = await setupStream('stream-remote-start-test', { remote: true });
+    expect(lastScreencastStart(cdpSession)).toEqual({
+      format: 'webp',
+      quality: 40,
+      maxWidth: 1024,
+      maxHeight: 640,
+      everyNthFrame: 2,
+    });
+    websocket.close();
+  });
+
+  it('本地会话起点不变：quality 60、1280x800', async () => {
+    const { cdpSession, websocket } = await setupStream('stream-local-start-test');
+    expect(lastScreencastStart(cdpSession)).toEqual({
+      format: 'webp',
+      quality: 60,
+      maxWidth: 1280,
+      maxHeight: 800,
+      everyNthFrame: 2,
+    });
+    websocket.close();
+  });
+});
+
+describe('stream adaptive quality —— 云端会话回升封顶（PR-4）', () => {
+  let currentMs = 0;
+  let dateNowMock: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    currentMs = Date.now();
+    dateNowMock = vi.spyOn(Date, 'now').mockImplementation(() => currentMs);
+  });
+
+  afterEach(() => {
+    dateNowMock.mockRestore();
+    browserService.deleteSession('stream-remote-adaptive-test');
+  });
+
+  it('云端会话「良好」连报也不会升过 40 / 回到 1280：起点就是上限时什么都不动', async () => {
+    const { cdpSession, websocket } = await setupStream('stream-remote-adaptive-test', { remote: true });
+    (cdpSession.send as unknown as import('vitest').Mock).mockClear();
+    const healthyStats = { fps: 28, kbps: 40, renderMs: 20, bufferedBytes: 32 * 1024 };
+
+    for (let report = 0; report < 5; report += 1) {
+      websocket.emit('message', Buffer.from(JSON.stringify({ type: 'streamStats', stats: healthyStats })));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      currentMs += 4001;
+    }
+
+    // 质量已在云端上限（40）、分辨率已在云端下限（step 1 = 1024）：没有升档重启，也没有 streamAdapted
+    const starts = (cdpSession.send as unknown as import('vitest').Mock).mock.calls.filter(
+      (call: unknown[]) => call[0] === 'Page.startScreencast'
+    );
+    expect(starts).toHaveLength(0);
+    expect(websocket.frames.some((frame) => String(frame).includes('"type":"streamAdapted"'))).toBe(false);
+    websocket.close();
+  });
+
+  it('云端会话降档后回升：质量回到 40 封顶、分辨率回到 1024（不回 1280）', async () => {
+    const { cdpSession, websocket } = await setupStream('stream-remote-adaptive-test', { remote: true });
+    (cdpSession.send as unknown as import('vitest').Mock).mockClear();
+    const poorStats = { fps: 2, kbps: 40, renderMs: 120, bufferedBytes: 512 * 1024 };
+    const healthyStats = { fps: 28, kbps: 40, renderMs: 20, bufferedBytes: 32 * 1024 };
+
+    const sendStats = async (stats: Record<string, number>) => {
+      websocket.emit('message', Buffer.from(JSON.stringify({ type: 'streamStats', stats })));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      currentMs += 4001;
+    };
+
+    // 一轮「差」：质量 40 → 32（连报一轮还不够降分辨率，step 仍是 1 = 1024）
+    await sendStats(poorStats);
+    // 连报「好」：质量最多升回 40，分辨率最多回到 step 1（1024）
+    for (let report = 0; report < 6; report += 1) {
+      await sendStats(healthyStats);
+    }
+
+    const recoveryConfig = lastScreencastStart(cdpSession) as {
+      quality: number;
+      maxWidth: number;
+      maxHeight: number;
+    };
+    expect(recoveryConfig.quality).toBe(40);
+    expect(recoveryConfig.maxWidth).toBe(1024);
+    expect(recoveryConfig.maxHeight).toBe(640);
+
+    // 全程任何一次升档都不能越过云端上限
+    const allStarts = (cdpSession.send as unknown as import('vitest').Mock).mock.calls.filter(
+      (call: unknown[]) => call[0] === 'Page.startScreencast'
+    );
+    for (const [, config] of allStarts) {
+      const params = config as { quality: number; maxWidth: number };
+      expect(params.quality).toBeLessThanOrEqual(40);
+      expect(params.maxWidth).toBeLessThanOrEqual(1024);
+    }
     websocket.close();
   });
 });

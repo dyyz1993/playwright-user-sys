@@ -27,11 +27,7 @@ function resolveScreenshotWaitEnvTimeoutMs(envName: string, fallbackMs: number):
   const raw = process.env[envName];
   if (raw === undefined || raw.trim() === '') return fallbackMs;
   const parsed = Number(raw);
-  if (
-    !Number.isInteger(parsed) ||
-    parsed < MIN_SCREENSHOT_WAIT_TIMEOUT_MS ||
-    parsed > MAX_SCREENSHOT_WAIT_TIMEOUT_MS
-  ) {
+  if (!Number.isInteger(parsed) || parsed < MIN_SCREENSHOT_WAIT_TIMEOUT_MS || parsed > MAX_SCREENSHOT_WAIT_TIMEOUT_MS) {
     if (!warnedInvalidScreenshotWaitEnv.has(envName)) {
       warnedInvalidScreenshotWaitEnv.add(envName);
       logger.warn(

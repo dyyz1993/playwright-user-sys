@@ -26,8 +26,9 @@ const puppeteer = puppeteerStealth.default;
 const REMOTE_CONNECT_TIMEOUT_MS = 120_000;
 
 /**
- * 启动截图的等待上限（毫秒）。来历：启动时实测 0.65~1.2 秒；真实网关上见过一次挂 33 秒——
- * 负载高时 Page.captureScreenshot 排不上队，直到页面被关才报 TargetCloseError。
+ * 启动截图的等待上限（毫秒）。来历：启动时实测 0.65~1.2 秒；真实网关上见过挂 33 秒、直到页面被关才报
+ * TargetCloseError——实测慢在 CDP 大消息的传输（同一条连接上回 98 KB 要 2.5 秒、回 400 KB 15 秒没回来），
+ * 测试机负载高时一张 61 KB 的截图要 20~60 秒，不是截图本身慢。
  * 启动到点不等了（screenshotUrl 给 undefined，会话照常就绪）；没截完的图不取消——
  * takeScreenshot 自己会存盘并经 sessionScreenshot 回报管理端。
  */

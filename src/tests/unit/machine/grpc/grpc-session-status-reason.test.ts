@@ -35,6 +35,8 @@ vi.mock('../../../../machine/grpc/connection-manager.js', () => ({
     sendInitialHeartbeat = vi.fn();
     startHeartbeat = vi.fn();
     stopHeartbeat = vi.fn();
+    // sessionClosed handler 会调用它补发心跳（实例数校正），断言状态消息用不到，桩掉即可
+    requestHeartbeatSoon = vi.fn();
   },
 }));
 

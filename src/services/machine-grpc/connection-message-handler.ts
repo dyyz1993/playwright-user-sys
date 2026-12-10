@@ -374,11 +374,12 @@ export class ConnectionMessageHandler {
 
           if (session.status === SessionStatus.CREATED && !isReclaimed) {
             // 从未接入过就关闭：与管理端巡检保持同一结果（expired + session.expired）。
-            // 机器端已自行关闭，不再通知关浏览器；动态 import 避免 machine-grpc ↔ session-timeout 的循环加载
+            // 机器端已自行关闭，不再通知关浏览器；动态 import 避免 machine-grpc ↔ session-timeout 的循环加载。
+            // reason（如 remote_disconnected）传下去：会话行记进 error_message，流水照抄进 end_reason
             const { settleExpiredSession } = await import('../session-timeout.service.js');
             await settleExpiredSession(
               { id: session_id, user_id: session.user_id, machine_id: session.machine_id },
-              { duration, notifyMachine: false }
+              { duration, notifyMachine: false, ...(closeReason !== undefined ? { reason: closeReason } : {}) }
             );
             logger.info(`从未接入的浏览器实例已关闭，已按过期结算完成扣费 (${session_id})`);
             break;
@@ -400,8 +401,14 @@ export class ConnectionMessageHandler {
             break;
           }
 
-          // 实例计数由 markDisconnected 事务内递减，这里不再额外递减
-          await SessionModel.markDisconnected(session_id, duration);
+          // 实例计数由 markDisconnected 事务内递减，这里不再额外递减。
+          // 机器端带 reason（如网关到厂商的 CDP 连接断开时上报 closed + remote_disconnected）就照抄进流水，
+          // 不带按普通断开记 disconnected（展开保持「无 reason 时恰好两个参数」，调用形态与从前一致）
+          await SessionModel.markDisconnected(
+            session_id,
+            duration,
+            ...(closeReason !== undefined ? [{ endReason: closeReason }] : [])
+          );
 
           await createWebhookEvent(session.user_id, WebhookEventType.SESSION_DISCONNECTED, {
             session_id,

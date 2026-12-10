@@ -273,6 +273,54 @@ export class RemoteUsageModel {
     }
     return Number(affected) > 0;
   }
+
+  /**
+   * 断开后确认是被回收的（markReclaimedAfterDisconnect）：只把已结流水的 end_reason
+   * 从 disconnected 改成回收原因，时长 / 计费 / 费用不动（断开时已结算完）。
+   * 幂等：只对 end_reason = 'disconnected' 的已结流水生效，重复上报匹配不到就不再改 / 不再打日志。
+   */
+  static async updateEndReasonAfterReclaim(sessionId: string, reclaimReason: string): Promise<boolean> {
+    const affected = await db('remote_browser_usage')
+      .where({ session_id: sessionId, end_reason: 'disconnected' })
+      .whereNotNull('ended_at')
+      .update({ end_reason: reclaimReason, updated_at: new Date() });
+    if (Number(affected) > 0) {
+      logger.info(`云端用量流水原因已改为回收原因 (session: ${sessionId}, end_reason: ${reclaimReason})`);
+    }
+    return Number(affected) > 0;
+  }
+
+  /**
+   * 某 kind 在窗口起点之后的「当日已用」合计（预算护栏与总览共用这一个口径）：
+   * 已结流水按 billable_seconds；未结流水按「已结合计（重开过的 accrued）+ 段内运行秒数」
+   * 按该行自己的粒度向上取整——不然一个跑了 9 分钟的会话在结束前不算数，期间还会继续往这家派。
+   */
+  static async sumBillableSecondsSince(providerKind: string, since: Date, now: Date, conn: Knex = db): Promise<number> {
+    const settled = await conn('remote_browser_usage')
+      .where({ provider_kind: providerKind })
+      .whereNotNull('ended_at')
+      .where('started_at', '>=', since)
+      .sum('billable_seconds as total')
+      .first();
+    let total = Number(settled?.total ?? 0) || 0;
+
+    const openRows = await conn('remote_browser_usage')
+      .where({ provider_kind: providerKind })
+      .whereNull('ended_at')
+      .where('started_at', '>=', since)
+      .select('duration_seconds', 'segment_started_at', 'billing_increment_seconds');
+    for (const row of openRows) {
+      const segmentStartMs = toEpochMs(row.segment_started_at);
+      if (segmentStartMs === null) {
+        continue;
+      }
+      const accrued = Number(row.duration_seconds) || 0;
+      const runningSeconds = Math.max(0, (now.getTime() - segmentStartMs) / 1000);
+      const increment = Number(row.billing_increment_seconds) || 1;
+      total += ceilToIncrement(accrued + runningSeconds, increment);
+    }
+    return total;
+  }
 }
 
 export default RemoteUsageModel;

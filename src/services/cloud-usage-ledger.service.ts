@@ -65,3 +65,16 @@ export async function reopenCloudUsage(sessionId: string, now: Date = new Date()
     return false;
   }
 }
+
+/**
+ * 断开后确认是被回收的（markReclaimedAfterDisconnect）：把已结流水的 end_reason 改成回收原因，
+ * 只动原因、时长和钱不动。失败打 error 不上抛。
+ */
+export async function markCloudUsageReclaimed(sessionId: string, reclaimReason: string): Promise<boolean> {
+  try {
+    return await RemoteUsageModel.updateEndReasonAfterReclaim(sessionId, reclaimReason);
+  } catch (error: unknown) {
+    logger.error(`改写云端用量流水结束原因失败 (sessionId: ${sessionId}):`, error);
+    return false;
+  }
+}

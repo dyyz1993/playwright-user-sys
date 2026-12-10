@@ -22,6 +22,8 @@ function mapMachineRow(machine: MachineRow): MachineInfo {
     ip: machine.ip,
     grpcPort: machine.grpc_port ?? undefined,
     proxyPort: machine.proxy_port ?? undefined,
+    // 截图回源用的健康端口；旧行 / 没自报过为 null
+    healthPort: machine.health_port ?? null,
     cpuUsage: machine.cpu_usage,
     memoryUsage: machine.memory_usage,
     diskUsage: machine.disk_usage,
@@ -132,6 +134,8 @@ export interface CreateMachineInput {
   ip: string;
   grpcPort?: number;
   proxyPort?: number;
+  /** 机器自报的健康检查端口（截图回源用）；没报传 null（回源回落 9100） */
+  healthPort?: number | null;
   maxInstances?: number;
   instanceCount?: number;
   /** 新记录的初始状态：管理员手动添加传 offline（还没有机器端连上来），机器端自注册走默认 online */
@@ -149,6 +153,8 @@ export interface UpdateMachineInput {
   ip?: string;
   grpcPort?: number;
   proxyPort?: number;
+  /** 健康检查端口（截图回源用）：机器端自报了才写，重新注册不冲掉已有值 */
+  healthPort?: number | null;
   // 统一使用 camelCase，Model 层负责转换为 snake_case
   cpuUsage?: number;
   memoryUsage?: number;
@@ -195,7 +201,8 @@ export class MachineModel {
 
     if (exists) {
       // 如果机器已存在，则更新状态。backend_type / remote_providers 只在机器端自报了才覆盖：
-      // 旧机器端（不带 remote_backend）重新注册时不能改动已有的机器类型
+      // 旧机器端（不带 remote_backend）重新注册时不能改动已有的机器类型。
+      // health_port 同口径：自报了才覆盖，没报（null）不冲掉已有值
       const updateFields: Record<string, unknown> = {
         hostname: data.hostname,
         ip: data.ip,
@@ -211,6 +218,9 @@ export class MachineModel {
       if (data.remoteProvidersJson !== undefined) {
         updateFields.remote_providers = data.remoteProvidersJson;
       }
+      if (data.healthPort) {
+        updateFields.health_port = data.healthPort;
+      }
       await db('machines').where({ id: data.id }).update(updateFields);
     } else {
       // 创建新机器记录
@@ -220,6 +230,7 @@ export class MachineModel {
         ip: data.ip,
         grpc_port: data.grpcPort,
         proxy_port: data.proxyPort,
+        health_port: data.healthPort ?? null,
         instance_count: data.instanceCount || 0,
         max_instances: data.maxInstances || 10,
         status: data.status ?? 'online',
@@ -277,6 +288,10 @@ export class MachineModel {
     }
     if (data.proxyPort !== undefined) {
       updateData.proxy_port = data.proxyPort;
+    }
+    // 健康端口（截图回源用）：调用方自报了（非 undefined）才写；重新注册没自报不传这个键，不冲掉已有值
+    if (data.healthPort !== undefined) {
+      updateData.health_port = data.healthPort;
     }
 
     // 输出调试信息

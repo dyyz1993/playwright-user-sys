@@ -87,7 +87,7 @@ describe('ensureColumns（sqlite 真跑）', () => {
     await ensureColumns(conn);
 
     expect(await columnsOf(conn, 'machines')).toEqual(
-      expect.arrayContaining(['backend_type', 'scheduling_tier', 'remote_providers'])
+      expect.arrayContaining(['backend_type', 'scheduling_tier', 'remote_providers', 'health_port'])
     );
     expect(await columnsOf(conn, 'users')).toEqual(expect.arrayContaining(['allow_cloud']));
     expect(await columnsOf(conn, 'sessions')).toEqual(
@@ -112,6 +112,7 @@ describe('ensureColumns（sqlite 真跑）', () => {
     expect(machine.backend_type).toBe('local');
     expect(machine.scheduling_tier).toBe('primary');
     expect(machine.remote_providers).toBeNull();
+    expect(machine.health_port).toBeNull();
 
     await conn('users').insert({
       username: 'legacy-user',
@@ -183,6 +184,12 @@ describe('ensureColumns（MySQL SQL 生成，toSQL 断言、不连库）', () =>
   it('machines.remote_providers：可空 text', () => {
     const sql = compileAlter('machines', (t) => t.text('remote_providers').nullable());
     expect(sql).toContain('add `remote_providers` text');
+    expect(sql).not.toContain('not null');
+  });
+
+  it('machines.health_port：可空 int（没自报过为 null，回源回落 9100）', () => {
+    const sql = compileAlter('machines', (t) => t.integer('health_port').nullable());
+    expect(sql).toContain('add `health_port` int');
     expect(sql).not.toContain('not null');
   });
 

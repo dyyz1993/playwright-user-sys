@@ -222,6 +222,8 @@ export interface MachineInfo {
   ip: string;
   grpcPort?: number;
   proxyPort?: number;
+  /** 机器自报的健康检查 HTTP 端口（管理端取截图按它回源）；没报过为 null */
+  healthPort: number | null;
   cpuUsage: number;
   memoryUsage: number;
   diskUsage: number;

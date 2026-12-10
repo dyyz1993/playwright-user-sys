@@ -54,6 +54,9 @@ message RegisterRequest {
   // 远程浏览器后端自报（云端浏览器池化调度）。optional：旧机器端不带这个字段，
   // 管理端按「没带」处理——不改动已有的机器类型；带了且 providers 为空 = 明确自报本地机器
   optional RemoteBackendInfo remote_backend = 8;
+  // 机器健康检查 HTTP 端口自报（管理端取截图按它回源，与 ip 一起构成回源地址）。
+  // proto3 标量缺省可省：旧机器端不带这个字段，管理端按 0 =「没报」处理，回源回落 9100
+  int32 health_port = 9;
 }
 
 // 远程浏览器后端里的一个 provider（云端网关自报：name + kind + 并发上限）

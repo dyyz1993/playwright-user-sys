@@ -101,7 +101,7 @@
 | `MACHINE_GRPC_PORT` | 机器 gRPC 监听端口 | 否 | `50052` |
 | `GRPC_AUTH_SECRET` | gRPC 共享密钥，与 manager 配同一个值（见 Server 配置） | 否 | - |
 | `PROXY_PORT` | 机器 WebSocket 代理端口（manager 侧同名变量默认 `8081`） | 否 | `8082` |
-| `MACHINE_HEALTH_PORT` / `MACHINE_HEALTH_HOST` | 健康检查 HTTP 端口 / 监听地址 | 否 | `9100` / `0.0.0.0` |
+| `MACHINE_HEALTH_PORT` / `MACHINE_HEALTH_HOST` | 健康检查 HTTP 端口 / 监听地址（端口注册时上报给管理端，管理端取截图按它回源；旧机器端没上报时管理端按 `9100` 处理） | 否 | `9100` / `0.0.0.0` |
 | `DATA_DIR` | 机器数据目录。管这些：storageState 等临时目录（`<DATA_DIR>/temp`，也是上传文件的落盘目录）、浏览器 pid 登记表（`<DATA_DIR>/run/browser-pids`）、截图目录（`<DATA_DIR>/screenshots`）。**不管浏览器 profile**（归 `USER_DATA_DIR`），也不管日志目录（固定是 `<工作目录>/logs`）。Docker 部署里工作目录和卷是同一个地方，不用配 | 否 | `<工作目录>/data` |
 | `USER_DATA_DIR` | 浏览器 profile 根目录（共享 / 独立会话的 cookie、登录态都在这）。必须是**绝对路径**，不能是 `/` 或用户主目录，否则启动即报错退出。不配时是 `<工作目录>/data/user-data`，和旧版本完全一致。**裸机按版本分目录部署**（`WorkingDirectory` 指向版本目录）时必须配它，或者在每个版本目录里放软链 `data -> <数据目录>`，否则每换一次版本目录，共享 profile 就变成一份全新的。启动日志里的「机器端数据目录」一行会列出实际路径 | 否 | `<工作目录>/data/user-data` |
 | `MACHINE_CPU_USAGE_BASIS` | 心跳里 CPU 使用率的口径，管理端据此判断这台机器过不过载（跳过 / 拒绝新会话 / 持续过载时回收空闲会话）。`own`（默认）：只看机器自己的 CPU，容器里是 cgroup 自己的 CPU%，裸机就是整机 CPU；`host`：只用宿主机全局 CPU；`max`：`max(机器自己的, 宿主机全局)`，2026-12 之前的旧行为。**机器容器和别的负载共用宿主机时用默认的 `own`**，否则宿主机上别人的负载会让这台机器明明空闲（2~3 个会话 / 上限 10）也被判过载。`own` 下宿主机全局 CPU 仍会单独上报，管理端只用来在实例数相同的机器之间优先选宿主机更空闲的那台。只认这三个值。Docker 部署由 compose 的 machine 段从 `.env` 传入（模板已带这一行，`.env` 里配了就生效） | 否 | `own` |

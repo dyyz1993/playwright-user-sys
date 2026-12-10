@@ -11,7 +11,7 @@ import type { RemoteBrowserRuntime } from '../remote-browser/config.js';
  * （管理端按「旧机器端」处理，不改动已有的机器类型）。
  */
 export function buildRegisterRequest(
-  config: Pick<MachineConfig, 'machineId' | 'machineName' | 'grpcPort' | 'proxyPort' | 'maxSessions'>,
+  config: Pick<MachineConfig, 'machineId' | 'machineName' | 'grpcPort' | 'proxyPort' | 'maxSessions' | 'healthPort'>,
   ipAddress: string,
   systemInfo: SystemInfo,
   remoteRuntime: RemoteBrowserRuntime | null
@@ -24,6 +24,8 @@ export function buildRegisterRequest(
     proxy_port: config.proxyPort,
     max_sessions: config.maxSessions,
     system_info: systemInfo,
+    // 健康检查端口自报：管理端取截图按它回源（proto3 int32，缺省在线上是 0 =「没报」）
+    health_port: config.healthPort,
   };
 
   if (remoteRuntime && remoteRuntime.providers.length > 0) {

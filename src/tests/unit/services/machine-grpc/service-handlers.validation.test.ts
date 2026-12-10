@@ -96,6 +96,8 @@ describe('manager gRPC service-handlers —— Register', () => {
       ip: '192.168.1.10',
       grpcPort: 50052,
       proxyPort: 8080,
+      // 请求没带 health_port（旧机器端形态）：新注册必写，落 null（截图回源回落 9100）
+      healthPort: null,
       maxInstances: 10,
     });
     expect(mockUpdateMachineStatus).toHaveBeenCalledTimes(1);

@@ -45,6 +45,8 @@ export async function createTables(dbInstance: Knex = db) {
       table.string('ip').notNullable();
       table.integer('grpc_port').nullable();
       table.integer('proxy_port').nullable();
+      // 机器自报的健康检查 HTTP 端口（管理端取截图按它回源）；没报过为 null
+      table.integer('health_port').nullable();
       table.float('cpu_usage').defaultTo(0);
       table.float('memory_usage').defaultTo(0);
       table.float('disk_usage').defaultTo(0);
@@ -178,6 +180,7 @@ const REQUIRED_COLUMNS: Array<{
     add: (t) => t.string('scheduling_tier', 16).notNullable().defaultTo('primary'),
   },
   { table: 'machines', column: 'remote_providers', add: (t) => t.text('remote_providers').nullable() },
+  { table: 'machines', column: 'health_port', add: (t) => t.integer('health_port').nullable() },
   { table: 'users', column: 'allow_cloud', add: (t) => t.integer('allow_cloud').notNullable().defaultTo(0) },
   {
     table: 'sessions',

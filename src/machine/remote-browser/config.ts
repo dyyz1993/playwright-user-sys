@@ -7,7 +7,6 @@ import { KernelRemoteBrowserProvider } from './providers/kernel.js';
 import { BrowserbaseRemoteBrowserProvider } from './providers/browserbase.js';
 import { HyperbrowserRemoteBrowserProvider } from './providers/hyperbrowser.js';
 import { BrowserlessRemoteBrowserProvider } from './providers/browserless.js';
-import { DEFAULT_MAX_SESSION_SECONDS } from './providers/provider-base.js';
 import { selectRemoteProvider } from './selector.js';
 import type { RemoteBrowserProvider } from './provider.js';
 
@@ -30,8 +29,13 @@ import type { RemoteBrowserProvider } from './provider.js';
  *       "maxConcurrent": 5, "keepAliveMs": 60000 },
  *     { "name": "browserbase", "kind": "browserbase", "apiKeyEnv": "BROWSERBASE_API_KEY",
  *       "maxConcurrent": 3, "region": "ap-southeast-1", "maxSessionSeconds": 600 },
+ *     // hyperbrowser 免费档每月 5,000 credits（月刷新）、1 个并发浏览器、无需绑卡；
+ *     // 每多一个并发要升级档位，所以免费档 maxConcurrent 填 1
  *     { "name": "hyperbrowser", "kind": "hyperbrowser", "apiKeyEnv": "HYPERBROWSER_API_KEY",
- *       "maxConcurrent": 2, "maxSessionSeconds": 600 },
+ *       "maxConcurrent": 1, "maxSessionSeconds": 600 },
+ *     // browserless 免费档每月 1,000 units（1 unit = 30 秒，约 8.3 小时）、2 个并发、
+ *     // 单会话最长 120 秒（超过服务端在握手阶段拒绝）、无需绑卡；
+ *     // maxSessionSeconds 不填默认 120，显式配更大的值（付费档）会被尊重
  *     { "name": "browserless", "kind": "browserless", "apiKeyEnv": "BROWSERLESS_API_KEY",
  *       "maxConcurrent": 2, "wsBaseUrlEnv": "BROWSERLESS_HOST" },
  *     { "name": "manual", "kind": "static-ws", "wsEndpointEnv": "TEST_WS", "maxConcurrent": 1 }
@@ -43,7 +47,9 @@ import type { RemoteBrowserProvider } from './provider.js';
  *   browserless 四种 kind 二选一，都填时 apiKeyEnv 优先）；
  * - `region`：browserbase 的会话区域（缺省 ap-southeast-1）、hyperbrowser 的会话区域
  *   （缺省不传，走厂商默认）；其它 kind 忽略；
- * - `maxSessionSeconds`：会话总时长上限（秒，缺省 600）；browserbase / hyperbrowser /
+ * - `maxSessionSeconds`：会话总时长上限（秒）；显式配置一律尊重（不按 kind 夹取），
+ *   不填时默认值按 kind 定：browserless 默认 120（免费档单会话最长 120 秒，超过会被
+ *   服务端在握手阶段拒绝）、其它 kind 默认 600；browserbase / hyperbrowser /
  *   browserless 换算成各家创建参数的会话时长；
  * - `wsBaseUrlEnv`：browserless 的主机地址所在的环境变量名（缺省走免费档默认区域主机）；
  * - `keepAliveMs`：cloudflare / kernel 的保活毫秒数（kernel 换算成 timeout_seconds）。
@@ -70,8 +76,9 @@ const remoteProviderItemSchema = z
     wsBaseUrlEnv: nonEmptyString.optional(),
     /** browserbase / hyperbrowser：会话区域 */
     region: nonEmptyString.optional(),
-    /** browserbase / hyperbrowser / browserless：会话总时长上限（秒） */
-    maxSessionSeconds: z.coerce.number().int().positive().default(DEFAULT_MAX_SESSION_SECONDS),
+    /** 会话总时长上限（秒）；显式配置一律尊重，不填时默认值按 kind 定
+     *  （browserless 免费档单会话最长 120 秒、超过握手被拒，默认 120；其它 kind 默认 600） */
+    maxSessionSeconds: z.coerce.number().int().positive().optional(),
     maxConcurrent: z.coerce.number().int().min(1, 'maxConcurrent 必须 >= 1'),
     /** cloudflare / kernel：创建会话时带的保活毫秒数（kernel 换算成 timeout_seconds） */
     keepAliveMs: z.coerce.number().int().positive().optional(),

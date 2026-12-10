@@ -252,15 +252,35 @@ describe('PR-3 新 kind（kernel / browserbase / hyperbrowser / browserless）',
     expect(runtime!.providers[0].kind).toBe('kernel');
   });
 
-  it('maxSessionSeconds 不填默认 600，填了原样保留', () => {
+  it('maxSessionSeconds 显式配置原样保留（不按 kind 夹取），不填留空（默认值按 kind 在构建时决定）', () => {
     const config = parseRemoteBrowsersConfigJson(FOUR_KINDS_JSON);
-    expect(config.providers.every((provider) => provider.maxSessionSeconds === 600)).toBe(true);
+    expect(config.providers.every((provider) => provider.maxSessionSeconds === undefined)).toBe(true);
     const custom = parseRemoteBrowsersConfigJson(
       JSON.stringify({
         providers: [{ name: 'bb', kind: 'browserbase', apiKeyEnv: 'BB_KEY', maxConcurrent: 1, maxSessionSeconds: 900 }],
       })
     );
     expect(custom.providers[0].maxSessionSeconds).toBe(900);
+  });
+
+  it('maxSessionSeconds 不填时按 kind 给默认：browserless 120（免费档单会话上限），其它 kind 600', () => {
+    fs.writeFileSync(configPath, FOUR_KINDS_JSON, 'utf-8');
+    process.env.REMOTE_BROWSERS_CONFIG = configPath;
+    process.env.KERNEL_KEY = 'fake-kernel-key';
+    process.env.BB_KEY = 'fake-bb-key';
+    process.env.HB_KEY = 'fake-hb-key';
+    process.env.BL_KEY = 'fake-bl-key';
+    process.env.BL_HOST = 'production-sfo.browserless.io';
+
+    const runtime = getRemoteBrowserRuntime();
+    expect(runtime).not.toBeNull();
+    // browserless 免费档单会话最长 120 秒（超过服务端在握手阶段拒绝 HTTP 400）
+    const bl = runtime!.findProvider('bl') as unknown as { maxSessionSeconds: number };
+    expect(bl.maxSessionSeconds).toBe(120);
+    const bb = runtime!.findProvider('bb') as unknown as { maxSessionSeconds: number };
+    expect(bb.maxSessionSeconds).toBe(600);
+    const hb = runtime!.findProvider('hb') as unknown as { maxSessionSeconds: number };
+    expect(hb.maxSessionSeconds).toBe(600);
   });
 
   it('凭据 env 缺失：该 provider 跳过并 warn（只打环境变量名）；全缺 = 功能关闭', () => {

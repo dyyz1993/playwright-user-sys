@@ -29,7 +29,7 @@ function utcDay(nowMs: number): string {
   return new Date(nowMs).toISOString().slice(0, 10);
 }
 
-/** 会话总时长上限的默认值（秒），与配置 schema 的 maxSessionSeconds 默认一致 */
+/** 非 browserless kind 的会话总时长默认值（秒）；browserless 免费档上限 120（见 browserless.ts） */
 export const DEFAULT_MAX_SESSION_SECONDS = 600;
 
 export abstract class BaseRemoteBrowserProvider implements RemoteBrowserProvider {

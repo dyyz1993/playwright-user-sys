@@ -43,6 +43,9 @@ export function appendQueryParam(endpoint: string, key: string, value: string): 
  * 连接鉴权：wsEndpoint 预授权，连接和代理透传不用带 key（不实现 connectionHeaders）。
  * 给 wsEndpoint 追加 keepAlive=true：不设它时我们的 CDP 连接一断会话即停，
  * 网关的断线兜底 / keepalive 重连都需要会话还活着。
+ *
+ * 免费档实测（真实账号，2026-12）：每月 5,000 credits（月刷新）、1 个并发浏览器、
+ * 无需绑卡——每多一个并发要升级档位，配置示例里免费档 maxConcurrent 填 1。
  */
 export class HyperbrowserRemoteBrowserProvider extends BaseRemoteBrowserProvider {
   readonly kind = 'hyperbrowser' as const;

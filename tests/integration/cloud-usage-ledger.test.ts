@@ -158,6 +158,9 @@ describe('云端用量流水集成测试（费用与审计）', () => {
 
   beforeEach(async () => {
     await clearTables();
+    // clearTables 会把价目表清掉：流水开记录要读价目快照，这里把默认价目补回来
+    const { RemotePricingModel } = await import('../../src/models/remote/remote-pricing.model.js');
+    await RemotePricingModel.seedDefaults(db);
   });
 
   it('路径 1：创建 → 主动释放，恰好一条流水、end_reason=released、只结一次', async () => {
@@ -235,8 +238,9 @@ describe('云端用量流水集成测试（费用与审计）', () => {
     expect(session.status).toBe(SessionStatus.CONNECTED);
 
     // 再结束：同一条流水关闭，时长按两段墙钟合计（大于第一段）。
-    // 等 1.1 秒保证第二段按整秒下取整后仍 > 0
-    await new Promise((resolve) => setTimeout(resolve, 1100));
+    // 等 2.1 秒：MySQL 的 DATETIME(0) 写入时对小数秒四舍五入，段起点最多被拨快 0.5 秒，
+    // 第二段要留足余量，整秒下取整后仍 > 0
+    await new Promise((resolve) => setTimeout(resolve, 2100));
     await reportStatus(GATEWAY, sessionId, 'disconnected');
     rows = await usageRows(sessionId);
     expect(rows).toHaveLength(1);

@@ -60,5 +60,7 @@ export function appendCloudHintIfUseful(message: string, hasRemoteMachine: boole
     return message;
   }
   logger.info(`本地机器无容量且存在云端网关，但账号未开通云端浏览器（allow_cloud 关）`);
-  return `${message}（提示：该账号未开通云端浏览器，如需使用云端兜底容量请联系管理员开启）`;
+  // 措辞注意：不能包含「该账号未开通云端浏览器」这个 403 触发短语（cloud: true 未开通才回 403，
+  // 并发已满 + 未开通只是容量问题的提示，必须保持 503）
+  return `${message}（提示：本账号未开通云端浏览器，如需使用云端兜底容量请联系管理员开启）`;
 }

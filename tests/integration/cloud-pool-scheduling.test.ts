@@ -13,15 +13,19 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 
-// gRPC 层整体 mock：getAllConnectedMachines 决定「哪些机器在线」，launchBrowser 回假端点
+// gRPC 层整体 mock：getAllConnectedMachines 决定「哪些机器在线」；launchBrowser 按落点机器回假端点，
+// 云端网关额外带 remote_*（等价机器端自报：本地会话不带、云端会话带 provider 与厂商会话 id）
 vi.mock('../../src/services/machine-grpc/index.js', () => ({
   connectionManager: {
     getAllConnectedMachines: vi.fn((): string[] => []),
     getActiveConnections: vi.fn(() => 0),
     isConnected: vi.fn(() => true),
-    launchBrowser: vi.fn(async () => ({
+    launchBrowser: vi.fn(async (machineId: string, sessionId: string) => ({
       browser_ws_endpoint: 'ws://127.0.0.1:9222/devtools/browser/cloud-pool-integration-test',
       port: 9222,
+      ...(machineId === GATEWAY
+        ? { remote_provider: 'cf-free', remote_session_id: `provider-${sessionId.slice(0, 8)}` }
+        : {}),
     })),
     closeBrowser: vi.fn(async () => true),
     getMachineStatus: vi.fn(async () => ({ active_sessions: 0 })),
@@ -144,16 +148,24 @@ describe('云端浏览器池化调度集成测试', () => {
     const second = await createSession(token);
     expect(second.statusCode).toBe(201);
     expect(second.json().data.isCloud).toBe(true);
-    // launchBrowser mock 不带 remote_provider：云端会话的 cloudProvider 是 null（字段存在即可）
-    expect('cloudProvider' in second.json().data).toBe(true);
+    expect(second.json().data.cloudProvider).toBe('cf-free');
     expect(await countCreatedSessionsOn(userId, GATEWAY)).toBe(1);
 
-    // 会话行的机器类型快照：第二个会话 backend_type=remote
+    // 会话行的机器类型快照 + 远端信息：backend_type=remote、provider 与厂商会话 id 都落库
     const gatewaySession = await db('sessions')
       .where({ user_id: userId, machine_id: GATEWAY })
       .orderBy('created_at', 'desc')
       .first();
     expect(gatewaySession.backend_type).toBe('remote');
+    expect(gatewaySession.remote_provider).toBe('cf-free');
+    expect(gatewaySession.remote_session_id).toContain('provider-');
+    // 本地会话行不落远端信息
+    const localSession = await db('sessions')
+      .where({ user_id: userId, machine_id: LOCAL_MACHINE })
+      .orderBy('created_at', 'desc')
+      .first();
+    expect(localSession.backend_type).toBe('local');
+    expect(localSession.remote_provider).toBeNull();
   });
 
   it('POOL-I2: 没开云端的账号——本地满后得到「并发已满」，绝不落云端网关', async () => {
@@ -169,11 +181,11 @@ describe('云端浏览器池化调度集成测试', () => {
     const response = await createSession(token);
 
     expect(response.statusCode).toBe(503);
-    expect(JSON.stringify(response.json)).toContain('并发已满');
+    expect(response.body).toContain('并发已满');
     // 云端网关没有接到这个账号的任何会话
     expect(await countCreatedSessionsOn(user.id, GATEWAY)).toBe(0);
     // 错误文案带「未开通云端浏览器」提示（确实存在云端机器时才补）
-    expect(JSON.stringify(response.json)).toContain('未开通云端浏览器');
+    expect(response.body).toContain('未开通云端浏览器');
   });
 
   it('POOL-I3: cloud: true 而账号没开云端 → 403 + 明确报错，不占用任何机器', async () => {
@@ -182,7 +194,7 @@ describe('云端浏览器池化调度集成测试', () => {
     const response = await createSession(token, { cloud: true });
 
     expect(response.statusCode).toBe(403);
-    expect(JSON.stringify(response.json)).toContain('该账号未开通云端浏览器');
+    expect(response.body).toContain('该账号未开通云端浏览器');
     expect(await countCreatedSessionsOn(userId, LOCAL_MACHINE)).toBe(0);
     expect(await countCreatedSessionsOn(userId, GATEWAY)).toBe(0);
   });

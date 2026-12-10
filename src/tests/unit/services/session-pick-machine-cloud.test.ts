@@ -168,7 +168,7 @@ describe('pickMachineForNewSession - 两趟选机器', () => {
   it('没开云端的账号、存在云端机器：报错文案补「该账号未开通云端浏览器」', async () => {
     const pick = await importPick();
 
-    await expect(pick(1, options, 'local', false)).rejects.toThrow('该账号未开通云端浏览器');
+    await expect(pick(1, options, 'local', false)).rejects.toThrow('本账号未开通云端浏览器');
   });
 
   it('没开云端的账号、不存在云端机器：报错文案不带提示', async () => {

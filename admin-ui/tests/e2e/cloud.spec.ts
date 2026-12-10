@@ -1,7 +1,6 @@
 import type { Page } from '@playwright/test';
 import {
   applyTheme,
-  consolePathname,
   consoleUrl,
   expect,
   expectForbiddenForUser,

@@ -17,11 +17,10 @@ import {
   isPricingMissing,
   minutesToSeconds,
   placementLabel,
-  readByPlacement,
   resolveCloudRange,
   secondsToMinutesText,
 } from '../utils';
-import type { CloudOverview, CloudPricingItem, CloudPlacementStat, CloudTierStat } from '../types';
+import type { CloudPricingItem, CloudPlacementStat, CloudTierStat } from '../types';
 
 const NOW = new Date('2026-12-10T10:30:00.000Z');
 
@@ -124,8 +123,8 @@ describe('优先级条', () => {
     { schedulingTier: 'fallback', sessions: 12, seconds: 1200, estimatedCost: 0.03 },
   ];
   const placements: CloudPlacementStat[] = [
-    { placement: 'auto', sessions: 13, seconds: 1400 },
-    { placement: 'cloud_only', sessions: 2, seconds: 100 },
+    { placement: 'auto', sessions: 13, seconds: 1400, estimatedCost: 0.02 },
+    { placement: 'cloud_only', sessions: 2, seconds: 100, estimatedCost: 0.005 },
   ];
 
   it('三档全画（0 也画），占比条宽度正确', () => {
@@ -151,23 +150,12 @@ describe('优先级条', () => {
     expect(buildPrioritySummary(buildTierSegments([]), [])).toBe('所选区间内没有云端会话');
     const onlyAuto = buildPrioritySummary(
       buildTierSegments(tiers),
-      buildPlacementSegments([{ placement: 'auto', sessions: 15, seconds: 1500 }])
+      buildPlacementSegments([{ placement: 'auto', sessions: 15, seconds: 1500, estimatedCost: 0.02 }])
     );
     expect(onlyAuto).toBe('扩容档 3 个（20%）、兜底档 12 个（80%）；其中 15 个是本地满了自动落到云端的');
     expect(buildPrioritySummary(buildTierSegments(tiers), [])).toBe('扩容档 3 个（20%）、兜底档 12 个（80%）');
   });
 
-  it('readByPlacement：契约缺字段时返回空数组，形状不对的条目被滤掉', () => {
-    expect(
-      readByPlacement({ summary: {} } as unknown as CloudOverview['summary'] & {
-        byPlacement?: unknown;
-      } as CloudOverview)
-    ).toEqual([]);
-    const overview = {
-      byPlacement: [{ placement: 'auto', sessions: 1, seconds: 2 }, { bad: true }],
-    } as unknown as CloudOverview;
-    expect(readByPlacement(overview)).toEqual([{ placement: 'auto', sessions: 1, seconds: 2 }]);
-  });
 });
 
 describe('buildQuotaView', () => {

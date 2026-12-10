@@ -52,15 +52,6 @@ const overviewPayload = {
   response: okResponse,
 };
 
-const usagePayload = {
-  data: {
-    success: true,
-    data: { items: [], total: 0, page: 1, limit: 20, totalPages: 1 },
-  },
-  error: undefined,
-  response: okResponse,
-};
-
 const pricingPayload = {
   data: { success: true, data: { items: [] } },
   error: undefined,
@@ -97,7 +88,7 @@ describe('cloud api hooks', () => {
     );
   });
 
-  it('流水把 URL 参数映射成接口参数；placement 一起携带（TODO(PR-2b) 断言兜底）', async () => {
+  it('流水把 URL 参数映射成接口参数；placement 一起携带', async () => {
     const params = cloudPageParamsSchema.parse({
       userId: '9',
       endReason: 'swept',
@@ -109,7 +100,8 @@ describe('cloud api hooks', () => {
       wrapper: createWrapper(queryClient),
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    const call = vi.mocked(client.GET).mock.calls.find(([path]) => path === '/api/admin/cloud/usage');
+    const calls = vi.mocked(client.GET).mock.calls as unknown as Array<[string, { params: { query: Record<string, unknown> } }]>;
+    const call = calls.find(([path]) => path === '/api/admin/cloud/usage');
     expect(call).toBeTruthy();
     expect(call?.[1]).toMatchObject({
       params: {
@@ -130,7 +122,8 @@ describe('cloud api hooks', () => {
       wrapper: createWrapper(queryClient),
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    const call = vi.mocked(client.GET).mock.calls.find(([path]) => path === '/api/admin/cloud/usage');
+    const calls = vi.mocked(client.GET).mock.calls as unknown as Array<[string, { params: { query: Record<string, unknown> } }]>;
+    const call = calls.find(([path]) => path === '/api/admin/cloud/usage');
     expect(call?.[1]).toMatchObject({
       params: { query: expect.objectContaining({ userId: undefined, endReason: undefined, page: 1, limit: 20 }) },
     });

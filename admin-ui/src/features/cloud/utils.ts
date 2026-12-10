@@ -159,7 +159,7 @@ const TIER_LABEL: Record<(typeof TIER_ORDER)[number], string> = {
   fallback: '兜底',
 };
 
-/** 按放置方式的横条段（TODO(PR-2b)：契约还没有 byPlacement，缺失时返回空数组、页面上省略这一行） */
+/** 按放置方式的横条段：两类全画（0 也画），可点击按放置方式筛流水 */
 export function buildPlacementSegments(byPlacement: CloudPlacementStat[]): PrioritySegment[] {
   const statOf = new Map(byPlacement.map((item) => [item.placement, item]));
   return toSegments(
@@ -193,24 +193,6 @@ export function buildPrioritySummary(tiers: PrioritySegment[], placements: Prior
 
   const tierSentence = tierParts.length > 0 ? tierParts.join('、') : '区间内的云端会话不属于任何已知档位';
   return placementParts.length > 0 ? `${tierSentence}；其中 ${placementParts.join('，')}` : tierSentence;
-}
-
-/**
- * TODO(PR-2b)：总览契约还没有 byPlacement，PR-2b 合并后这个兜底可以删掉。
- * 契约里出现之前，用一次宽松读取（缺字段 / 形状不对都按空数组处理），页面照常渲染。
- */
-export function readByPlacement(overview: CloudOverview): CloudPlacementStat[] {
-  const raw = (overview as { byPlacement?: unknown }).byPlacement;
-  if (!Array.isArray(raw)) return [];
-  return raw.filter((item): item is CloudPlacementStat => {
-    if (typeof item !== 'object' || item === null) return false;
-    const candidate = item as { placement?: unknown; sessions?: unknown; seconds?: unknown };
-    return (
-      typeof candidate.placement === 'string' &&
-      typeof candidate.sessions === 'number' &&
-      typeof candidate.seconds === 'number'
-    );
-  });
 }
 
 // ---------- provider 表 ----------

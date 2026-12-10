@@ -39,21 +39,19 @@ export function toCloudUsageQuery(params: CloudPageParams, range: CloudRangeValu
     provider: undefined,
     providerKind: undefined,
     endReason: params.endReason,
+    placement: params.placement,
     page: params.page,
     limit: params.pageSize,
   };
 }
 
 export function useCloudUsageList(params: CloudPageParams, range: CloudRangeValue) {
-  const { placement } = params;
   const query = toCloudUsageQuery(params, range);
   return useQuery({
-    queryKey: ['cloud', 'usage', placement ? { ...query, placement } : query],
+    queryKey: ['cloud', 'usage', query],
     queryFn: async ({ signal }): Promise<CloudUsageListResponse['data']> => {
-      // TODO(PR-2b)：usage 的筛选参数还没有 placement（点名只走云端 / 自动兜底），PR-2b 合并补上后删掉断言
-      const fullQuery = placement ? ({ ...query, placement } as CloudUsageQuery) : query;
       const { data, error, response } = await client.GET('/api/admin/cloud/usage', {
-        params: { query: fullQuery },
+        params: { query },
         signal,
       });
       if (error) throw toApiError(response, error);

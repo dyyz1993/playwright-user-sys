@@ -1,5 +1,4 @@
 import type { paths } from '@/api/schema';
-import type { CloudPlacement } from './constants';
 
 type CloudOverviewResponse = paths['/api/admin/cloud/overview']['get']['responses'][200]['content']['application/json'];
 type CloudUsageListResponse = paths['/api/admin/cloud/usage']['get']['responses'][200]['content']['application/json'];
@@ -33,14 +32,7 @@ export type CloudProviderKindStat = CloudOverview['byProviderKind'][number];
 export type CloudAccountStat = CloudOverview['byAccount'][number];
 export type CloudTierStat = CloudOverview['byTier'][number];
 export type CloudEndReasonStat = CloudOverview['byEndReason'][number];
-
-/** 按放置方式分组（TODO(PR-2b)：overview 契约补上 byPlacement 之前，这里先按约定形状声明） */
-export type CloudPlacementStat = {
-  placement: CloudPlacement;
-  sessions: number;
-  seconds: number;
-  estimatedCost?: number;
-};
+export type CloudPlacementStat = CloudOverview['byPlacement'][number];
 
 /** 时间范围（接口参数口径：YYYY-MM-DD，后端按 UTC 日边界、to 右开） */
 export type CloudRangeValue = {

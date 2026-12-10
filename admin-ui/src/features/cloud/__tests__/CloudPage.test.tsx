@@ -83,7 +83,6 @@ function overviewPayload(overrides: Record<string, unknown> = {}) {
           { schedulingTier: 'fallback', sessions: 12, seconds: 1200, estimatedCost: 0.0135 },
         ],
         byEndReason: [{ endReason: 'idle_timeout', sessions: 9 }],
-        // 契约补上 byPlacement 之前，readByPlacement 走兜底读取；mock 里按约定形状给
         byPlacement: [
           { placement: 'auto', sessions: 13, seconds: 1400 },
           { placement: 'cloud_only', sessions: 2, seconds: 100 },
@@ -183,18 +182,17 @@ function mockApi({
 }
 
 /** 直接取请求的 query 对象：undefined 表示「没带这个参数」，比拼 URL 串可靠 */
+/** mock.calls 的元素在重载下推不出形状，这里按「(path, init)」收窄后再取 query */
 function overviewCalls(): Record<string, unknown>[] {
-  return vi
-    .mocked(client.GET)
-    .mock.calls.filter(([path]) => path === '/api/admin/cloud/overview')
-    .map(([, init]) => (init as { params: { query: Record<string, unknown> } }).params.query);
+  return (vi.mocked(client.GET).mock.calls as unknown as Array<[string, { params: { query: Record<string, unknown> } }]>)
+    .filter(([path]) => path === '/api/admin/cloud/overview')
+    .map(([, init]) => init.params.query);
 }
 
 function usageCalls(): Record<string, unknown>[] {
-  return vi
-    .mocked(client.GET)
-    .mock.calls.filter(([path]) => path === '/api/admin/cloud/usage')
-    .map(([, init]) => (init as { params: { query: Record<string, unknown> } }).params.query);
+  return (vi.mocked(client.GET).mock.calls as unknown as Array<[string, { params: { query: Record<string, unknown> } }]>)
+    .filter(([path]) => path === '/api/admin/cloud/usage')
+    .map(([, init]) => init.params.query);
 }
 
 function lastUsageCall(): Record<string, unknown> {
@@ -374,16 +372,10 @@ describe('CloudPage', () => {
     renderCloud();
     await waitFor(() => expect(screen.getByTestId('cloud-overview-error')).toBeInTheDocument());
     expect(screen.getByTestId('cloud-usage-table')).toBeInTheDocument();
-    const callsBefore = vi
-      .mocked(client.GET)
-      .mock.calls.filter(([path]) => path === '/api/admin/cloud/overview').length;
+    const overviewCallCount = () => overviewCalls().length;
+    const callsBefore = overviewCallCount();
     await user.click(screen.getByTestId('error-retry'));
-    await waitFor(() => {
-      const callsAfter = vi
-        .mocked(client.GET)
-        .mock.calls.filter(([path]) => path === '/api/admin/cloud/overview').length;
-      expect(callsAfter).toBeGreaterThan(callsBefore);
-    });
+    await waitFor(() => expect(overviewCallCount()).toBeGreaterThan(callsBefore));
   });
 
   it('部分出错（流水挂、总览能出）：表格位置显示错误态', async () => {

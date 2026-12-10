@@ -18,7 +18,6 @@ import {
   buildProviderRows,
   buildTierSegments,
   endReasonLabel,
-  readByPlacement,
   resolveCloudRange,
 } from '../utils';
 import { CloudAccountsCard } from './CloudAccountsCard';
@@ -57,7 +56,7 @@ export default function CloudPage() {
   const overviewData = overview.data;
   const pricingItems = useMemo(() => pricing.data?.items ?? [], [pricing.data]);
   const currency = overviewData?.byProviderKind[0]?.currency ?? pricingItems[0]?.currency ?? 'USD';
-  const placementSegments = overviewData ? buildPlacementSegments(readByPlacement(overviewData)) : [];
+  const placementSegments = overviewData ? buildPlacementSegments(overviewData.byPlacement) : [];
   const tierSegments = overviewData ? buildTierSegments(overviewData.byTier) : [];
   const providerRows = useMemo(
     () => buildProviderRows(pricingItems, overviewData?.byProviderKind ?? []),

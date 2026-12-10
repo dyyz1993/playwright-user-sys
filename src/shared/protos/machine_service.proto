@@ -211,7 +211,7 @@ message SessionStatusUpdate {
   string status = 2;
   string error = 3;
   int32 duration = 4;
-  string reason = 5;  // 结束原因。目前只有 status=closed 且是 machine 主动回收时才带：idle_timeout（空闲超时）/ resource_pressure（资源紧张提前回收）
+  string reason = 5;  // 结束原因。目前只有 status=closed 且是 machine 主动结束时才带：idle_timeout（空闲超时）/ resource_pressure（资源紧张提前回收）/ remote_disconnected（网关到远端浏览器的 CDP 连接断开）
 }
 
 // 提前回收空闲会话的请求

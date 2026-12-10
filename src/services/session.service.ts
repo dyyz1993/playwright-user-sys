@@ -14,6 +14,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { machineBreaker } from './machine-circuit-breaker.service.js';
 import { findLoginStateHomeMachineId, needsLoginStateAffinity } from './session-affinity.service.js';
 import { resolveCloudPlacement, appendCloudHintIfUseful } from './cloud-placement.js';
+import { recordCloudUsageStart, settleCloudUsage } from './cloud-usage-ledger.service.js';
 // Dynamic import to avoid import-time side effects (gRPC/proto loading)
 // machine-grpc/index.ts creates connectionManager and loads proto at import time
 
@@ -74,7 +75,7 @@ async function pickMachineForNewSession(
   options: SessionCreateOptions,
   placement: CloudPlacement,
   allowCloud: boolean
-): Promise<{ id: string; ip: string; proxyPort?: number; backendType: MachineInfo['backendType'] }> {
+): Promise<Pick<MachineInfo, 'id' | 'ip' | 'proxyPort' | 'backendType' | 'schedulingTier' | 'remoteProviders'>> {
   let preferMachineId: string | undefined;
   if (env.SESSION_AFFINITY !== 'false' && needsLoginStateAffinity(options)) {
     try {
@@ -171,9 +172,32 @@ async function pickMachineForNewSession(
     throw new NoCapacityError('云端浏览器并发已满，请稍后再试');
   }
 
+  // 评审 5：请求带了只有本地机器才支持的能力（代理 / 按站点代理分流 / 共享登录态 / 本地登录态文件）
+  // → 放置意图必是 local，本地满而云端网关还有空位时，补一句说明为什么兜底用不上。
+  // 文案不能带「该账号未开通云端浏览器」这个 403 触发短语；不带这些选项的请求文案一字不变
+  const forcedLocalByOptions = Boolean(
+    options.proxy || options.proxyBypass || options.sharedUserData || options.storageStatePath
+  );
+  let hasFreeRemoteCapacity = false;
+  if (forcedLocalByOptions) {
+    const freeRemoteRow = await db('machines')
+      .whereIn('id', connectionManager.getAllConnectedMachines())
+      .where('backend_type', 'remote')
+      .whereRaw('instance_count < max_instances')
+      .count('id as count')
+      .first();
+    hasFreeRemoteCapacity = freeRemoteRow ? Number(freeRemoteRow.count) > 0 : false;
+    if (hasFreeRemoteCapacity) {
+      logger.error('本地专属会话无容量（本地机器并发槽已满），而云端网关有空位但做不了这类会话');
+      throw new NoCapacityError(
+        '所有机器并发已满，请稍后再试（这个会话带了代理 / 共享登录态 / 本地登录态文件，只能使用本地机器，云端兜底用不上）'
+      );
+    }
+  }
+
   // 没开云端的账号：本地机器无容量而云端网关还有富余时，补一句提示（确实存在云端机器才补，别误导）
   let hasRemoteMachine = false;
-  if (!allowCloud) {
+  if (!allowCloud && !forcedLocalByOptions) {
     const remoteRow = await db('machines')
       .whereIn('id', connectionManager.getAllConnectedMachines())
       .where('backend_type', 'remote')
@@ -280,6 +304,12 @@ export async function releaseSession(options: ReleaseSessionOptions): Promise<Re
           instance_count: trx.raw('CASE WHEN instance_count > 0 THEN instance_count - 1 ELSE 0 END'),
           updated_at: now,
         });
+    }
+
+    // 云端用量流水（PR-2b）：主动释放算一段墙钟，结束原因 released；在同一个事务里关记录，
+    // 幂等（WHERE ended_at IS NULL），只对有流水的会话生效
+    if (session.backend_type === 'remote') {
+      await settleCloudUsage(sessionId, 'released', { trx, now });
     }
 
     return { sessionId, duration, creditsUsed, alreadyDisconnected: false };
@@ -465,6 +495,22 @@ export async function createBrowserSession(
       remote_provider: result.remote_provider || null,
       remote_session_id: result.remote_session_id || null,
     });
+
+    // 云端用量流水（PR-2b）：启动成功且落点是云端网关时开一条流水（价目快照一并定格）。
+    // 内部吞错：记账失败只打 error，绝不能影响建会话
+    if (machine.backendType === 'remote') {
+      await recordCloudUsageStart({
+        sessionId,
+        userId,
+        machineId,
+        schedulingTier: machine.schedulingTier,
+        remoteProviders: machine.remoteProviders,
+        providerName: result.remote_provider,
+        providerSessionId: result.remote_session_id,
+        remoteStartedAtMs: result.remote_started_at_ms,
+        cloudRequested: options.cloud === true,
+      });
+    }
 
     logger.info(`会话已更新并设置开始时间 (${sessionId}): ${now.toISOString()}`);
 

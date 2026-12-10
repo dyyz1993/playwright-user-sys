@@ -124,6 +124,27 @@ export const TIER_ORDER: readonly SchedulingTier[] = ['primary', 'overflow', 'fa
 // 放置意图：这次请求允许落到哪类机器（local 只用本地 / any 都可以 / remote 只用云端）
 export type CloudPlacement = 'local' | 'any' | 'remote';
 
+/**
+ * 云端用量流水（remote_browser_usage）的结束原因（PR-2b）。
+ * 机器端 SessionStatusUpdate.reason 带来的字符串会照抄进列（列不设枚举约束），
+ * 这组是管理端筛选 / 展示用的已知值。
+ */
+export const REMOTE_USAGE_END_REASONS = [
+  'released',
+  'disconnected',
+  'idle_timeout',
+  'activity_timeout',
+  'machine_offline',
+  'remote_disconnected',
+  'swept',
+  'expired',
+] as const;
+
+export type RemoteUsageEndReason = (typeof REMOTE_USAGE_END_REASONS)[number];
+
+/** 流水的放置意图：auto 自动放置 / cloud_only 请求显式只要云端 */
+export type RemoteUsagePlacement = 'auto' | 'cloud_only';
+
 /** 云端网关自报的一个 provider（machines.remote_providers JSON 数组的元素） */
 export interface RemoteProviderDescriptor {
   name: string;

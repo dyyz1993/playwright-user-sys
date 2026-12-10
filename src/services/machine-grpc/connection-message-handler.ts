@@ -1,7 +1,8 @@
 import { logger } from '@shared/utils/logger.js';
 import { MachineModel } from '../../models/machine.model.js';
 import type { UpdateMachineInput } from '../../models/machine.model.js';
-import { noteHeartbeat } from '../machine-heartbeat-tracker.service.js';
+import { noteHeartbeat, noteHeartbeatSessionList } from '../machine-heartbeat-tracker.service.js';
+import { settleCloudUsage, reopenCloudUsage } from '../cloud-usage-ledger.service.js';
 import { calculateCreditsUsed } from '@shared/utils/credits-calculator.js';
 import type { ConnectionCommands } from './connection-commands.js';
 import type { MachineMessage, Heartbeat, SessionScreenshot, SessionStatusUpdate } from '../../shared/types/grpc.js';
@@ -55,6 +56,8 @@ export class ConnectionMessageHandler {
   private async handleHeartbeat(machineId: string, heartbeat: Heartbeat): Promise<void> {
     // 先记下收到心跳的时刻（分配会话时用它判断机器指标是否新鲜），后面的落库失败不影响
     noteHeartbeat(machineId);
+    // 心跳里的活跃会话列表也记一份（兜底清理 sweeper 用来判断「机器端还有没有这个会话」）
+    noteHeartbeatSessionList(machineId, heartbeat.active_session_ids);
     let summaryName: string | undefined;
     let maxSessions: number = heartbeat.active_sessions;
     /**
@@ -259,6 +262,11 @@ export class ConnectionMessageHandler {
           if (session.status === SessionStatus.DISCONNECTED) {
             await MachineModel.incrementInstanceCount(machineId);
             logger.info(`会话在保活期内重连，已恢复机器实例计数 (${machineId}, ${session_id})`);
+            // 云端用量流水（PR-2b）：断开时已结过一段，重连要重新打开同一条流水（段起点拨到现在），
+            // 再结束时按「已结合计 + 本段」累加时长，后一段才不会漏记
+            if (session.backend_type === 'remote') {
+              await reopenCloudUsage(session_id, now);
+            }
           }
 
           if (session.start_time) {
@@ -366,11 +374,12 @@ export class ConnectionMessageHandler {
 
           if (session.status === SessionStatus.CREATED && !isReclaimed) {
             // 从未接入过就关闭：与管理端巡检保持同一结果（expired + session.expired）。
-            // 机器端已自行关闭，不再通知关浏览器；动态 import 避免 machine-grpc ↔ session-timeout 的循环加载
+            // 机器端已自行关闭，不再通知关浏览器；动态 import 避免 machine-grpc ↔ session-timeout 的循环加载。
+            // reason（如 remote_disconnected）传下去：会话行记进 error_message，流水照抄进 end_reason
             const { settleExpiredSession } = await import('../session-timeout.service.js');
             await settleExpiredSession(
               { id: session_id, user_id: session.user_id, machine_id: session.machine_id },
-              { duration, notifyMachine: false }
+              { duration, notifyMachine: false, ...(closeReason !== undefined ? { reason: closeReason } : {}) }
             );
             logger.info(`从未接入的浏览器实例已关闭，已按过期结算完成扣费 (${session_id})`);
             break;
@@ -392,8 +401,14 @@ export class ConnectionMessageHandler {
             break;
           }
 
-          // 实例计数由 markDisconnected 事务内递减，这里不再额外递减
-          await SessionModel.markDisconnected(session_id, duration);
+          // 实例计数由 markDisconnected 事务内递减，这里不再额外递减。
+          // 机器端带 reason（如网关到厂商的 CDP 连接断开时上报 closed + remote_disconnected）就照抄进流水，
+          // 不带按普通断开记 disconnected（展开保持「无 reason 时恰好两个参数」，调用形态与从前一致）
+          await SessionModel.markDisconnected(
+            session_id,
+            duration,
+            ...(closeReason !== undefined ? [{ endReason: closeReason }] : [])
+          );
 
           await createWebhookEvent(session.user_id, WebhookEventType.SESSION_DISCONNECTED, {
             session_id,
@@ -428,6 +443,12 @@ export class ConnectionMessageHandler {
           }
 
           await MachineModel.decrementInstanceCount(machineId);
+
+          // 云端用量流水（PR-2b）：机器上报的错误 / 远端连接断开。机器端在 reason 里带的原因
+          // （如 remote_disconnected）照抄进 end_reason，没带按 remote_disconnected；幂等可重复调用
+          if (session.backend_type === 'remote') {
+            await settleCloudUsage(session_id, status.reason || 'remote_disconnected');
+          }
 
           await createWebhookEvent(session.user_id, WebhookEventType.SESSION_ERROR, {
             session_id,

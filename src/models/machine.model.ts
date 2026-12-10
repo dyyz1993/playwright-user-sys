@@ -396,7 +396,41 @@ export class MachineModel {
         query = query.where('backend_type', backend);
       }
       query = query.whereIn('scheduling_tier', tiers).whereRaw('instance_count < max_instances');
-      const machines = await query.orderBy('instance_count', 'asc').orderBy('id', 'asc');
+      let machines = await query.orderBy('instance_count', 'asc').orderBy('id', 'asc');
+
+      // 云端预算护栏（PR-2b）：在 SQL 之后、熔断过滤之前，把「所有 provider 的 kind 当日用量都到预算」
+      // 的云端网关当作已满剔除。本地机器与 backend=local（默认）的调用完全不受影响
+      if (backend !== 'local' && machines.some((machine) => machine.backend_type === 'remote')) {
+        const { exhaustedKinds } = await import('../services/cloud-budget.service.js');
+        const exhausted = await exhaustedKinds(new Date(now));
+        if (exhausted.size > 0) {
+          const budgetSkipped: string[] = [];
+          machines = machines.filter((machine) => {
+            if (machine.backend_type !== 'remote') {
+              return true;
+            }
+            const providers = parseRemoteProviders(machine.remote_providers) ?? [];
+            // provider 列表拿不到（旧注册 / 空）时不拦：选哪个 provider 本来就是机器端的事
+            if (providers.length === 0) {
+              return true;
+            }
+            if (providers.every((provider) => exhausted.has(provider.kind))) {
+              budgetSkipped.push(`${machine.id} (${providers.map((provider) => provider.kind).join(',')})`);
+              return false;
+            }
+            return true;
+          });
+          if (budgetSkipped.length > 0) {
+            logger.warn(
+              `因云端预算用完跳过 ${budgetSkipped.length} 台网关: ${budgetSkipped.join(', ')}（当日用量已达 daily_budget_seconds）`
+            );
+          }
+          if (machines.length === 0) {
+            logger.info('没有可用的已连接机器（云端网关的预算都用完）');
+            return null;
+          }
+        }
+      }
 
       logger.info(`找到 ${machines.length} 台可用的已连接机器`);
 

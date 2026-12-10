@@ -101,6 +101,10 @@ export async function startManager() {
     const { startSessionTimeoutMonitor } = await import('../services/session-timeout.service.js');
     const sessionTimeoutTimer = startSessionTimeoutMonitor(30000);
 
+    // 启动云端会话兜底清理（每 10 分钟，PR-2b：心跳对账没兜住的云端会话按超时结算，原因 swept）
+    const { startCloudUsageSweeper } = await import('../services/cloud-usage-sweeper.service.js');
+    const cloudUsageSweeperTimer = startCloudUsageSweeper();
+
     // 启动 webhook 投递器（间隔为 0 时返回 null，等于关闭）
     const { startWebhookDelivery } = await import('../services/webhook-delivery.service.js');
     const webhookDeliveryTimer = startWebhookDelivery(env.WEBHOOK_DELIVERY_INTERVAL_MS);
@@ -141,6 +145,9 @@ export async function startManager() {
       stopWebhookDelivery(webhookDeliveryTimer);
 
       clearInterval(sessionTimeoutTimer);
+
+      const { stopCloudUsageSweeper } = await import('../services/cloud-usage-sweeper.service.js');
+      stopCloudUsageSweeper(cloudUsageSweeperTimer);
 
       clearInterval(tempCleanupInterval);
     });

@@ -218,17 +218,119 @@ export async function ensureColumns(dbInstance: Knex = db): Promise<void> {
   }
 }
 
+/**
+ * PR-2b 的三张云端用量表（用量流水 / 价目 / 对账）。createTables 只认「表不存在才建」，
+ * 这里同样幂等：表不存在才建，多实例并发同时建时吞掉「已存在」再核对一次。
+ */
+export async function ensureTables(dbInstance: Knex = db): Promise<void> {
+  const ensureTable = async (tableName: string, create: () => Promise<void>) => {
+    if (await dbInstance.schema.hasTable(tableName)) {
+      return;
+    }
+    try {
+      await create();
+      logger.info(`✅ 表 ${tableName} 创建成功`);
+    } catch (error: unknown) {
+      if (!isDuplicateColumnError(error) || !(await dbInstance.schema.hasTable(tableName))) {
+        throw error;
+      }
+      logger.info(`⏭️ 表 ${tableName} 已由其它实例建好，跳过`);
+    }
+  };
+
+  // 用量流水：一个云端会话一行，unique(session_id) 保证只结一条
+  await ensureTable('remote_browser_usage', async () => {
+    await dbInstance.schema.createTable('remote_browser_usage', (table) => {
+      table.increments('id').primary();
+      // 一个云端会话一行；unique 保证同会话只结一条（幂等的另一半在 WHERE ended_at IS NULL）
+      table.string('session_id', 64).notNullable().unique();
+      table.integer('user_id').unsigned().notNullable();
+      table.string('machine_id').nullable();
+      table.string('provider', 64).notNullable();
+      table.string('provider_kind', 64).notNullable().defaultTo('unknown');
+      table.string('provider_session_id', 128).nullable();
+      table.string('scheduling_tier', 16).notNullable().defaultTo('primary');
+      // auto 自动放置 / cloud_only 请求显式只要云端
+      table.string('placement', 16).notNullable().defaultTo('auto');
+      // 厂商会话创建时刻（墙钟）；segment_started_at 是当前段的墙钟起点（保活重连后拨到重连时刻）
+      table.timestamp('started_at').notNullable().defaultTo(dbInstance.fn.now());
+      table.timestamp('segment_started_at').notNullable().defaultTo(dbInstance.fn.now());
+      table.timestamp('ended_at').nullable();
+      table.integer('duration_seconds').notNullable().defaultTo(0);
+      table.string('end_reason', 64).nullable();
+      // 价目快照：开记录时定格，事后改价不影响历史
+      table.integer('pricing_id').unsigned().nullable();
+      table.decimal('unit_price_per_hour', 14, 6).notNullable().defaultTo(0);
+      table.string('currency', 8).notNullable().defaultTo('USD');
+      table.integer('billing_increment_seconds').notNullable().defaultTo(1);
+      table.integer('free_daily_seconds').nullable();
+      table.integer('free_monthly_seconds').nullable();
+      table.integer('quota_reset_hour_utc').notNullable().defaultTo(0);
+      table.integer('billable_seconds').notNullable().defaultTo(0);
+      table.decimal('estimated_cost', 14, 6).notNullable().defaultTo(0);
+      // 免费额度抵扣：先当日后当月，两列分开记（当月合计不能把当日部分重复算进去）
+      table.integer('free_daily_used_seconds').notNullable().defaultTo(0);
+      table.integer('free_monthly_used_seconds').notNullable().defaultTo(0);
+      table.integer('free_quota_seconds').notNullable().defaultTo(0);
+      table.decimal('charged_cost', 14, 6).notNullable().defaultTo(0);
+      table.timestamps(true, true);
+    });
+  });
+
+  // 价目：每个 provider kind 一行
+  await ensureTable('remote_provider_pricing', async () => {
+    await dbInstance.schema.createTable('remote_provider_pricing', (table) => {
+      table.increments('id').primary();
+      table.string('provider_kind', 64).notNullable().unique();
+      table.string('display_name', 128).notNullable();
+      table.string('currency', 8).notNullable().defaultTo('USD');
+      table.decimal('price_per_hour', 14, 6).notNullable().defaultTo(0);
+      table.integer('billing_increment_seconds').notNullable().defaultTo(1);
+      table.integer('free_daily_seconds').nullable();
+      table.integer('free_monthly_seconds').nullable();
+      table.integer('quota_reset_hour_utc').notNullable().defaultTo(0);
+      // 本系统的每日预算（秒）；NULL = 不限
+      table.integer('daily_budget_seconds').nullable();
+      table.string('source_url', 512).nullable();
+      table.text('notes').nullable();
+      table.integer('updated_by').unsigned().nullable();
+      table.timestamps(true, true);
+    });
+  });
+
+  // 对账：某期（月 / 日）某家的厂商数字 vs 系统数字
+  await ensureTable('remote_usage_reconciliation', async () => {
+    await dbInstance.schema.createTable('remote_usage_reconciliation', (table) => {
+      table.increments('id').primary();
+      // 如 2026-12（月）或 2026-12-10（日）
+      table.string('period', 16).notNullable();
+      table.string('provider_kind', 64).notNullable();
+      table.integer('our_seconds').notNullable().defaultTo(0);
+      table.decimal('our_cost', 14, 6).notNullable().defaultTo(0);
+      table.integer('reported_seconds').nullable();
+      table.decimal('reported_cost', 14, 6).nullable();
+      table.integer('entered_by').unsigned().nullable();
+      table.text('note').nullable();
+      table.timestamps(true, true);
+      table.unique(['period', 'provider_kind']);
+    });
+  });
+}
+
 /** 创建性能优化索引；已存在的索引跳过（MySQL 报 1061，SQLite 用 IF NOT EXISTS） */
 export async function createIndexes(dbInstance: Knex = db) {
   const isMySQL = dbInstance.client.config.client === 'mysql2';
   const isSQLite = dbInstance.client.config.client === 'better-sqlite3';
 
-  const safeCreateIndex = async (indexName: string, table: string, column: string) => {
+  const safeCreateIndex = async (indexName: string, table: string, columns: string | string[]) => {
+    const columnList = Array.isArray(columns) ? columns : [columns];
+    const columnSql = columnList.map((column) => `\`${column}\``).join(', ');
+    const columnSqlSq = columnList.map((column) => `"${column}"`).join(', ');
     try {
       if (isMySQL) {
-        await dbInstance.raw(`ALTER TABLE \`${table}\` ADD INDEX \`${indexName}\` (\`${column}\`)`);
+        await dbInstance.raw(`ALTER TABLE \`${table}\` ADD INDEX \`${indexName}\` (${columnSql})`);
       } else {
-        await dbInstance.raw(`CREATE INDEX IF NOT EXISTS "${indexName}" ON "${table}" ("${column}")`);
+        await dbInstance.raw(`CREATE INDEX IF NOT EXISTS "${indexName}" ON "${table}" (${columnSqlSq})`);
       }
       logger.info(`✅ 索引 ${indexName} 创建成功`);
     } catch (err: unknown) {
@@ -261,6 +363,10 @@ export async function createIndexes(dbInstance: Knex = db) {
 
   // Users status index
   await safeCreateIndex('idx_users_status', 'users', 'status');
+
+  // 云端用量流水索引（PR-2b）：预算护栏按 kind + 当日汇总；总览 / 流水按用户 + 时间倒序
+  await safeCreateIndex('idx_remote_usage_kind_started', 'remote_browser_usage', ['provider_kind', 'started_at']);
+  await safeCreateIndex('idx_remote_usage_user_started', 'remote_browser_usage', ['user_id', 'started_at']);
 }
 
 // 初始化管理员账号
@@ -299,6 +405,10 @@ export async function applySchema(dbInstance: Knex = db): Promise<void> {
   await createTables(dbInstance);
   // 老库升级：createTables 对已存在的表不做任何事，缺的列在这里补
   await ensureColumns(dbInstance);
+  // PR-2b 的三张云端用量表 + 默认价目种子（只补缺失的 kind，已存在的行不动）
+  await ensureTables(dbInstance);
+  const { RemotePricingModel } = await import('./remote/remote-pricing.model.js');
+  await RemotePricingModel.seedDefaults(dbInstance);
   await createIndexes(dbInstance);
 }
 

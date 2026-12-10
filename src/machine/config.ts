@@ -194,6 +194,8 @@ export interface MachineConfig {
   managerHost: string;
   grpcPort: number;
   proxyPort: number;
+  /** 健康检查 HTTP 端口（注册时上报给管理端，管理端取截图按它回源） */
+  healthPort: number;
   maxSessions: number;
   sessionTimeout: number;
   chromePath: string;
@@ -228,6 +230,7 @@ export function loadConfig(): MachineConfig {
     managerHost: machineEnv.MANAGER_HOST,
     grpcPort: machineEnv.MACHINE_GRPC_PORT,
     proxyPort: machineEnv.PROXY_PORT,
+    healthPort: machineEnv.MACHINE_HEALTH_PORT,
 
     maxSessions: machineEnv.MAX_SESSIONS,
     sessionTimeout: machineEnv.SESSION_TIMEOUT,

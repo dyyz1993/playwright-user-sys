@@ -18,6 +18,7 @@ const CONFIG = {
   grpcPort: 50052,
   proxyPort: 8082,
   maxSessions: 10,
+  healthPort: 9102,
 };
 
 const SYSTEM_INFO = { os: 'darwin', cpu: 'test-cpu', memory: 1, disk: 1 };
@@ -51,6 +52,18 @@ describe('buildRegisterRequest', () => {
     expect(request.machine_id).toBe('gateway-1');
     expect(request.ip_address).toBe('192.0.2.10');
     expect(request.system_info).toEqual(SYSTEM_INFO);
+  });
+
+  it('健康端口随注册上报：config 给 9102 就报 9102', () => {
+    const request = buildRegisterRequest(CONFIG, '192.0.2.10', SYSTEM_INFO, null);
+
+    expect(request.health_port).toBe(9102);
+  });
+
+  it('健康端口取自 config，不写死：给 9100 报 9100', () => {
+    const request = buildRegisterRequest({ ...CONFIG, healthPort: 9100 }, '192.0.2.10', SYSTEM_INFO, null);
+
+    expect(request.health_port).toBe(9100);
   });
 
   it('远程后端启用：带 providers（name / kind / 并发上限）', () => {

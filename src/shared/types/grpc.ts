@@ -30,6 +30,11 @@ export interface RegisterRequest {
    * 没带 → 键不出现（undefined）；带了但 providers 为空 → { providers: [] }。判断「有没有带」以实测为准。
    */
   remote_backend?: RemoteBackendInfo | null;
+  /**
+   * 机器健康检查 HTTP 端口自报（管理端取截图按它回源）。proto3 int32：机器端构造时总是填
+   * （machineEnv.MACHINE_HEALTH_PORT，默认 9100）；旧机器端不发送时线上是 0，管理端把 0 当「没报」
+   */
+  health_port: number;
 }
 
 export interface RegisterResponse {

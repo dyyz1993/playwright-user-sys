@@ -5,6 +5,7 @@ import fs from 'fs/promises';
 import http from 'http';
 import { SessionModel } from '../models/session/index.js';
 import { UserModel } from '../models/user.model.js';
+import { MachineModel } from '../models/machine.model.js';
 import {
   sendSuccess,
   sendError,
@@ -406,37 +407,48 @@ export async function getSessionScreenshot(request: FastifyRequest<IdParamRoute>
       await fs.access(localPath);
     } catch {
       if (refreshedSession.machine_id) {
-        try {
-          const machineHost = refreshedSession.machine_id;
-          const machineUrl = `http://${machineHost}:9100${screenshotUrl}`;
+        // 回源地址用注册时落库的机器 ip + 自报健康端口（与 gRPC 用 machine.ip:grpc_port 同一套数据）；
+        // 健康端口没报过（旧机器端为 null）回落 9100。机器行没了 / 没注册 ip 时没有可信的回源地址，
+        // 打 warn 跳过取图，接口照旧返回 screenshot_url（外层 404 行为不变）
+        const machine = await MachineModel.findById(refreshedSession.machine_id);
+        const machineBase = machine?.ip ? `http://${machine.ip}:${machine.healthPort || 9100}` : null;
 
-          const buffer = await new Promise<Buffer>((resolve, reject) => {
-            const timeout = setTimeout(() => reject(new Error('timeout')), 5000);
-            http
-              .get(machineUrl, (res) => {
-                clearTimeout(timeout);
-                if (res.statusCode !== 200) {
-                  reject(new Error(`HTTP ${res.statusCode}`));
-                  return;
-                }
-                const chunks: Buffer[] = [];
-                res.on('data', (chunk) => chunks.push(chunk));
-                res.on('end', () => resolve(Buffer.concat(chunks)));
-                res.on('error', reject);
-              })
-              .on('error', (err) => {
-                clearTimeout(timeout);
-                reject(err);
-              });
-          });
+        if (!machineBase) {
+          logger.warn(
+            `机器没有可用的截图回源地址（机器记录或 ip 缺失），跳过从 machine 取图 (sessionId: ${sessionId}, machineId: ${refreshedSession.machine_id})`
+          );
+        } else {
+          try {
+            const machineUrl = `${machineBase}${screenshotUrl}`;
 
-          await fs.mkdir(path.dirname(localPath), { recursive: true });
-          await fs.writeFile(localPath, buffer);
-          logger.info(`截图已从 machine 缓存到 manager (${buffer.length} bytes): ${localPath}`);
-        } catch (cacheErr: unknown) {
-          const cacheErrMsg = cacheErr instanceof Error ? cacheErr.message : String(cacheErr);
-          logger.warn(`从 machine 下载截图失败: ${cacheErrMsg}`);
-          // 非关键回退：下载失败后外层会返回 404
+            const buffer = await new Promise<Buffer>((resolve, reject) => {
+              const timeout = setTimeout(() => reject(new Error('timeout')), 5000);
+              http
+                .get(machineUrl, (res) => {
+                  clearTimeout(timeout);
+                  if (res.statusCode !== 200) {
+                    reject(new Error(`HTTP ${res.statusCode}`));
+                    return;
+                  }
+                  const chunks: Buffer[] = [];
+                  res.on('data', (chunk) => chunks.push(chunk));
+                  res.on('end', () => resolve(Buffer.concat(chunks)));
+                  res.on('error', reject);
+                })
+                .on('error', (err) => {
+                  clearTimeout(timeout);
+                  reject(err);
+                });
+            });
+
+            await fs.mkdir(path.dirname(localPath), { recursive: true });
+            await fs.writeFile(localPath, buffer);
+            logger.info(`截图已从 machine 缓存到 manager (${buffer.length} bytes): ${localPath}`);
+          } catch (cacheErr: unknown) {
+            const cacheErrMsg = cacheErr instanceof Error ? cacheErr.message : String(cacheErr);
+            logger.warn(`从 machine 下载截图失败: ${cacheErrMsg}`);
+            // 非关键回退：下载失败后外层会返回 404
+          }
         }
       }
     }

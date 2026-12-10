@@ -142,6 +142,7 @@ describe('MachineRow → MachineInfo mapper', () => {
       ip: '192.168.1.1',
       grpc_port: 50051,
       proxy_port: 8080,
+      health_port: null,
       cpu_usage: 50,
       memory_usage: 60,
       disk_usage: 70,
@@ -159,6 +160,7 @@ describe('MachineRow → MachineInfo mapper', () => {
       ip: '192.168.1.1',
       grpcPort: 50051,
       proxyPort: 8080,
+      healthPort: null,
       cpuUsage: 50,
       memoryUsage: 60,
       diskUsage: 70,
@@ -170,6 +172,7 @@ describe('MachineRow → MachineInfo mapper', () => {
 
     expect(machineRow.grpc_port).toBe(expected.grpcPort);
     expect(machineRow.proxy_port).toBe(expected.proxyPort);
+    expect(machineRow.health_port).toBe(expected.healthPort);
     expect(machineRow.cpu_usage).toBe(expected.cpuUsage);
     expect(machineRow.memory_usage).toBe(expected.memoryUsage);
     expect(machineRow.disk_usage).toBe(expected.diskUsage);

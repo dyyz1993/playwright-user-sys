@@ -79,6 +79,13 @@ export const registerRequestSchema = z.object({
     z.number().int('max_sessions 必须是整数').min(1, 'max_sessions 范围 1~1000').max(1000, 'max_sessions 范围 1~1000')
   ),
   remote_backend: remoteBackendSchema.nullable().optional(),
+  // 健康检查端口自报（截图回源用）：proto3 int32 缺省在线上是 0（旧机器端不报）＝「没报」，归一成 undefined
+  health_port: wireNumber
+    .pipe(
+      z.number().int('health_port 必须是整数').min(0, 'health_port 不能为负数').max(65535, 'health_port 超出合理范围')
+    )
+    .transform((value) => (value > 0 ? value : undefined))
+    .optional(),
 });
 
 /** Connect 流首条消息：只需要 machine_id */

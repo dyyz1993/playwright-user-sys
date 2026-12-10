@@ -42,6 +42,8 @@ vi.mock('../../../services/memory-store.service.js', () => ({
 vi.mock('../../../services/machine-heartbeat-tracker.service.js', () => ({
   getLastHeartbeatAt: vi.fn(),
   noteHeartbeat: vi.fn(),
+  // PR-2b：心跳里的活跃会话列表也记一份（兜底清理 sweeper 用），这里不关心内容
+  noteHeartbeatSessionList: vi.fn(),
 }));
 
 vi.mock('../../../services/session-timeout.service.js', () => ({

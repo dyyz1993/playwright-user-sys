@@ -70,6 +70,8 @@ jobs:
             file: tests/integration/session-affinity.test.ts
           - name: cloud-pool
             file: tests/integration/cloud-pool-scheduling.test.ts
+          - name: cloud-usage
+            file: tests/integration/cloud-usage-ledger.test.ts
 
     steps:
       - name: Checkout repository

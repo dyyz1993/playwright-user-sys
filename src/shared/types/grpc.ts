@@ -130,10 +130,10 @@ export interface CloseBrowserRequest {
 }
 
 /**
- * machine 主动回收会话时带的原因（SessionStatusUpdate.reason）。
+ * machine 主动结束会话时带的原因（SessionStatusUpdate.reason）。
  * 取值同时写在 proto、machine 的 request.schema 和 manager 的 schemas 里，改一处要同步另外两处。
  */
-export type SessionCloseReason = 'idle_timeout' | 'resource_pressure';
+export type SessionCloseReason = 'idle_timeout' | 'resource_pressure' | 'remote_disconnected';
 
 export interface SessionStatusUpdate {
   session_id: string;

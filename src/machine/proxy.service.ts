@@ -290,51 +290,66 @@ export class ProxyService {
         frameCounter.push(head);
       }
 
-      const cleanupProxyListeners = () => {
-        socket.removeAllListeners('close');
-        socket.removeAllListeners('end');
-        socket.removeAllListeners('error');
-        socket.removeAllListeners('data');
-        logger.debug(`Cleaned up CDP proxy listeners for session ${sessionId}`);
+      // 每条连接自己的监听引用。断开时只摘自己挂的这几个，**绝不动 socket 上别人的监听**：
+      // 旧写法 removeAllListeners('error') 把 http-proxy 挂的监听也一并摘掉，客户端断开后
+      // 上游（本地浏览器 / 云端厂商）还有画面帧、CDP 事件在途，往已断开的客户端 socket
+      // 写入失败 emit 'error'（EPIPE）→ 没有任何监听 → uncaughtException → process.exit(1)，
+      // 这台机器上所有会话都没了（真实网关事故，客户端被强杀约 200ms 后进程崩溃）。
+      let settled = false;
+      const onClientClose = () => {
+        settle(`用户 WebSocket (CDP 代理) 连接已关闭 (sessionId: ${sessionId})`);
       };
-
-      socket.on('close', () => {
-        logger.info(`用户 WebSocket (CDP 代理) 连接已关闭 (sessionId: ${sessionId})`);
-        cleanupProxyListeners();
-        if (sessionId) {
-          sessionManager.handleDisconnection(sessionId);
-        }
-      });
-      socket.on('end', () => {
-        logger.info(`用户 WebSocket (CDP 代理) 连接结束 (sessionId: ${sessionId})`);
-        cleanupProxyListeners();
-        if (sessionId) {
-          sessionManager.handleDisconnection(sessionId);
-        }
-      });
-      socket.on('error', (error) => {
+      const onClientEnd = () => {
+        settle(`用户 WebSocket (CDP 代理) 连接结束 (sessionId: ${sessionId})`);
+      };
+      const onClientError = (error: Error) => {
         logger.error(`用户 WebSocket (CDP 代理) 连接出错 (sessionId: ${sessionId}):`, error);
-        cleanupProxyListeners();
-        if (sessionId) {
-          sessionManager.handleDisconnection(sessionId);
-        }
-      });
-      socket.on('data', (chunk: Buffer) => {
+        settle(null);
+      };
+      const onClientData = (chunk: Buffer) => {
         // 只旁听帧头，不消费数据（http-proxy 负责转发）；ping / pong / close 等控制帧不算活动
         if (sessionId && frameCounter.push(chunk) > 0) {
           sessionManager.updateActivity(sessionId);
         }
-      });
+      };
+
+      /** 断开处理只走一次：'end' 和 'close' 通常先后各来一次，有时还有 'error' */
+      const settle = (closedMessage: string | null) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (closedMessage) {
+          logger.info(closedMessage);
+        }
+        socket.off('close', onClientClose);
+        socket.off('end', onClientEnd);
+        socket.off('error', onClientError);
+        socket.off('data', onClientData);
+        // 兜底：断开处理后上游可能还有数据在途，往已断开的客户端 socket 写会失败并
+        // emit 'error'（EPIPE 等）。留一个监听保证任何时刻 socket 上的 'error' 都有人接，
+        // 进程不会因为一条连接出错而退出。http-proxy 自己挂的监听原样保留——它收到
+        // error / close 时会清理自己的上游连接
+        socket.on('error', (socketError: Error) => {
+          logger.debug(`断开处理后套接字上的错误已忽略 (sessionId: ${sessionId}):`, socketError);
+        });
+        logger.debug(`Cleaned up CDP proxy listeners for session ${sessionId}`);
+        if (sessionId) {
+          sessionManager.handleDisconnection(sessionId);
+        }
+      };
+
+      socket.on('close', onClientClose);
+      socket.on('end', onClientEnd);
+      socket.on('error', onClientError);
+      socket.on('data', onClientData);
 
       // !! 恢复原始逻辑：转发 WebSocket 连接到 CDP 端点（本地会话 → 本机端口；远程会话 → provider 的 wss 上游） !!
       proxyOptions.target = target;
       logger.info(`转发 WebSocket (CDP) 连接到上游 (sessionId: ${sessionId})`);
       this.proxy.ws(req, socket, head, proxyOptions as httpProxy.ServerOptions, (err: Error) => {
         logger.error(`代理 WebSocket (CDP) 连接失败 (sessionId: ${sessionId}):`, err);
-        cleanupProxyListeners(); // 清理监听器
-        if (sessionId) {
-          sessionManager.handleDisconnection(sessionId); // 尝试通知断开
-        }
+        settle(null); // 断开处理只走一次，与 close / end / error 路径互斥
         // 不需要手动 destroy socket, proxy.ws 在出错时会处理
       });
     } catch (error: unknown) {

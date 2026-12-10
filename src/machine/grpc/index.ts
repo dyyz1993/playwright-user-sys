@@ -99,6 +99,13 @@ export class GrpcClient extends EventEmitter {
 
     browserService.on('sessionClosed', (sessionId: string, duration: number, reason?: SessionCloseReason) => {
       this.sendSessionStatus(sessionId, 'closed', duration, reason);
+      // 会话此刻已从会话表移除：browser-lifecycle.ts 的 performCloseBrowser 在 cleanupSessionMaps
+      //（sessions.delete，getActiveSessions() 数的就是那张表）之后才 emit 这个事件，所以补发
+      // 心跳里的 active_sessions 已经是减少后的值。立即补一条让管理端马上把实例计数校正回来，
+      // 不用等下一个心跳周期——期间「释放完马上再建」会被误拒。
+      // 只补减少：会话从创建那一刻起管理端就在库里算着它（建会话事务里 instance_count +1），
+      // 增加方向不需要补，补了反而可能在启动期把刚结算过的计数写回去。
+      this.connectionManager.requestHeartbeatSoon(`session_closed:${sessionId}`);
     });
 
     browserService.on('sessionScreenshot', (sessionId: string, screenshotUrl: string) => {

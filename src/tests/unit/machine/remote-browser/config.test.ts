@@ -180,3 +180,121 @@ describe('getRemoteBrowserRuntime（env + 文件）', () => {
     expect(second).toBe(first);
   });
 });
+
+describe('PR-3 新 kind（kernel / browserbase / hyperbrowser / browserless）', () => {
+  const NEW_ENV_KEYS = ['KERNEL_KEY', 'BB_KEY', 'HB_KEY', 'BL_KEY', 'BL_HOST'];
+  const prevValues: Record<string, string | undefined> = {};
+
+  beforeEach(() => {
+    for (const key of NEW_ENV_KEYS) {
+      prevValues[key] = process.env[key];
+      delete process.env[key];
+    }
+  });
+
+  afterEach(() => {
+    for (const key of NEW_ENV_KEYS) {
+      if (prevValues[key] === undefined) delete process.env[key];
+      else process.env[key] = prevValues[key];
+    }
+  });
+
+  const FOUR_KINDS_JSON = JSON.stringify({
+    providers: [
+      { name: 'k', kind: 'kernel', apiKeyEnv: 'KERNEL_KEY', maxConcurrent: 5, keepAliveMs: 60000 },
+      { name: 'bb', kind: 'browserbase', apiKeyEnv: 'BB_KEY', maxConcurrent: 3, region: 'ap-southeast-1' },
+      { name: 'hb', kind: 'hyperbrowser', apiKeyEnv: 'HB_KEY', maxConcurrent: 2 },
+      { name: 'bl', kind: 'browserless', apiKeyEnv: 'BL_KEY', maxConcurrent: 2, wsBaseUrlEnv: 'BL_HOST' },
+    ],
+  });
+
+  it('四种 kind 全配置 + env 齐全：都构建出来，kind / name / 摘要对得上', () => {
+    fs.writeFileSync(configPath, FOUR_KINDS_JSON, 'utf-8');
+    process.env.REMOTE_BROWSERS_CONFIG = configPath;
+    process.env.KERNEL_KEY = 'fake-kernel-key';
+    process.env.BB_KEY = 'fake-bb-key';
+    process.env.HB_KEY = 'fake-hb-key';
+    process.env.BL_KEY = 'fake-bl-key';
+    process.env.BL_HOST = 'production-sfo.browserless.io';
+
+    const runtime = getRemoteBrowserRuntime();
+    expect(runtime).not.toBeNull();
+    expect(runtime!.providers.map((provider) => provider.kind)).toEqual([
+      'kernel',
+      'browserbase',
+      'hyperbrowser',
+      'browserless',
+    ]);
+    expect(runtime!.findProvider('bl')).toBeDefined();
+    expect(runtime!.summary()).toContain('k(kernel');
+    // 密钥值绝不进日志
+    expect(allLogText()).not.toContain('fake-kernel-key');
+    expect(allLogText()).not.toContain('fake-bb-key');
+    expect(allLogText()).not.toContain('fake-bl-key');
+  });
+
+  it('缺 apiKeyEnv / apiTokenEnv：解析期就报错（四种 kind 各来一遍）', () => {
+    for (const kind of ['kernel', 'browserbase', 'hyperbrowser', 'browserless']) {
+      const bad = JSON.stringify({ providers: [{ name: 'a', kind, maxConcurrent: 1 }] });
+      expect(() => parseRemoteBrowsersConfigJson(bad)).toThrow(new RegExp(`kind=${kind} 需要 apiKeyEnv`));
+    }
+  });
+
+  it('apiKeyEnv 与 apiTokenEnv 等价：kernel 只配 apiTokenEnv 也能构建', () => {
+    const aliased = JSON.stringify({
+      providers: [{ name: 'k', kind: 'kernel', apiTokenEnv: 'KERNEL_KEY', maxConcurrent: 1 }],
+    });
+    fs.writeFileSync(configPath, aliased, 'utf-8');
+    process.env.REMOTE_BROWSERS_CONFIG = configPath;
+    process.env.KERNEL_KEY = 'fake-kernel-key';
+    const runtime = getRemoteBrowserRuntime();
+    expect(runtime!.providers).toHaveLength(1);
+    expect(runtime!.providers[0].kind).toBe('kernel');
+  });
+
+  it('maxSessionSeconds 不填默认 600，填了原样保留', () => {
+    const config = parseRemoteBrowsersConfigJson(FOUR_KINDS_JSON);
+    expect(config.providers.every((provider) => provider.maxSessionSeconds === 600)).toBe(true);
+    const custom = parseRemoteBrowsersConfigJson(
+      JSON.stringify({
+        providers: [{ name: 'bb', kind: 'browserbase', apiKeyEnv: 'BB_KEY', maxConcurrent: 1, maxSessionSeconds: 900 }],
+      })
+    );
+    expect(custom.providers[0].maxSessionSeconds).toBe(900);
+  });
+
+  it('凭据 env 缺失：该 provider 跳过并 warn（只打环境变量名）；全缺 = 功能关闭', () => {
+    fs.writeFileSync(configPath, FOUR_KINDS_JSON, 'utf-8');
+    process.env.REMOTE_BROWSERS_CONFIG = configPath;
+    process.env.KERNEL_KEY = 'fake-kernel-key';
+
+    const runtime = getRemoteBrowserRuntime();
+    expect(runtime).not.toBeNull();
+    expect(runtime!.providers).toHaveLength(1);
+    expect(runtime!.providers[0].kind).toBe('kernel');
+    const warnText = JSON.stringify(mockLogger.warn.mock.calls);
+    expect(warnText).toContain('BB_KEY');
+    expect(warnText).not.toContain('fake-bb-key');
+
+    // 全缺：没有可用 provider → 关闭
+    resetRemoteBrowserRuntimeForTests();
+    vi.clearAllMocks();
+    delete process.env.KERNEL_KEY;
+    expect(getRemoteBrowserRuntime()).toBeNull();
+    expect(JSON.stringify(mockLogger.warn.mock.calls)).toContain('没有可用的 provider');
+  });
+
+  it('browserless 的 wsBaseUrlEnv 指向的环境变量缺失：跳过（不悄悄回落默认主机）', () => {
+    const onlyBl = JSON.stringify({
+      providers: [{ name: 'bl', kind: 'browserless', apiKeyEnv: 'BL_KEY', maxConcurrent: 1, wsBaseUrlEnv: 'BL_HOST' }],
+    });
+    fs.writeFileSync(configPath, onlyBl, 'utf-8');
+    process.env.REMOTE_BROWSERS_CONFIG = configPath;
+    process.env.BL_KEY = 'fake-bl-key';
+    delete process.env.BL_HOST;
+
+    const runtime = getRemoteBrowserRuntime();
+    expect(runtime).toBeNull();
+    expect(JSON.stringify(mockLogger.warn.mock.calls)).toContain('BL_HOST');
+  });
+});

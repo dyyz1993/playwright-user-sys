@@ -85,6 +85,27 @@ describe('providerRequest', () => {
     ).rejects.toThrow(/超时 20ms/);
   }, 10_000);
 
+  it('超时后 signal 被中止（真 fetch 靠它取消底层请求，不是只不等了）', async () => {
+    let receivedSignal: AbortSignal | undefined;
+    const fetchMock = vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      receivedSignal = init?.signal;
+      // 模拟不理会 signal 的慢响应：Promise.race 先按超时拒绝，但 signal 必须已被 abort
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      return { ok: true, status: 200, json: async () => ({}) } as Response;
+    });
+    await expect(
+      providerRequest(
+        fetchMock as unknown as typeof fetch,
+        NAME,
+        ACTION,
+        'https://api.example.com',
+        {},
+        { timeoutMs: 20 }
+      )
+    ).rejects.toThrow(/超时 20ms/);
+    expect(receivedSignal?.aborted).toBe(true);
+  }, 10_000);
+
   it('非 2xx：抛 RemoteProviderHttpError 带状态码，响应正文不进错误信息', async () => {
     const { fetchMock } = makeProviderFetch(() => ({
       status: 401,

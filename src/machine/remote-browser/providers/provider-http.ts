@@ -98,6 +98,14 @@ export async function providerRequest(
     // 所以超时必须由我们这边主动 reject，不能只靠 signal
     rawResponse = await new Promise<Response>((resolve, reject) => {
       timer = setTimeout(() => {
+        // 先真正取消底层请求再 reject：真 fetch 听 signal，不 abort 的话
+        // 底层请求会一直挂到它自己结束，超时只是「不等了」而不是「取消了」
+        try {
+          controller.abort();
+        } catch (_abortError) {
+          // abort 理论上不抛；兜一层，别让它挡住下面的 reject
+          void _abortError;
+        }
         const timeoutError = new Error(`aborted after ${timeoutMs}ms`);
         timeoutError.name = 'AbortError';
         reject(timeoutError);

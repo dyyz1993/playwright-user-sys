@@ -4,10 +4,10 @@
  * 全部不行抛 NoRemoteCapacityError 并带每个 provider 的拒绝原因。
  */
 import { describe, it, expect, vi } from 'vitest';
-import { selectRemoteProvider, NoRemoteCapacityError } from '../../../machine/remote-browser/selector.js';
-import { CloudflareRemoteBrowserProvider } from '../../../machine/remote-browser/providers/cloudflare.js';
-import { StaticWsRemoteBrowserProvider } from '../../../machine/remote-browser/providers/static-ws.js';
-import type { RemoteBrowserProvider } from '../../../machine/remote-browser/provider.js';
+import { selectRemoteProvider, NoRemoteCapacityError } from '../../../../machine/remote-browser/selector.js';
+import { CloudflareRemoteBrowserProvider } from '../../../../machine/remote-browser/providers/cloudflare.js';
+import { StaticWsRemoteBrowserProvider } from '../../../../machine/remote-browser/providers/static-ws.js';
+import type { RemoteBrowserProvider } from '../../../../machine/remote-browser/provider.js';
 
 const mockLogger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }));
 vi.mock('@shared/utils/logger.js', () => ({ logger: mockLogger }));
@@ -28,7 +28,7 @@ function idleProvider(name: string): StaticWsRemoteBrowserProvider {
 }
 
 /** 预算已用完的 cloudflare provider（dailyBudgetMinutes 走 createSession + closeSession 累计） */
-function budgetExhaustedProvider(name: string, budgetMinutes: number): CloudflareRemoteBrowserProvider {
+async function budgetExhaustedProvider(name: string, budgetMinutes: number): Promise<CloudflareRemoteBrowserProvider> {
   let nowMs = 1_700_000_000_000;
   const provider = new CloudflareRemoteBrowserProvider({
     name,
@@ -36,12 +36,19 @@ function budgetExhaustedProvider(name: string, budgetMinutes: number): Cloudflar
     apiToken: 'token',
     maxConcurrent: 5,
     dailyBudgetMinutes: budgetMinutes,
-    fetchImpl: (async () => ({ ok: true, status: 200, json: async () => ({}) })) as unknown as typeof fetch,
+    // mock 不带 sessionId：providerSessionId 回落到机器端会话 id，正好被 closeSession 用来记账
+    fetchImpl: (async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ webSocketDebuggerUrl: `wss://${name}` }),
+    })) as unknown as typeof fetch,
     now: () => nowMs,
   });
-  void provider.createSession({ sessionId: `${name}-s1` });
+  // 必须 await：cloudflare 的 createSession 要等 fetch 返回才登记 sessionStarts，
+  // 不等的话后面 closeSession 记不到用量、预算永远不会满
+  await provider.createSession({ sessionId: `${name}-s1` });
   nowMs += budgetMinutes * 60_000 + 1; // 让 closeSession 累计出超出预算的分钟数
-  void provider.closeSession(`${name}-s1`);
+  await provider.closeSession(`${name}-s1`);
   expect(provider.canAccept().ok).toBe(false);
   expect(provider.canAccept().reason).toContain('当日预算');
   return provider;
@@ -55,8 +62,8 @@ describe('selectRemoteProvider', () => {
     expect(chosen.name).toBe('idle');
   });
 
-  it('预算用完的 provider 被跳过', () => {
-    const broke = budgetExhaustedProvider('broke', 5);
+  it('预算用完的 provider 被跳过', async () => {
+    const broke = await budgetExhaustedProvider('broke', 5);
     const idle = idleProvider('idle');
     const chosen = selectRemoteProvider([broke, idle]);
     expect(chosen.name).toBe('idle');
@@ -79,9 +86,9 @@ describe('selectRemoteProvider', () => {
     expect(selectRemoteProvider([second, first]).name).toBe('second');
   });
 
-  it('全部不可用：抛 NoRemoteCapacityError，带上每个 provider 的拒绝原因', () => {
+  it('全部不可用：抛 NoRemoteCapacityError，带上每个 provider 的拒绝原因', async () => {
     const full = fullProvider('full', 1);
-    const broke = budgetExhaustedProvider('broke', 2);
+    const broke = await budgetExhaustedProvider('broke', 2);
     let error: unknown;
     try {
       selectRemoteProvider([full, broke]);

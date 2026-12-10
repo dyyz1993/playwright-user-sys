@@ -17,7 +17,7 @@ const mockSessionManager = vi.hoisted(() => ({
   getSession: vi.fn(() => null),
 }));
 
-vi.mock('../../../machine/browser.service.js', () => ({
+vi.mock('../../../../machine/browser.service.js', () => ({
   sessionManager: mockSessionManager,
   browserService: mockSessionManager,
 }));
@@ -28,16 +28,16 @@ vi.mock('http-proxy', () => ({
   createProxyServer: vi.fn(() => mockProxy),
 }));
 
-vi.mock('../../../machine/session_handlers/events.handler.js', () => ({ handleEventsConnection: vi.fn() }));
-vi.mock('../../../machine/session_handlers/stream.handler.js', () => ({ handleStreamConnection: vi.fn() }));
+vi.mock('../../../../machine/session_handlers/events.handler.js', () => ({ handleEventsConnection: vi.fn() }));
+vi.mock('../../../../machine/session_handlers/stream.handler.js', () => ({ handleStreamConnection: vi.fn() }));
 
-vi.mock('../../../machine/config.js', () => ({
+vi.mock('../../../../machine/config.js', () => ({
   CONFIG: { proxyPort: 0 },
   default: { proxyPort: 0 },
 }));
 
 const mockGetRuntime = vi.hoisted(() => ({ fn: vi.fn(() => null) }));
-vi.mock('../../../machine/remote-browser/config.js', () => ({
+vi.mock('../../../../machine/remote-browser/config.js', () => ({
   getRemoteBrowserRuntime: (...args: unknown[]) => mockGetRuntime.fn(...(args as [])),
 }));
 
@@ -73,7 +73,7 @@ function makeSocket() {
 }
 
 async function upgrade(sessionId: string, req?: IncomingMessage) {
-  const { ProxyService } = await import('../../../machine/proxy.service.js');
+  const { ProxyService } = await import('../../../../machine/proxy.service.js');
   const service = new ProxyService({ proxyPort: 0 } as never);
   const socket = makeSocket();
   (service as unknown as { server: EventEmitter }).server.emit(

@@ -7,7 +7,7 @@
  * - 并发上限与当日预算（注入时钟累计运行分钟数）
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { CloudflareRemoteBrowserProvider } from '../../../machine/remote-browser/providers/cloudflare.js';
+import { CloudflareRemoteBrowserProvider } from '../../../../machine/remote-browser/providers/cloudflare.js';
 
 const mockLogger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }));
 vi.mock('@shared/utils/logger.js', () => ({ logger: mockLogger }));
@@ -105,9 +105,11 @@ describe('createSession', () => {
   });
 
   it('并发满：canAccept 拒绝并给出原因', async () => {
+    // 每次创建返回不同的远端 sessionId：mock 固定值会让 Set 去重、活跃计数上不去
+    let created = 0;
     const { fetchMock } = makeFetch(() => ({
       status: 200,
-      body: { sessionId: 'cf-x', webSocketDebuggerUrl: 'wss://browser.dev/x' },
+      body: { sessionId: `cf-${++created}`, webSocketDebuggerUrl: 'wss://browser.dev/x' },
     }));
     const provider = makeProvider(fetchMock, { maxConcurrent: 2 });
     expect(provider.canAccept()).toEqual({ ok: true });
@@ -132,16 +134,20 @@ describe('createSession', () => {
 
 describe('closeSession', () => {
   it('DELETE 到正确端点，活跃计数回落', async () => {
-    const { fetchMock, calls } = makeFetch(() => ({ status: 200, body: {} }));
+    const { fetchMock, calls } = makeFetch(() => ({
+      status: 200,
+      body: { sessionId: 'cf-1', webSocketDebuggerUrl: 'wss://x' },
+    }));
     const provider = makeProvider(fetchMock);
     await provider.createSession({ sessionId: 's1' });
     expect(provider.activeCount()).toBe(1);
 
-    await provider.closeSession('cf-x-1');
+    // 关闭的必须是 createSession 实际登记的那个 providerSessionId
+    await provider.closeSession('cf-1');
 
     const deletes = calls.filter((call) => call.init?.method === 'DELETE');
     expect(deletes).toHaveLength(1);
-    expect(deletes[0].url).toBe(`${BASE}/browser/cf-x-1`);
+    expect(deletes[0].url).toBe(`${BASE}/browser/cf-1`);
     expect(deletes[0].init?.headers).toMatchObject({ Authorization: 'Bearer SECRET-TOKEN' });
     expect(provider.activeCount()).toBe(0);
   });

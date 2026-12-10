@@ -84,11 +84,16 @@ export class CloudflareRemoteBrowserProvider implements RemoteBrowserProvider {
     if (this.active.size >= this.maxConcurrent) {
       return { ok: false, reason: `并发已满 (${this.active.size}/${this.maxConcurrent})` };
     }
-    if (this.dailyBudgetMinutes !== undefined && this.usedMinutesToday >= this.dailyBudgetMinutes) {
-      return {
-        ok: false,
-        reason: `当日预算已用完 (${this.usedMinutesToday}/${this.dailyBudgetMinutes} 分钟)`,
-      };
+    if (this.dailyBudgetMinutes !== undefined) {
+      // 查询口径也要过日切：跨天后的第一笔判断必须看到「用量已清零」，
+      // 否则要等下一次 closeSession 才复位，期间会误拒
+      this.rollUsageDayIfNeeded();
+      if (this.usedMinutesToday >= this.dailyBudgetMinutes) {
+        return {
+          ok: false,
+          reason: `当日预算已用完 (${this.usedMinutesToday}/${this.dailyBudgetMinutes} 分钟)`,
+        };
+      }
     }
     return { ok: true };
   }
@@ -176,12 +181,17 @@ export class CloudflareRemoteBrowserProvider implements RemoteBrowserProvider {
     this.sessionStarts.delete(providerSessionId);
     this.active.delete(providerSessionId);
     if (startedAt === undefined) return;
+    this.rollUsageDayIfNeeded();
+    const elapsedMinutes = Math.max(0, (this.now() - startedAt) / 60_000);
+    this.usedMinutesToday += Math.round(elapsedMinutes * 10) / 10;
+  }
+
+  /** UTC 日切：跨天后把当日用量清零（canAccept 与关闭记账共用同一道） */
+  private rollUsageDayIfNeeded(): void {
     const today = utcDay(this.now());
     if (today !== this.usageDay) {
       this.usageDay = today;
       this.usedMinutesToday = 0;
     }
-    const elapsedMinutes = Math.max(0, (this.now() - startedAt) / 60_000);
-    this.usedMinutesToday += Math.round(elapsedMinutes * 10) / 10;
   }
 }

@@ -22,7 +22,7 @@ const mockConfig = vi.hoisted(() => ({
     tempDir: '/tmp/pus-remote-launch-test/data/temp',
   },
 }));
-vi.mock('../../../machine/config.js', () => ({
+vi.mock('../../../../machine/config.js', () => ({
   CONFIG: mockConfig.CONFIG,
   machineEnv: {},
   default: mockConfig.CONFIG,
@@ -42,7 +42,7 @@ vi.mock('proxy-chain', () => ({
   },
 }));
 
-vi.mock('../../../machine/browser-utils.js', () => ({
+vi.mock('../../../../machine/browser-utils.js', () => ({
   calculateUserDataDir: vi.fn(() => '/tmp/pus-remote-launch-test/user-data'),
   ensureUserDataDir: vi.fn(),
   getUserDataRoot: vi.fn(() => '/tmp/pus-remote-launch-test/user-data'),
@@ -52,49 +52,49 @@ vi.mock('../../../machine/browser-utils.js', () => ({
   applyFingerprintToPage: vi.fn(async () => {}),
 }));
 
-vi.mock('../../../machine/browser-target-handlers.js', () => ({
+vi.mock('../../../../machine/browser-target-handlers.js', () => ({
   handleTargetChangeHandler: vi.fn(() => vi.fn()),
   createDisconnectHandler: vi.fn(() => vi.fn()),
   createTargetHandler: vi.fn(() => vi.fn()),
   attachPageInitHandlers: vi.fn(async () => {}),
 }));
 
-vi.mock('../../../machine/session_handlers/puppeteer-config.js', () => ({
+vi.mock('../../../../machine/session_handlers/puppeteer-config.js', () => ({
   convertPuppeteerOptions: vi.fn(async () => ({})),
 }));
 
-vi.mock('../../../machine/session_handlers/page-inject.js', () => ({
+vi.mock('../../../../machine/session_handlers/page-inject.js', () => ({
   injectFocusinScript: vi.fn(async () => {}),
   injectMouseTrackingScript: vi.fn(async () => {}),
   exposeFocusBridge: vi.fn(),
 }));
 
-vi.mock('../../../machine/session_handlers/events-dialog.js', () => ({
+vi.mock('../../../../machine/session_handlers/events-dialog.js', () => ({
   observeRemoteDialog: vi.fn(),
 }));
 
-vi.mock('../../../machine/session_handlers/events-form.js', () => ({
+vi.mock('../../../../machine/session_handlers/events-form.js', () => ({
   observeRemoteFileChooser: vi.fn(async () => {}),
 }));
 
-vi.mock('../../../machine/session_handlers/events-downloads.js', () => ({
+vi.mock('../../../../machine/session_handlers/events-downloads.js', () => ({
   setupSessionDownloads: vi.fn(async () => {}),
   removeSessionDownloads: vi.fn(),
 }));
 
-vi.mock('../../../machine/browser-pid-registry.js', () => ({
+vi.mock('../../../../machine/browser-pid-registry.js', () => ({
   recordBrowserPid: vi.fn(() => true),
   removeBrowserPid: vi.fn(),
   cleanupOrphanBrowsers: vi.fn(async () => {}),
 }));
 
-vi.mock('../../../machine/services/file.service.js', () => ({
+vi.mock('../../../../machine/services/file.service.js', () => ({
   fileService: { cleanupSessionFiles: vi.fn(async () => {}) },
 }));
 
 /** closeRemoteSessionResources 靠它找 provider：测试里指向 fakeRuntime.providers */
 const mockGetRuntime = vi.hoisted(() => ({ fn: vi.fn() }));
-vi.mock('../../../machine/remote-browser/config.js', () => ({
+vi.mock('../../../../machine/remote-browser/config.js', () => ({
   getRemoteBrowserRuntime: (...args: unknown[]) => mockGetRuntime.fn(...(args as [])),
 }));
 
@@ -102,19 +102,19 @@ vi.mock('@shared/utils/logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-import { launchBrowser, closeBrowser } from '../../../machine/browser-lifecycle.js';
-import type { LifecycleState } from '../../../machine/browser-lifecycle.js';
-import type { RemoteBrowserRuntime } from '../../../machine/remote-browser/config.js';
-import type { RemoteBrowserProvider } from '../../../machine/remote-browser/provider.js';
-import { StaticWsRemoteBrowserProvider } from '../../../machine/remote-browser/providers/static-ws.js';
-import { CloudflareRemoteBrowserProvider } from '../../../machine/remote-browser/providers/cloudflare.js';
+import { launchBrowser, closeBrowser } from '../../../../machine/browser-lifecycle.js';
+import type { LifecycleState } from '../../../../machine/browser-lifecycle.js';
+import type { RemoteBrowserRuntime } from '../../../../machine/remote-browser/config.js';
+import type { RemoteBrowserProvider } from '../../../../machine/remote-browser/provider.js';
+import { StaticWsRemoteBrowserProvider } from '../../../../machine/remote-browser/providers/static-ws.js';
+import { CloudflareRemoteBrowserProvider } from '../../../../machine/remote-browser/providers/cloudflare.js';
 import {
   startRemoteKeepalive,
   stopAllRemoteKeepalives,
   isRemoteKeepaliveActive,
-} from '../../../machine/remote-browser/keepalive.js';
-import { recordBrowserPid } from '../../../machine/browser-pid-registry.js';
-import { setupSessionDownloads } from '../../../machine/session_handlers/events-downloads.js';
+} from '../../../../machine/remote-browser/keepalive.js';
+import { recordBrowserPid } from '../../../../machine/browser-pid-registry.js';
+import { setupSessionDownloads } from '../../../../machine/session_handlers/events-downloads.js';
 
 const SESSION_ID = '6f1c1a2e-3b4d-4c5e-8f90-a1b2c3d4e5f6';
 const UPSTREAM_WS = 'ws://127.0.0.1:9222/devtools/browser/mock-1';
@@ -342,6 +342,9 @@ describe('launchBrowser 远程失败路径（兜底关远端，防孤儿计费�
     const closeSessionSpy = vi.spyOn(staticProvider, 'closeSession');
 
     const promise = launchBrowser(state, SESSION_ID, {});
+    // 先挂上处理器再推进 fake 时钟：否则超时拒绝落在 advanceTimersByTimeAsync 的
+    // 微任务清扫里，会被当成 unhandled rejection 记一条全局错误
+    void promise.catch(() => {});
     await vi.advanceTimersByTimeAsync(120_001);
     await expect(promise).rejects.toThrow(/远程浏览器连接超时/);
     expect(closeSessionSpy).toHaveBeenCalledWith(SESSION_ID);

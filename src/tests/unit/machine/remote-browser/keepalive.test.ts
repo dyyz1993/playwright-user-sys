@@ -9,7 +9,7 @@ import {
   stopAllRemoteKeepalives,
   isRemoteKeepaliveActive,
   DEFAULT_REMOTE_KEEPALIVE_PING_MS,
-} from '../../../machine/remote-browser/keepalive.js';
+} from '../../../../machine/remote-browser/keepalive.js';
 
 const mockLogger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }));
 vi.mock('@shared/utils/logger.js', () => ({ logger: mockLogger }));

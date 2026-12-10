@@ -15,7 +15,7 @@ import {
   parseRemoteBrowsersConfigJson,
   getRemoteBrowserRuntime,
   resetRemoteBrowserRuntimeForTests,
-} from '../../../machine/remote-browser/config.js';
+} from '../../../../machine/remote-browser/config.js';
 
 const GOOD_JSON = JSON.stringify({
   providers: [

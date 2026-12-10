@@ -4,7 +4,8 @@ import os from 'os';
 import path from 'path';
 
 vi.mock('../../../../machine/browser.service.js', () => ({
-  browserService: {},
+  // 文件操作守卫经 getSession 判断会话是否远程；undefined = 非远程，走原路径
+  browserService: { getSession: () => undefined },
 }));
 
 vi.mock('../../../../machine/session_handlers/events-helpers.js', () => ({

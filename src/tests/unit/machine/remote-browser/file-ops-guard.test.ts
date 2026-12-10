@@ -13,7 +13,7 @@ const mockSessionManager = vi.hoisted(() => ({
   getSession: vi.fn(() => undefined),
 }));
 
-vi.mock('../../../machine/browser.service.js', () => ({
+vi.mock('../../../../machine/browser.service.js', () => ({
   browserService: mockSessionManager,
   sessionManager: mockSessionManager,
 }));
@@ -23,20 +23,20 @@ const mockConfig = vi.hoisted(() => ({
   tempDir: '/tmp/pus-remote-file-guard-default',
   dataDir: '/tmp/pus-remote-file-guard-default',
 }));
-vi.mock('../../../machine/config.js', () => ({
+vi.mock('../../../../machine/config.js', () => ({
   CONFIG: mockConfig,
   default: mockConfig,
 }));
 
 const mockSendResponse = vi.hoisted(() => vi.fn());
 const mockSendNotification = vi.hoisted(() => vi.fn());
-vi.mock('../../../machine/session_handlers/events-helpers.js', () => ({
+vi.mock('../../../../machine/session_handlers/events-helpers.js', () => ({
   sendResponse: mockSendResponse,
   sendNotification: mockSendNotification,
 }));
 
 const mockInjectService = vi.hoisted(() => ({ injectFile: vi.fn(async () => ({ success: true })) }));
-vi.mock('../../../machine/services/browser-inject.service.js', () => ({
+vi.mock('../../../../machine/services/browser-inject.service.js', () => ({
   browserInjectService: mockInjectService,
 }));
 
@@ -59,10 +59,10 @@ afterEach(() => {
 });
 
 async function importModules() {
-  const form = await import('../../../machine/session_handlers/events-form.js');
-  const fileOps = await import('../../../machine/session_handlers/events-file-ops.js');
-  const downloads = await import('../../../machine/session_handlers/events-downloads.js');
-  const { REMOTE_FILE_UNSUPPORTED_MESSAGE } = await import('../../../machine/session_handlers/remote-file-guard.js');
+  const form = await import('../../../../machine/session_handlers/events-form.js');
+  const fileOps = await import('../../../../machine/session_handlers/events-file-ops.js');
+  const downloads = await import('../../../../machine/session_handlers/events-downloads.js');
+  const { REMOTE_FILE_UNSUPPORTED_MESSAGE } = await import('../../../../machine/session_handlers/remote-file-guard.js');
   return { form, fileOps, downloads, REMOTE_FILE_UNSUPPORTED_MESSAGE };
 }
 
@@ -148,7 +148,8 @@ describe('remote 会话：文件操作入口全部回结构化错误', () => {
     const ws = makeWs();
     await fileOps.handleInjectFile(ws as never, 's1', 'file-1', 'input[type="file"]', {} as never);
 
-    expect(mockSendNotification).toHaveBeenCalledWith('injectResult', {
+    // sendNotification 的第一个参数是 ws，toHaveBeenCalledWith 必须带上全参
+    expect(mockSendNotification).toHaveBeenCalledWith(ws, 'injectResult', {
       success: false,
       error: REMOTE_FILE_UNSUPPORTED_MESSAGE,
     });

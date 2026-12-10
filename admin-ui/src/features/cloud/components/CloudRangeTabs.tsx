@@ -29,7 +29,13 @@ export function CloudRangeTabs({ value, from, to, onChange }: CloudRangeTabsProp
         }}
       >
         {CLOUD_RANGE_VALUES.map((range) => (
-          <ToggleGroupItem key={range} value={range} aria-label={CLOUD_RANGE_LABEL[range]} className="h-8 px-3 text-sm">
+          <ToggleGroupItem
+            key={range}
+            value={range}
+            aria-label={CLOUD_RANGE_LABEL[range]}
+            data-testid={`cloud-range-${range}`}
+            className="h-8 px-3 text-sm"
+          >
             {CLOUD_RANGE_LABEL[range]}
           </ToggleGroupItem>
         ))}

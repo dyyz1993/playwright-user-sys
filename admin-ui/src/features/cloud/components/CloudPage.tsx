@@ -41,20 +41,18 @@ export default function CloudPage() {
   // useListState 在 zod 3.25.x 下推断偏宽，局部 parse 收窄类型
   const params = cloudPageParamsSchema.parse(rawParams);
 
-  const overview = useCloudOverview({
-    from: params.range === 'custom' ? params.from : undefined,
-    to: params.range === 'custom' ? params.to : undefined,
-  });
-  const pricing = useCloudPricing();
-  const reconciliation = useCloudReconciliation();
-  const usage = useCloudUsageList(params);
-
   const [editingKind, setEditingKind] = useState<string | null>(null);
   const [reconDialog, setReconDialog] = useState<{ open: boolean; initialKind?: string }>({ open: false });
 
+  // 各预设（含自定义）都换算成接口口径的 UTC 日窗口；自定义日期不齐时回落近 7 天
   const rangeValue = resolveCloudRange(params.range, { from: params.from ?? '', to: params.to ?? '' }, new Date());
   const rangeLabel =
     params.range === 'custom' ? `${rangeValue.from} ~ ${rangeValue.to}` : CLOUD_RANGE_LABEL[params.range];
+
+  const overview = useCloudOverview(rangeValue);
+  const pricing = useCloudPricing();
+  const reconciliation = useCloudReconciliation();
+  const usage = useCloudUsageList(params, rangeValue);
 
   const overviewData = overview.data;
   const pricingItems = useMemo(() => pricing.data?.items ?? [], [pricing.data]);

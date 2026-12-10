@@ -5,7 +5,11 @@ import { CLOUD_END_REASON_VALUES, CLOUD_PLACEMENT_VALUES, CLOUD_RANGE_VALUES } f
 const dateString = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式应为 YYYY-MM-DD')
-  .refine((value) => !Number.isNaN(Date.parse(`${value}T00:00:00.000Z`)), '日期不存在');
+  .refine((value) => {
+    // 日历上真实存在的日期（2026-02-30 不会报错只会顺延，所以要回比对）
+    const time = Date.parse(`${value}T00:00:00.000Z`);
+    return !Number.isNaN(time) && new Date(time).toISOString().startsWith(value);
+  }, '日期不存在');
 
 /** 整页 URL 参数：时间范围 + 流水筛选 + 分页 + 打开的流水抽屉（usage=<流水 id>） */
 export const cloudPageParamsSchema = z.object({

@@ -3,7 +3,7 @@ import { client } from '@/api/client';
 import { toApiError } from '@/api/errors';
 import type { paths } from '@/api/schema';
 import type { CloudPageParams } from './schemas';
-import type { CloudPricingUpdateBody, CloudReconciliationUpsertBody, CloudUsageQuery } from './types';
+import type { CloudPricingUpdateBody, CloudRangeValue, CloudReconciliationUpsertBody, CloudUsageQuery } from './types';
 
 type CloudOverviewResponse = paths['/api/admin/cloud/overview']['get']['responses'][200]['content']['application/json'];
 type CloudUsageListResponse = paths['/api/admin/cloud/usage']['get']['responses'][200]['content']['application/json'];
@@ -29,11 +29,11 @@ export function useCloudOverview(params: OverviewQuery) {
   });
 }
 
-/** URL 参数 → 流水接口参数；「全部」的筛选不携带 */
-export function toCloudUsageQuery(params: CloudPageParams): CloudUsageQuery {
+/** URL 参数 → 流水接口参数；时间窗口由页面用 resolveCloudRange 算好传入，「全部」的筛选不携带 */
+export function toCloudUsageQuery(params: CloudPageParams, range: CloudRangeValue): CloudUsageQuery {
   return {
-    from: params.range === 'custom' ? params.from : undefined,
-    to: params.range === 'custom' ? params.to : undefined,
+    from: range.from,
+    to: range.to,
     userId: params.userId,
     machineId: undefined,
     provider: undefined,
@@ -44,9 +44,9 @@ export function toCloudUsageQuery(params: CloudPageParams): CloudUsageQuery {
   };
 }
 
-export function useCloudUsageList(params: CloudPageParams) {
+export function useCloudUsageList(params: CloudPageParams, range: CloudRangeValue) {
   const { placement } = params;
-  const query = toCloudUsageQuery(params);
+  const query = toCloudUsageQuery(params, range);
   return useQuery({
     queryKey: ['cloud', 'usage', placement ? { ...query, placement } : query],
     queryFn: async ({ signal }): Promise<CloudUsageListResponse['data']> => {

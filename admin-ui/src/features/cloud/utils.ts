@@ -25,17 +25,14 @@ const CURRENCY_SYMBOL: Record<string, string> = {
   JPY: '¥',
 };
 
-/** 金额用几位小数：≥0.01 用 2 位；更小的值云端单次费用常见，用 4 位；再小用 6 位兜底 */
-function moneyFractionDigits(value: number): number {
-  const abs = Math.abs(value);
-  if (abs >= 0.01) return 2;
-  if (abs >= 0.0001) return 4;
-  return 6;
-}
-
+/** 金额位数：≥1 用 2 位；<1 的值（云端单次费用的常态）最多 4 位再去尾零；更小用 6 位兜底 */
 function formatMoneyNumber(value: number): string {
-  const digits = moneyFractionDigits(value);
-  return new Intl.NumberFormat('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
+  const abs = Math.abs(value);
+  const digits = abs >= 1 ? 2 : abs >= 0.01 ? 4 : 6;
+  const [intPart, decPart = ''] = abs.toFixed(digits).split('.');
+  const trimmed = decPart.length > 2 ? decPart.replace(/0+$/, '') : decPart;
+  const dec = trimmed.length >= 2 ? trimmed : trimmed.padEnd(2, '0');
+  return `${new Intl.NumberFormat('zh-CN').format(Number(intPart))}.${dec}`;
 }
 
 /**
@@ -228,7 +225,7 @@ export function buildProviderRows(pricing: CloudPricingItem[], stats: CloudProvi
     stat: statOf.get(item.providerKind) ?? null,
   }));
   for (const stat of stats) {
-    if (statOf.has(stat.providerKind)) continue;
+    if (rows.some((row) => row.providerKind === stat.providerKind)) continue;
     rows.push({ providerKind: stat.providerKind, displayName: stat.providerKind, pricing: null, stat });
   }
   return rows;
@@ -250,9 +247,11 @@ export function buildQuotaView(
   dailyBudgetSeconds: number | null
 ): QuotaView {
   const used = Math.max(0, Math.floor(usedSeconds));
-  const limit = freeDailySeconds ?? dailyBudgetSeconds;
+  // 免费额度没配或配了 0 都算「没有」→ 回落到每日预算；预算 0 = 明确的「没有额度」
+  const freeQuota = freeDailySeconds !== null && freeDailySeconds > 0 ? freeDailySeconds : null;
+  const limit = freeQuota ?? dailyBudgetSeconds;
   if (limit === null) return { kind: 'unlimited', text: '不限' };
-  if (limit === 0) return { kind: 'none', text: `已用 ${used} 秒 · 未配置每日额度` };
+  if (limit === 0) return { kind: 'none', text: `今日已用 ${used} 秒 · 每日额度 0` };
   const percent = Math.round((used / limit) * 100);
   if (percent > 100) return { kind: 'over', percent: 100, text: `已用 ${used} / ${limit} 秒（超额）` };
   return { kind: 'ok', percent, text: `已用 ${used} / ${limit} 秒` };

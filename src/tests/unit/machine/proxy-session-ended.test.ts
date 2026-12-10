@@ -118,9 +118,7 @@ beforeEach(async () => {
   // 重装 Map 兜底的取值实现：清掉上一个用例遗留的 mockReturnValue 覆盖，会话表从空开始
   // （SE-02/SE-03 仍可用 mockReturnValue 覆盖；SE-08 走 setSession 种会话）
   mockSessionManager.sessions.clear();
-  mockSessionManager.getPort.mockImplementation(
-    (id: string) => mockSessionManager.sessions.get(id)?.port ?? null
-  );
+  mockSessionManager.getPort.mockImplementation((id: string) => mockSessionManager.sessions.get(id)?.port ?? null);
   mockSessionManager.getPath.mockImplementation((id: string) => {
     const session = mockSessionManager.sessions.get(id);
     return session ? (session.path ?? null) : null;

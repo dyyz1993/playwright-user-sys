@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { ScreenshotWaiterService, SCREENSHOT_WAIT_TIMEOUT_MS } from '../../../services/screenshot-waiter.service.js';
+import {
+  ScreenshotWaiterService,
+  SCREENSHOT_WAIT_TIMEOUT_MS,
+  REMOTE_SCREENSHOT_WAIT_TIMEOUT_MS,
+  resolveScreenshotWaitTimeoutMs,
+} from '../../../services/screenshot-waiter.service.js';
 
 describe('ScreenshotWaiterService', () => {
   afterEach(() => {
@@ -111,5 +116,53 @@ describe('ScreenshotWaiterService', () => {
     const waiters = new ScreenshotWaiterService();
     expect(() => waiters.wake('no-such-session')).not.toThrow();
     expect(waiters.pendingCount()).toBe(0);
+  });
+});
+
+describe('resolveScreenshotWaitTimeoutMs —— 本地 / 云端两档等待上限（PR-4）', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('没设环境变量：本地默认 8000、云端默认 20000', () => {
+    vi.stubEnv('SCREENSHOT_WAIT_TIMEOUT_MS', '');
+    vi.stubEnv('REMOTE_SCREENSHOT_WAIT_TIMEOUT_MS', '');
+    expect(SCREENSHOT_WAIT_TIMEOUT_MS).toBe(8000);
+    expect(REMOTE_SCREENSHOT_WAIT_TIMEOUT_MS).toBe(20000);
+    expect(resolveScreenshotWaitTimeoutMs(false)).toBe(8000);
+    expect(resolveScreenshotWaitTimeoutMs(true)).toBe(20000);
+  });
+
+  it('环境变量的合法值生效（调用时读取，不是模块加载时定死）', () => {
+    vi.stubEnv('SCREENSHOT_WAIT_TIMEOUT_MS', '3000');
+    vi.stubEnv('REMOTE_SCREENSHOT_WAIT_TIMEOUT_MS', '30000');
+    expect(resolveScreenshotWaitTimeoutMs(false)).toBe(3000);
+    expect(resolveScreenshotWaitTimeoutMs(true)).toBe(30000);
+
+    // 夹在 1000~60000：边界值原样生效
+    vi.stubEnv('SCREENSHOT_WAIT_TIMEOUT_MS', '1000');
+    vi.stubEnv('REMOTE_SCREENSHOT_WAIT_TIMEOUT_MS', '60000');
+    expect(resolveScreenshotWaitTimeoutMs(false)).toBe(1000);
+    expect(resolveScreenshotWaitTimeoutMs(true)).toBe(60000);
+  });
+
+  it('本地会话的非法值回落本地上限默认值：越界 / 非整数 / 非数字 / 空串', () => {
+    for (const invalid of ['500', '70000', 'abc', '2500.5', '']) {
+      vi.stubEnv('SCREENSHOT_WAIT_TIMEOUT_MS', invalid);
+      expect(resolveScreenshotWaitTimeoutMs(false)).toBe(8000);
+    }
+  });
+
+  it('云端会话的非法值回落云端上限默认值：越界 / 非整数 / 非数字 / 空串', () => {
+    for (const invalid of ['999', '60001', 'abc', '20000.5', '']) {
+      vi.stubEnv('REMOTE_SCREENSHOT_WAIT_TIMEOUT_MS', invalid);
+      expect(resolveScreenshotWaitTimeoutMs(true)).toBe(20000);
+    }
+  });
+
+  it('两个变量互不影响：只设云端变量时本地仍走自己的那一档', () => {
+    vi.stubEnv('REMOTE_SCREENSHOT_WAIT_TIMEOUT_MS', '30000');
+    expect(resolveScreenshotWaitTimeoutMs(false)).toBe(8000);
+    expect(resolveScreenshotWaitTimeoutMs(true)).toBe(30000);
   });
 });

@@ -11,20 +11,26 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { EventEmitter } from 'events';
 import { SessionStatus } from '../../../shared/types/index.js';
-import { screenshotWaiters, SCREENSHOT_WAIT_TIMEOUT_MS } from '../../../services/screenshot-waiter.service.js';
+import {
+  screenshotWaiters,
+  SCREENSHOT_WAIT_TIMEOUT_MS,
+  REMOTE_SCREENSHOT_WAIT_TIMEOUT_MS,
+} from '../../../services/screenshot-waiter.service.js';
 
 const OLD_URL = '/screenshots/start-blank.jpeg';
 const NEW_URL = '/screenshots/fresh-page.jpeg';
 const SESSION_ID = '6f1c1a2e-3b4d-4c5e-8f90-a1b2c3d4e5f6';
 const MACHINE_ID = 'test-machine';
 
-function makeSession(screenshotUrl: string | null) {
+function makeSession(screenshotUrl: string | null, remoteProvider: string | null = null) {
   return {
     id: SESSION_ID,
     user_id: 1,
     status: SessionStatus.CONNECTED,
     machine_id: MACHINE_ID,
     screenshot_url: screenshotUrl,
+    // remote_provider 非空 = 云端会话（本地会话落库是 null）
+    remote_provider: remoteProvider,
   };
 }
 
@@ -122,6 +128,7 @@ describe('getSessionScreenshot —— 等机器回报新截图再返回', () => 
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
     // 等待者是模块级单例：任何用例漏清理都会串到后面的用例，这里兜底清空再断言
     expect(screenshotWaiters.pendingCount()).toBe(0);
   });
@@ -144,6 +151,73 @@ describe('getSessionScreenshot —— 等机器回报新截图再返回', () => 
   });
 
   it('一直没等到：到上限（8000ms）才返回现有的图', async () => {
+    vi.useFakeTimers();
+    vi.mocked(SessionModel.findById)
+      .mockResolvedValueOnce(makeSession(OLD_URL))
+      .mockResolvedValueOnce(makeSession(OLD_URL));
+
+    let settled = false;
+    const pending = getSessionScreenshot(makeRequest(), makeReply()).then(() => {
+      settled = true;
+    });
+
+    await vi.advanceTimersByTimeAsync(SCREENSHOT_WAIT_TIMEOUT_MS - 1);
+    expect(settled).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1);
+    await pending;
+
+    expect(sendSuccess).toHaveBeenCalledWith(expect.anything(), { screenshot_url: OLD_URL });
+    expect(screenshotWaiters.pendingCount()).toBe(0);
+  });
+
+  it('云端会话（remote_provider 非空）：等满云端上限（默认 20000ms）才返回现有的图', async () => {
+    vi.useFakeTimers();
+    vi.mocked(SessionModel.findById)
+      .mockResolvedValueOnce(makeSession(OLD_URL, 'cf-free'))
+      .mockResolvedValueOnce(makeSession(OLD_URL, 'cf-free'));
+
+    let settled = false;
+    const pending = getSessionScreenshot(makeRequest(), makeReply()).then(() => {
+      settled = true;
+    });
+
+    // 先推到本地上限（8s）：云端会话不能在这里返回
+    await vi.advanceTimersByTimeAsync(SCREENSHOT_WAIT_TIMEOUT_MS);
+    expect(settled).toBe(false);
+
+    // 再推到云端上限（20s）才超时返回
+    await vi.advanceTimersByTimeAsync(REMOTE_SCREENSHOT_WAIT_TIMEOUT_MS - SCREENSHOT_WAIT_TIMEOUT_MS);
+    await pending;
+
+    expect(sendSuccess).toHaveBeenCalledWith(expect.anything(), { screenshot_url: OLD_URL });
+    expect(screenshotWaiters.pendingCount()).toBe(0);
+  });
+
+  it('云端会话：REMOTE_SCREENSHOT_WAIT_TIMEOUT_MS 合法值生效（调用时读，可调小）', async () => {
+    vi.stubEnv('REMOTE_SCREENSHOT_WAIT_TIMEOUT_MS', '2000');
+    vi.useFakeTimers();
+    vi.mocked(SessionModel.findById)
+      .mockResolvedValueOnce(makeSession(OLD_URL, 'cf-free'))
+      .mockResolvedValueOnce(makeSession(OLD_URL, 'cf-free'));
+
+    let settled = false;
+    const pending = getSessionScreenshot(makeRequest(), makeReply()).then(() => {
+      settled = true;
+    });
+
+    // 环境变量把云端上限调小到 2000：到点就该返回（旧实现写死 8000，在这里还没返回 = 红灯）
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(settled).toBe(true);
+
+    await pending;
+
+    expect(sendSuccess).toHaveBeenCalledWith(expect.anything(), { screenshot_url: OLD_URL });
+    expect(screenshotWaiters.pendingCount()).toBe(0);
+  });
+
+  it('本地会话（remote_provider 为空）不受云端变量影响：仍等满本地上限 8000ms', async () => {
+    vi.stubEnv('REMOTE_SCREENSHOT_WAIT_TIMEOUT_MS', '2000');
     vi.useFakeTimers();
     vi.mocked(SessionModel.findById)
       .mockResolvedValueOnce(makeSession(OLD_URL))

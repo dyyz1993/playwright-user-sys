@@ -374,7 +374,18 @@ describe('AdminTestService.seed 云端数据（PR-2c 端到端用）', () => {
 
     expect(result.cloudUsage).toHaveLength(2);
     const rows = await db('remote_browser_usage').whereIn('id', result.cloudUsage);
-    const bySession = new Map(rows.map((row: { session_id: string; scheduling_tier: string; placement: string; end_reason: string | null; segment_started_at: Date; started_at: Date }) => [row.session_id, row]));
+    const bySession = new Map(
+      rows.map(
+        (row: {
+          session_id: string;
+          scheduling_tier: string;
+          placement: string;
+          end_reason: string | null;
+          segment_started_at: Date;
+          started_at: Date;
+        }) => [row.session_id, row]
+      )
+    );
     expect(rows).toHaveLength(2);
     for (const row of rows) {
       expect(bySession.get(row.session_id)).toBeTruthy();

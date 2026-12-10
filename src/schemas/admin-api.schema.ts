@@ -409,7 +409,16 @@ export const seedCloudUsageRowSchema = z.object({
   ended_at: z.string().datetime().nullable().optional(),
   duration_seconds: z.number().int().min(0).default(0),
   end_reason: z
-    .enum(['released', 'disconnected', 'idle_timeout', 'activity_timeout', 'remote_disconnected', 'machine_offline', 'expired', 'swept'])
+    .enum([
+      'released',
+      'disconnected',
+      'idle_timeout',
+      'activity_timeout',
+      'remote_disconnected',
+      'machine_offline',
+      'expired',
+      'swept',
+    ])
     .nullable()
     .optional(),
   pricing_id: z.number().int().nullable().optional(),

@@ -83,7 +83,7 @@ export function CloudReconciliationDialog({ pricing, initialKind, onClose }: Clo
                   <FormLabel>厂商</FormLabel>
                   <Select value={field.value || undefined} onValueChange={field.onChange}>
                     <FormControl>
-                      <SelectTrigger aria-label="厂商">
+                      <SelectTrigger>
                         <SelectValue placeholder="选择厂商" />
                       </SelectTrigger>
                     </FormControl>

@@ -6,6 +6,7 @@ import { db, initDatabase } from '../../../config/database.js';
 import { clearAllTables } from '../../helpers/database.js';
 import { seedBodySchema } from '../../../schemas/admin-api.schema.js';
 import * as AdminTestService from '../../../services/admin-test.service.js';
+import { PRICING_SEEDS } from '../../../models/remote/remote-pricing.model.js';
 
 /**
  * B-08a 造数接口：服务层造数与清理（真实 SQLite，建表走 unit.globalSetup 的 applySchema）
@@ -454,16 +455,47 @@ describe('AdminTestService.seed 云端数据（PR-2c 端到端用）', () => {
     await db('remote_usage_reconciliation').where({ id: otherRow.cloudReconciliation[0] }).del();
   });
 
-  it('cloudPricingReset：价目重置为默认种子（cloudflare / hyperbrowser）', async () => {
+  it('cloudPricingReset：价目重置为模型种子（逐字段与 remote-pricing.model.ts 的 PRICING_SEEDS 一致）', async () => {
+    // 先造一个「管理员改过」的价目，重置后必须回到种子值
+    await db('remote_provider_pricing').insert({
+      provider_kind: 'cloudflare',
+      display_name: '被管理员改过的名字',
+      currency: 'USD',
+      price_per_hour: 0.99,
+      billing_increment_seconds: 60,
+      free_daily_seconds: null,
+      free_monthly_seconds: null,
+      quota_reset_hour_utc: 12,
+      daily_budget_seconds: 9999,
+      source_url: null,
+      notes: null,
+      updated_by: null,
+      created_at: new Date(),
+      updated_at: new Date(),
+    });
+
     await AdminTestService.seed({ ...seedBodySchema.parse({}), cloudPricingReset: true }, 1);
-    const kinds = (await db('remote_provider_pricing').orderBy('provider_kind')).map(
-      (row: { provider_kind: string; price_per_hour: string | number }) => ({
-        kind: row.provider_kind,
-        price: Number(row.price_per_hour),
-      })
+
+    const kinds = await db('remote_provider_pricing').orderBy('provider_kind');
+    expect(kinds.map((row: { provider_kind: string }) => row.provider_kind).sort()).toEqual(
+      [...PRICING_SEEDS.map((seed) => seed.kind)].sort()
     );
-    expect(kinds).toContainEqual({ kind: 'cloudflare', price: 0.09 });
-    expect(kinds).toContainEqual({ kind: 'hyperbrowser', price: 0.1 });
+    for (const seed of PRICING_SEEDS) {
+      const row = (await db('remote_provider_pricing').where({ provider_kind: seed.kind }).first()) as Record<
+        string,
+        string | number | null
+      >;
+      expect(row).toBeTruthy();
+      expect(row.display_name).toBe(seed.displayName);
+      expect(Number(row.price_per_hour)).toBe(seed.pricePerHour);
+      expect(row.billing_increment_seconds).toBe(seed.increment);
+      expect(row.free_daily_seconds).toBe(seed.freeDaily);
+      expect(row.free_monthly_seconds).toBe(seed.freeMonthly);
+      expect(row.quota_reset_hour_utc).toBe(seed.resetHour);
+      expect(row.daily_budget_seconds).toBe(seed.budget);
+      expect(row.source_url).toBe(seed.sourceUrl);
+      expect(row.notes).toBe(seed.notes);
+    }
   });
 });
 

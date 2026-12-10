@@ -29,32 +29,32 @@ export function CloudAccountsCard({ accounts, currency, activeUserId, onAccountC
           {items.map((item) => {
             const active = activeUserId === item.userId;
             return (
-              <li key={item.userId} data-testid="cloud-account-row" data-user-id={item.userId}>
+              <li
+                key={item.userId}
+                data-testid="cloud-account-row"
+                data-user-id={item.userId}
+                className="flex items-center gap-2 px-3"
+              >
+                {/* 筛选按钮和跳用户详情的链接是兄弟节点：交互控件不能嵌套（axe nested-interactive） */}
                 <button
                   type="button"
                   aria-pressed={active}
-                  className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-sm hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="flex min-w-0 flex-1 items-center gap-2 py-2 text-left text-sm hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   onClick={() => onAccountClick(item.userId)}
                 >
                   <UserAvatar username={item.username ?? `#${item.userId}`} size="sm" />
-                  <span className="min-w-0 flex-1 truncate">
-                    {item.username ?? `用户 ${item.userId}`}
-                    <span className="ml-1 text-xs text-muted-foreground">
-                      <Link
-                        to={`/users?user=${item.userId}`}
-                        tabIndex={-1}
-                        className="text-info-text hover:underline"
-                        aria-label={`打开用户 ${item.username ?? item.userId} 的详情`}
-                      >
-                        ID {item.userId}
-                      </Link>
-                    </span>
-                  </span>
+                  <span className="min-w-0 flex-1 truncate">{item.username ?? `用户 ${item.userId}`}</span>
                   <span className="shrink-0 text-right text-xs tabular-nums text-muted-foreground">
                     {formatNumber(item.sessions)} 个 · {formatCloudDuration(item.seconds)} ·{' '}
                     {formatCloudMoney(item.estimatedCost, currency)}
                   </span>
                 </button>
+                <Link
+                  to={`/users?user=${item.userId}`}
+                  className="shrink-0 py-2 text-xs text-muted-foreground hover:text-info-text hover:underline"
+                >
+                  ID {item.userId}
+                </Link>
               </li>
             );
           })}

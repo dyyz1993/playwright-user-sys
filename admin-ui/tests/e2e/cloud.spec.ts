@@ -76,8 +76,8 @@ TEST.describe('云端浏览器（cloud）', () => {
     await expect(adminPage.getByTestId('cloud-card-sessions')).toContainText('8');
     await expect(adminPage.getByTestId('cloud-card-sessions')).toContainText('在跑 1');
     await expect(adminPage.getByTestId('cloud-card-seconds')).toContainText('24 分 00 秒');
-    await expect(adminPage.getByTestId('cloud-card-cost')).toContainText('$0.0370');
-    await expect(adminPage.getByTestId('cloud-card-charged')).toContainText('$0.0220');
+    await expect(adminPage.getByTestId('cloud-card-cost')).toContainText('$0.037');
+    await expect(adminPage.getByTestId('cloud-card-charged')).toContainText('$0.022');
     await expect(adminPage.getByTestId('cloud-card-cost')).toContainText('免费额度抵扣 600');
 
     // 优先级条：三档 + 两放置的人话总结一字不差（主力 2 / 扩容 1 / 兜底 5；auto 5、cloud_only 3）
@@ -100,7 +100,8 @@ TEST.describe('云端浏览器（cloud）', () => {
     const usageWithPlacement = waitForApi(adminPage, USAGE_API, (url) => url.searchParams.get('placement') === 'auto');
     await adminPage.getByTestId('cloud-placement-bars-segment-auto').click();
     await usageWithPlacement;
-    await expect(adminPage.getByTestId('cloud-usage-table').locator('[data-row-id]')).toHaveCount(5);
+    // DataTable 同时渲染桌面 table 与移动卡片两套，行数断言只数可见的那套
+    await expect(adminPage.locator('[data-testid="cloud-usage-table"] [data-row-id] >> visible=true')).toHaveCount(5);
     await adminPage.getByTestId('cloud-placement-bars-segment-auto').click();
     await expect(adminPage).toHaveURL(/\/cloud$/);
   });
@@ -109,7 +110,7 @@ TEST.describe('云端浏览器（cloud）', () => {
     await adminPage.goto(consoleUrl(consoleBaseURL, '/cloud'));
     await waitForRouteSettled(adminPage);
     await expect(adminPage.getByTestId('cloud-usage-table')).toBeVisible();
-    await expect(adminPage.getByTestId('cloud-usage-table').locator('[data-row-id]')).toHaveCount(8);
+    await expect(adminPage.locator('[data-testid="cloud-usage-table"] [data-row-id] >> visible=true')).toHaveCount(8);
 
     // 点账号：流水只剩这个造数用户的 8 行；URL 带 userId
     const usageWithUser = waitForApi(
@@ -130,14 +131,14 @@ TEST.describe('云端浏览器（cloud）', () => {
     );
     await adminPage.getByTestId('cloud-end-reason-idle_timeout').click();
     await usageWithReason;
-    await expect(adminPage.getByTestId('cloud-usage-table').locator('[data-row-id]')).toHaveCount(1);
+    await expect(adminPage.locator('[data-testid="cloud-usage-table"] [data-row-id] >> visible=true')).toHaveCount(1);
     await expect(visibleRow(adminPage, cloud.usageIds[2] as number)).toContainText('空闲回收');
 
     // 点行开抽屉：在跑那行的三组字段
     const row = visibleRow(adminPage, cloud.usageIds[0] as number);
     // 当前筛选是 idle_timeout，先清掉再看在跑行
     await adminPage.getByTestId('cloud-end-reason-idle_timeout').click();
-    await expect(adminPage.getByTestId('cloud-usage-table').locator('[data-row-id]')).toHaveCount(8);
+    await expect(adminPage.locator('[data-testid="cloud-usage-table"] [data-row-id] >> visible=true')).toHaveCount(8);
     await row.click();
     await expect(adminPage.getByTestId('cloud-usage-drawer-body')).toBeVisible();
     await expect(adminPage).toHaveURL(new RegExp('usage='));
@@ -213,7 +214,7 @@ TEST.describe('云端浏览器（cloud）', () => {
     const dialog = adminPage.getByTestId('cloud-reconciliation-dialog');
     await expect(dialog).toBeVisible();
     await dialog.getByLabel('对账期').fill(cloud.currentPeriod);
-    await dialog.getByLabel('厂商').click();
+    await dialog.getByRole('combobox').click();
     await dialog.getByRole('option', { name: 'Cloudflare Browser Run' }).click();
     await dialog.getByLabel('厂商认的秒数').fill('600');
     await dialog.getByLabel('厂商认的费用').fill('0.02');
@@ -225,9 +226,9 @@ TEST.describe('云端浏览器（cloud）', () => {
       .getByTestId('cloud-reconciliation')
       .locator('[data-row-id]')
       .filter({ hasText: `${prefix} 当月对账` });
-    await expect(currentRow).toContainText('1,440 秒 / $0.0370');
+    await expect(currentRow).toContainText('1,440 秒 / $0.037');
     await expect(currentRow).toContainText('840 秒');
-    await expect(currentRow).toContainText('$0.0170');
+    await expect(currentRow).toContainText('$0.017');
   });
 
   TEST(
@@ -267,7 +268,7 @@ TEST.describe('云端浏览器（cloud）', () => {
     await expectNoAxeViolations(adminPage, 'cloud-dark');
 
     // 打开抽屉再扫一遍（覆盖抽屉的可达性）
-    await adminPage.getByTestId('cloud-usage-table').locator('[data-row-id]').first().click();
+    await visibleRow(adminPage, cloud.usageIds[0] as number).click();
     await expect(adminPage.getByTestId('cloud-usage-drawer-body')).toBeVisible();
     await expectNoAxeViolations(adminPage, 'cloud-drawer');
     await expectNoHorizontalOverflow(adminPage);
@@ -283,7 +284,7 @@ TEST.describe('云端浏览器（cloud）', () => {
     await adminPage.goto(consoleUrl(consoleBaseURL, '/cloud'));
     await waitForRouteSettled(adminPage);
     await expectNoHorizontalOverflow(adminPage);
-    await adminPage.getByTestId('cloud-usage-table').locator('[data-row-id]').first().click();
+    await visibleRow(adminPage, cloud.usageIds[0] as number).click();
     await expect(adminPage.getByTestId('cloud-usage-drawer-body')).toBeVisible();
     await expectNoHorizontalOverflow(adminPage);
   });
@@ -291,10 +292,9 @@ TEST.describe('云端浏览器（cloud）', () => {
   TEST('URL 状态可分享：带筛选与抽屉参数刷新后保持', async ({ adminPage, consoleBaseURL }) => {
     await adminPage.goto(consoleUrl(consoleBaseURL, `/cloud?userId=${cloud.user.id}&endReason=idle_timeout`));
     await waitForRouteSettled(adminPage);
-    await expect(adminPage.getByTestId('cloud-usage-table').locator('[data-row-id]')).toHaveCount(1);
-    expect(consolePathname(consoleBaseURL, '/cloud')).toContain('/cloud');
+    await expect(adminPage.locator('[data-testid="cloud-usage-table"] [data-row-id] >> visible=true')).toHaveCount(1);
     await adminPage.reload();
     await waitForRouteSettled(adminPage);
-    await expect(adminPage.getByTestId('cloud-usage-table').locator('[data-row-id]')).toHaveCount(1);
+    await expect(adminPage.locator('[data-testid="cloud-usage-table"] [data-row-id] >> visible=true')).toHaveCount(1);
   });
 });

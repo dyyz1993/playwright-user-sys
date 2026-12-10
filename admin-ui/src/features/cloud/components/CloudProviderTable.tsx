@@ -122,8 +122,8 @@ export function CloudProviderTable({ rows, rangeLabel, onEditPricing }: CloudPro
                       href={row.pricing.sourceUrl}
                       target="_blank"
                       rel="noreferrer noopener"
+                      title={`${row.displayName} 收费标准`}
                       className="inline-flex items-center gap-1 text-info-text hover:underline"
-                      aria-label={`打开 ${row.displayName} 的价目出处`}
                     >
                       <SquareArrowOutUpRight aria-hidden className="h-3.5 w-3.5" />
                       收费标准

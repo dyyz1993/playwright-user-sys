@@ -3,6 +3,7 @@ import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 
 import { db } from '../config/database.js';
+import { PRICING_SEEDS } from '../models/remote/remote-pricing.model.js';
 import { SessionModel } from '../models/session/index.js';
 import { MachineModel } from '../models/machine.model.js';
 import { UserModel } from '../models/user.model.js';
@@ -193,36 +194,6 @@ async function seedLogRow(input: SeedLogRowInput, adminId: number | undefined, i
   ids.push(Number(id));
 }
 
-/** 默认价目种子：与 remote-pricing.model.ts 的内置默认一致的两家，端到端里改价目后用它重置 */
-const DEFAULT_CLOUD_PRICING_SEED = [
-  {
-    provider_kind: 'cloudflare',
-    display_name: 'Cloudflare Browser Run',
-    currency: 'USD',
-    price_per_hour: 0.09,
-    billing_increment_seconds: 1,
-    free_daily_seconds: 600,
-    free_monthly_seconds: null,
-    quota_reset_hour_utc: 0,
-    daily_budget_seconds: 1800,
-    source_url: 'https://developers.cloudflare.com/browser-rendering/platform/pricing/',
-    notes: null,
-  },
-  {
-    provider_kind: 'hyperbrowser',
-    display_name: 'Hyperbrowser',
-    currency: 'USD',
-    price_per_hour: 0.1,
-    billing_increment_seconds: 1,
-    free_daily_seconds: null,
-    free_monthly_seconds: null,
-    quota_reset_hour_utc: 0,
-    daily_budget_seconds: null,
-    source_url: null,
-    notes: null,
-  },
-];
-
 async function seedCloudUsageRow(input: SeedCloudUsageRowInput, ids: number[]): Promise<void> {
   const [id] = await db('remote_browser_usage')
     .insert({
@@ -274,12 +245,27 @@ async function seedCloudReconciliationRow(input: SeedCloudReconciliationRowInput
   if (id !== undefined) ids.push(Number(id));
 }
 
-/** 价目重置为默认种子（upsert：管理员改过之后用例结束后也回到这个基线） */
+/** 价目重置为模型里的默认种子（唯一来源 remote-pricing.model.ts 的 PRICING_SEEDS；upsert 覆盖管理员改动） */
 export async function resetCloudPricingSeed(): Promise<number> {
   let count = 0;
-  for (const item of DEFAULT_CLOUD_PRICING_SEED) {
+  const now = new Date();
+  for (const seed of PRICING_SEEDS) {
     await db('remote_provider_pricing')
-      .insert(item)
+      .insert({
+        provider_kind: seed.kind,
+        display_name: seed.displayName,
+        currency: seed.currency,
+        price_per_hour: seed.pricePerHour,
+        billing_increment_seconds: seed.increment,
+        free_daily_seconds: seed.freeDaily,
+        free_monthly_seconds: seed.freeMonthly,
+        quota_reset_hour_utc: seed.resetHour,
+        daily_budget_seconds: seed.budget,
+        source_url: seed.sourceUrl,
+        notes: seed.notes,
+        updated_by: null,
+        updated_at: now,
+      })
       .onConflict('provider_kind')
       .merge();
     count += 1;

@@ -46,7 +46,7 @@ function SegmentPiece({
       type="button"
       data-testid={`${testId}-segment-${segment.key}`}
       aria-pressed={active}
-      aria-label={`只看${segment.label}：${segment.sessions} 个会话`}
+      title={`只看${segment.label}`}
       onClick={() => onClick?.(segment.filterValue ?? '')}
       className="min-w-0 rounded text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >

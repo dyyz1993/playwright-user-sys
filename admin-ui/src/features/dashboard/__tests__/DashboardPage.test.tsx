@@ -74,6 +74,8 @@ const MOCK_SESSIONS: RecentSession[] = [
     machine_name: 'gpu-node-02',
     machine_ip: '192.0.2.12',
     machine_proxy_port: 8080,
+    backendType: 'local' as const,
+    remoteProvider: null,
   },
   {
     id: '7e4b9a10-e29b-41d4-a716-446655440002',
@@ -91,6 +93,8 @@ const MOCK_SESSIONS: RecentSession[] = [
     machine_name: 'gpu-node-01',
     machine_ip: '192.0.2.11',
     machine_proxy_port: 8080,
+    backendType: 'local' as const,
+    remoteProvider: null,
   },
   {
     id: '2b7f4c9a-e29b-41d4-a716-446655440003',
@@ -108,6 +112,8 @@ const MOCK_SESSIONS: RecentSession[] = [
     machine_name: null,
     machine_ip: null,
     machine_proxy_port: null,
+    backendType: 'local' as const,
+    remoteProvider: null,
   },
   {
     id: '64a8f3c7-e29b-41d4-a716-446655440004',
@@ -125,6 +131,8 @@ const MOCK_SESSIONS: RecentSession[] = [
     machine_name: 'gpu-node-02',
     machine_ip: '192.0.2.12',
     machine_proxy_port: 8080,
+    backendType: 'local' as const,
+    remoteProvider: null,
   },
   {
     id: '9d1e72b4-e29b-41d4-a716-446655440005',
@@ -142,6 +150,8 @@ const MOCK_SESSIONS: RecentSession[] = [
     machine_name: 'gpu-node-02',
     machine_ip: '192.0.2.12',
     machine_proxy_port: 8080,
+    backendType: 'local' as const,
+    remoteProvider: null,
   },
   {
     id: 'f38a5c60-e29b-41d4-a716-446655440006',
@@ -159,6 +169,8 @@ const MOCK_SESSIONS: RecentSession[] = [
     machine_name: 'gpu-node-01',
     machine_ip: '192.0.2.11',
     machine_proxy_port: 8080,
+    backendType: 'local' as const,
+    remoteProvider: null,
   },
 ];
 
@@ -178,6 +190,9 @@ const MOCK_MACHINES: DashboardMachine[] = [
     lastSeen: '2026-12-07T11:20:00.000Z',
     activeSessions: 3,
     healthStatus: 'healthy',
+    backendType: 'local' as const,
+    schedulingTier: 'primary' as const,
+    remoteProviders: null,
   },
   {
     id: 'gpu-node-02',
@@ -194,6 +209,9 @@ const MOCK_MACHINES: DashboardMachine[] = [
     lastSeen: '2026-12-07T11:20:00.000Z',
     activeSessions: 5,
     healthStatus: 'warning',
+    backendType: 'local' as const,
+    schedulingTier: 'primary' as const,
+    remoteProviders: null,
   },
   {
     id: 'edge-node-01',
@@ -210,6 +228,9 @@ const MOCK_MACHINES: DashboardMachine[] = [
     lastSeen: null,
     activeSessions: 0,
     healthStatus: 'offline',
+    backendType: 'local' as const,
+    schedulingTier: 'primary' as const,
+    remoteProviders: null,
   },
   {
     id: 'edge-node-02',
@@ -227,6 +248,9 @@ const MOCK_MACHINES: DashboardMachine[] = [
     lastSeen: null,
     activeSessions: 0,
     healthStatus: 'offline',
+    backendType: 'local' as const,
+    schedulingTier: 'primary' as const,
+    remoteProviders: null,
   },
 ];
 

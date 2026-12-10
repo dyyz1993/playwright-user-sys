@@ -1251,6 +1251,7 @@ export interface paths {
                                         sharedUserData?: boolean;
                                         timezone?: string;
                                         browserArgs?: string[];
+                                        cloud?: boolean;
                                     } | null;
                                     machine_id: null | string;
                                     port: null | number;
@@ -1360,6 +1361,7 @@ export interface paths {
                         timezone?: string;
                         browserArgs?: string[];
                         args?: string[];
+                        cloud?: boolean;
                     };
                 };
             };
@@ -1413,11 +1415,14 @@ export interface paths {
                                     sharedUserData?: boolean;
                                     timezone?: string;
                                     browserArgs?: string[];
+                                    cloud?: boolean;
                                 } | null;
                                 created_at: string;
                                 browserWSEndpoint: string;
                                 directUrl: string;
                                 viewerUrl?: string;
+                                isCloud: boolean;
+                                cloudProvider: null | string;
                             };
                             message?: string;
                         };
@@ -1534,6 +1539,7 @@ export interface paths {
                                     sharedUserData?: boolean;
                                     timezone?: string;
                                     browserArgs?: string[];
+                                    cloud?: boolean;
                                 } | null;
                                 machine_id: null | string;
                                 port: null | number;
@@ -1843,6 +1849,7 @@ export interface paths {
                                         sharedUserData?: boolean;
                                         timezone?: string;
                                         browserArgs?: string[];
+                                        cloud?: boolean;
                                     } | null;
                                     machine_id: null | string;
                                     port: null | number;
@@ -2661,6 +2668,7 @@ export interface paths {
                                     sharedUserData?: boolean;
                                     timezone?: string;
                                     browserArgs?: string[];
+                                    cloud?: boolean;
                                 } | null;
                                 machine_id: null | string;
                                 port: null | number;
@@ -3606,6 +3614,7 @@ export interface paths {
                                     credits: number;
                                     created_at: string;
                                     has_api_key: boolean;
+                                    allow_cloud: boolean;
                                 }[];
                                 total: number;
                                 page: number;
@@ -3789,6 +3798,7 @@ export interface paths {
                                 status: string;
                                 credits: number;
                                 webhook_url: null | string;
+                                allow_cloud: boolean;
                                 created_at: string;
                             };
                         };
@@ -3862,6 +3872,7 @@ export interface paths {
                         /** @enum {string} */
                         status?: "active" | "inactive";
                         webhook_url?: ("" | string) | null;
+                        allowCloud?: boolean;
                         password?: string;
                     } & {
                         [key: string]: unknown;
@@ -3886,6 +3897,7 @@ export interface paths {
                                 status: string;
                                 credits: number;
                                 webhook_url: null | string;
+                                allow_cloud: boolean;
                             };
                         };
                     };
@@ -4575,6 +4587,15 @@ export interface paths {
                                     maxInstances: number;
                                     /** @enum {string} */
                                     status: "online" | "offline" | "busy";
+                                    /** @enum {string} */
+                                    backendType: "local" | "remote";
+                                    /** @enum {string} */
+                                    schedulingTier: "primary" | "overflow" | "fallback";
+                                    remoteProviders: {
+                                        name: string;
+                                        kind: string;
+                                        maxConcurrent: number;
+                                    }[] | null;
                                     lastSeen: null | string;
                                     activeSessions: number;
                                     healthStatus: ("healthy" | "warning" | "offline" | "unknown") | null;
@@ -4639,6 +4660,8 @@ export interface paths {
                         grpcPort?: number;
                         proxyPort?: number;
                         maxInstances?: number;
+                        /** @enum {string} */
+                        schedulingTier?: "primary" | "overflow" | "fallback";
                     } & {
                         [key: string]: unknown;
                     };
@@ -4974,6 +4997,7 @@ export interface paths {
                                         sharedUserData?: boolean;
                                         timezone?: string;
                                         browserArgs?: string[];
+                                        cloud?: boolean;
                                     } | null;
                                     start_time: string;
                                     end_time: (string) | null;
@@ -5128,6 +5152,7 @@ export interface paths {
                                         sharedUserData?: boolean;
                                         timezone?: string;
                                         browserArgs?: string[];
+                                        cloud?: boolean;
                                     } | null;
                                     start_time: string;
                                     end_time: (string) | null;
@@ -5138,6 +5163,9 @@ export interface paths {
                                     machine_name: null | string;
                                     machine_ip: null | string;
                                     machine_proxy_port: null | number;
+                                    /** @enum {string} */
+                                    backendType: "local" | "remote";
+                                    remoteProvider: null | string;
                                 }[];
                                 total: number;
                                 page: number;
@@ -5355,6 +5383,7 @@ export interface paths {
                                     sharedUserData?: boolean;
                                     timezone?: string;
                                     browserArgs?: string[];
+                                    cloud?: boolean;
                                 } | null;
                                 start_time: string;
                                 end_time: (string) | null;
@@ -5365,6 +5394,9 @@ export interface paths {
                                 machine_name: null | string;
                                 machine_ip: null | string;
                                 machine_proxy_port: null | number;
+                                /** @enum {string} */
+                                backendType: "local" | "remote";
+                                remoteProvider: null | string;
                                 last_activity: (string) | null;
                                 error_message: null | string;
                                 screenshot_url: null | string;
@@ -6359,6 +6391,15 @@ export interface paths {
                                 instanceCount: number;
                                 maxInstances: number;
                                 status: string;
+                                /** @enum {string} */
+                                backendType: "local" | "remote";
+                                /** @enum {string} */
+                                schedulingTier: "primary" | "overflow" | "fallback";
+                                remoteProviders: {
+                                    name: string;
+                                    kind: string;
+                                    maxConcurrent: number;
+                                }[] | null;
                                 /** Format: date-time */
                                 lastSeen: string;
                                 activeSessions: number;
@@ -6435,6 +6476,8 @@ export interface paths {
                         grpcPort?: number;
                         proxyPort?: number;
                         maxInstances?: number;
+                        /** @enum {string} */
+                        schedulingTier?: "primary" | "overflow" | "fallback";
                     } & {
                         [key: string]: unknown;
                     };
@@ -6458,6 +6501,15 @@ export interface paths {
                                 proxyPort?: number;
                                 maxInstances: number;
                                 status: string;
+                                /** @enum {string} */
+                                backendType: "local" | "remote";
+                                /** @enum {string} */
+                                schedulingTier: "primary" | "overflow" | "fallback";
+                                remoteProviders: {
+                                    name: string;
+                                    kind: string;
+                                    maxConcurrent: number;
+                                }[] | null;
                             };
                         };
                     };

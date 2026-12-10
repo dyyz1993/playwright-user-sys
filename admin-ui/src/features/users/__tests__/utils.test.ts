@@ -107,6 +107,7 @@ describe('getChangedFields', () => {
     status: 'active' as const,
     webhook_url: 'https://hook.example.com/a',
     password: '',
+    allowCloud: false,
   };
 
   it('无改动返回空对象', () => {
@@ -119,6 +120,12 @@ describe('getChangedFields', () => {
     });
     expect(getChangedFields(initial, { ...initial, role: 'admin' })).toEqual({
       role: 'admin',
+    });
+  });
+
+  it('开启「允许使用云端浏览器」只包含 allowCloud 字段', () => {
+    expect(getChangedFields(initial, { ...initial, allowCloud: true })).toEqual({
+      allowCloud: true,
     });
   });
 

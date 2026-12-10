@@ -70,6 +70,8 @@ export function getChangedFields(initial: UserEditFormValues, current: UserEditF
   }
   if (nextWebhook !== initial.webhook_url) body.webhook_url = nextWebhook;
   if (current.password) body.password = current.password;
+  // 云端浏览器开关：布尔字段，变了就带上（UpdateUserBody.allowCloud）
+  if (current.allowCloud !== initial.allowCloud) body.allowCloud = current.allowCloud;
   return body;
 }
 

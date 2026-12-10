@@ -56,6 +56,7 @@ describe('machineFormSchema (AC-machines-45)', () => {
     grpcPort: 50051,
     proxyPort: 3000,
     maxInstances: 10,
+    schedulingTier: 'primary' as const,
   };
 
   it('accepts full 5 fields and optional empty ports', () => {
@@ -66,6 +67,7 @@ describe('machineFormSchema (AC-machines-45)', () => {
       grpcPort: undefined,
       proxyPort: Number.NaN,
       maxInstances: 1,
+      schedulingTier: 'primary',
     });
     expect(minimal.success).toBe(true);
     if (minimal.success) {
@@ -79,6 +81,7 @@ describe('machineFormSchema (AC-machines-45)', () => {
         grpcPort: 1,
         proxyPort: 65535,
         maxInstances: 1000,
+        schedulingTier: 'fallback',
       }).success
     ).toBe(true);
   });

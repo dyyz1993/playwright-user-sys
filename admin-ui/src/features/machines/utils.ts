@@ -77,6 +77,7 @@ export function toMachineFormValues(machine: MachineEditable): MachineFormValues
     grpcPort: machine.grpcPort ?? undefined,
     proxyPort: machine.proxyPort ?? undefined,
     maxInstances: machine.maxInstances,
+    schedulingTier: machine.schedulingTier,
   };
 }
 
@@ -85,6 +86,7 @@ export function toMachineBody(values: MachineFormValues): CreateMachineBody {
     hostname: values.hostname,
     ip: values.ip,
     maxInstances: values.maxInstances,
+    schedulingTier: values.schedulingTier,
   };
   if (values.grpcPort !== undefined) body.grpcPort = values.grpcPort;
   if (values.proxyPort !== undefined) body.proxyPort = values.proxyPort;
@@ -156,6 +158,9 @@ export function toMachineDetailPlaceholder(item: MachineItem): MachineDetail {
     instanceCount: item.instanceCount,
     maxInstances: item.maxInstances,
     status: item.status,
+    backendType: item.backendType,
+    schedulingTier: item.schedulingTier,
+    remoteProviders: item.remoteProviders,
     lastSeen: item.lastSeen ?? '',
     activeSessions: item.activeSessions,
     healthStatus: item.healthStatus ?? 'unknown',

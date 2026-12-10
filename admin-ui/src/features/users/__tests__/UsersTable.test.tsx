@@ -26,6 +26,7 @@ const sampleUsers: UserListItem[] = [
     credits: 1200,
     created_at: '2026-12-01T10:00:00.000Z',
     has_api_key: true,
+    allow_cloud: false,
   },
   {
     id: 2,
@@ -36,6 +37,7 @@ const sampleUsers: UserListItem[] = [
     credits: 3450,
     created_at: '2026-11-28T09:12:33.000Z',
     has_api_key: true,
+    allow_cloud: false,
   },
 ];
 

@@ -37,6 +37,9 @@ const machineOnline: MachineItem = {
   lastSeen: '2026-12-07T10:00:00.000Z',
   activeSessions: 2,
   healthStatus: 'warning',
+  backendType: 'local' as const,
+  schedulingTier: 'primary' as const,
+  remoteProviders: null,
 };
 
 const detailOnline: MachineDetail = {
@@ -54,6 +57,9 @@ const detailOnline: MachineDetail = {
   lastSeen: '2026-12-07T10:00:00.000Z',
   activeSessions: 2,
   healthStatus: 'warning',
+  backendType: 'local' as const,
+  schedulingTier: 'primary' as const,
+  remoteProviders: null,
 };
 
 function makeSession(index: number, overrides: Partial<MachineSessionItem> = {}): MachineSessionItem {
@@ -127,6 +133,43 @@ describe('MachineDetailDrawer', () => {
     expect(screen.getAllByText('偏高').length).toBeGreaterThanOrEqual(2);
     // busy machine can restart
     expect(screen.getByTestId('machine-drawer-restart')).not.toBeDisabled();
+  });
+
+  it('云端网关详情展示机器类型档位与 provider 列表（云端浏览器池化调度）', async () => {
+    const gatewayDetail: MachineDetail = {
+      ...detailOnline,
+      backendType: 'remote',
+      schedulingTier: 'fallback',
+      remoteProviders: [{ name: 'cf-free', kind: 'cloudflare', maxConcurrent: 3 }],
+    };
+    vi.mocked(client.GET).mockImplementation(async (path) => {
+      if (path === '/api/admin/machines/{id}') {
+        return { data: { success: true, data: gatewayDetail }, response: new Response(null, { status: 200 }) } as never;
+      }
+      return { data: { success: true, data: [] }, response: new Response(null, { status: 200 }) } as never;
+    });
+
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={['/machines?machine=machine-gpu-01']}>
+          <MachineDetailDrawer
+            machineId="machine-gpu-01"
+            onClose={vi.fn()}
+            onEdit={vi.fn()}
+            onAction={vi.fn()}
+            onHealthCheck={vi.fn()}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    // 类型 + 档位标识
+    expect(await screen.findByText('云端')).toBeInTheDocument();
+    expect(screen.getByText('兜底')).toBeInTheDocument();
+    // provider 列表：名称、类型、并发上限
+    expect(screen.getByText('云端 Provider')).toBeInTheDocument();
+    expect(screen.getByText('cf-free')).toBeInTheDocument();
+    expect(screen.getByText(/cloudflare · 并发上限 3/)).toBeInTheDocument();
   });
 
   it('shows 404 error state with back-to-list button when machine not found (AC-machines-11b)', async () => {

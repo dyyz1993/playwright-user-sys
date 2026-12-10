@@ -2318,6 +2318,9 @@
                       "maxLength": 200
                     },
                     "maxItems": 20
+                  },
+                  "cloud": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false
@@ -2486,6 +2489,9 @@
                                   "items": {
                                     "type": "string"
                                   }
+                                },
+                                "cloud": {
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false
@@ -2514,6 +2520,15 @@
                         },
                         "viewerUrl": {
                           "type": "string"
+                        },
+                        "isCloud": {
+                          "type": "boolean"
+                        },
+                        "cloudProvider": {
+                          "type": [
+                            "null",
+                            "string"
+                          ]
                         }
                       },
                       "required": [
@@ -2521,7 +2536,9 @@
                         "status",
                         "created_at",
                         "browserWSEndpoint",
-                        "directUrl"
+                        "directUrl",
+                        "isCloud",
+                        "cloudProvider"
                       ],
                       "additionalProperties": false
                     },
@@ -2813,6 +2830,9 @@
                                         "items": {
                                           "type": "string"
                                         }
+                                      },
+                                      "cloud": {
+                                        "type": "boolean"
                                       }
                                     },
                                     "additionalProperties": false
@@ -3224,6 +3244,9 @@
                                   "items": {
                                     "type": "string"
                                   }
+                                },
+                                "cloud": {
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false
@@ -3948,6 +3971,9 @@
                                         "items": {
                                           "type": "string"
                                         }
+                                      },
+                                      "cloud": {
+                                        "type": "boolean"
                                       }
                                     },
                                     "additionalProperties": false
@@ -5658,6 +5684,9 @@
                                     "items": {
                                       "type": "string"
                                     }
+                                  },
+                                  "cloud": {
+                                    "type": "boolean"
                                   }
                                 },
                                 "additionalProperties": false
@@ -7409,6 +7438,9 @@
                               },
                               "has_api_key": {
                                 "type": "boolean"
+                              },
+                              "allow_cloud": {
+                                "type": "boolean"
                               }
                             },
                             "required": [
@@ -7419,7 +7451,8 @@
                               "status",
                               "credits",
                               "created_at",
-                              "has_api_key"
+                              "has_api_key",
+                              "allow_cloud"
                             ],
                             "additionalProperties": false
                           }
@@ -7587,6 +7620,9 @@
                             "string"
                           ]
                         },
+                        "allow_cloud": {
+                          "type": "boolean"
+                        },
                         "created_at": {
                           "anyOf": [
                             {
@@ -7607,6 +7643,7 @@
                         "status",
                         "credits",
                         "webhook_url",
+                        "allow_cloud",
                         "created_at"
                       ],
                       "additionalProperties": false
@@ -7784,6 +7821,9 @@
                       }
                     ]
                   },
+                  "allowCloud": {
+                    "type": "boolean"
+                  },
                   "password": {
                     "type": "string",
                     "minLength": 8,
@@ -7849,6 +7889,9 @@
                             "null",
                             "string"
                           ]
+                        },
+                        "allow_cloud": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -7858,7 +7901,8 @@
                         "role",
                         "status",
                         "credits",
-                        "webhook_url"
+                        "webhook_url",
+                        "allow_cloud"
                       ],
                       "additionalProperties": false
                     }
@@ -8992,6 +9036,14 @@
                   },
                   "maxInstances": {
                     "type": "number"
+                  },
+                  "schedulingTier": {
+                    "type": "string",
+                    "enum": [
+                      "primary",
+                      "overflow",
+                      "fallback"
+                    ]
                   }
                 },
                 "required": [
@@ -9228,6 +9280,51 @@
                                   "busy"
                                 ]
                               },
+                              "backendType": {
+                                "type": "string",
+                                "enum": [
+                                  "local",
+                                  "remote"
+                                ]
+                              },
+                              "schedulingTier": {
+                                "type": "string",
+                                "enum": [
+                                  "primary",
+                                  "overflow",
+                                  "fallback"
+                                ]
+                              },
+                              "remoteProviders": {
+                                "anyOf": [
+                                  {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "name": {
+                                          "type": "string"
+                                        },
+                                        "kind": {
+                                          "type": "string"
+                                        },
+                                        "maxConcurrent": {
+                                          "type": "number"
+                                        }
+                                      },
+                                      "required": [
+                                        "name",
+                                        "kind",
+                                        "maxConcurrent"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
                               "lastSeen": {
                                 "type": [
                                   "null",
@@ -9266,6 +9363,9 @@
                               "instanceCount",
                               "maxInstances",
                               "status",
+                              "backendType",
+                              "schedulingTier",
+                              "remoteProviders",
                               "lastSeen",
                               "activeSessions",
                               "healthStatus"
@@ -9898,6 +9998,9 @@
                                         "items": {
                                           "type": "string"
                                         }
+                                      },
+                                      "cloud": {
+                                        "type": "boolean"
                                       }
                                     },
                                     "additionalProperties": false
@@ -10385,6 +10488,9 @@
                                         "items": {
                                           "type": "string"
                                         }
+                                      },
+                                      "cloud": {
+                                        "type": "boolean"
                                       }
                                     },
                                     "additionalProperties": false
@@ -10463,6 +10569,19 @@
                                   "null",
                                   "number"
                                 ]
+                              },
+                              "backendType": {
+                                "type": "string",
+                                "enum": [
+                                  "local",
+                                  "remote"
+                                ]
+                              },
+                              "remoteProvider": {
+                                "type": [
+                                  "null",
+                                  "string"
+                                ]
                               }
                             },
                             "required": [
@@ -10480,7 +10599,9 @@
                               "username",
                               "machine_name",
                               "machine_ip",
-                              "machine_proxy_port"
+                              "machine_proxy_port",
+                              "backendType",
+                              "remoteProvider"
                             ],
                             "additionalProperties": false
                           }
@@ -10971,6 +11092,9 @@
                                   "items": {
                                     "type": "string"
                                   }
+                                },
+                                "cloud": {
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false
@@ -11050,6 +11174,19 @@
                             "number"
                           ]
                         },
+                        "backendType": {
+                          "type": "string",
+                          "enum": [
+                            "local",
+                            "remote"
+                          ]
+                        },
+                        "remoteProvider": {
+                          "type": [
+                            "null",
+                            "string"
+                          ]
+                        },
                         "last_activity": {
                           "anyOf": [
                             {
@@ -11108,6 +11245,8 @@
                         "machine_name",
                         "machine_ip",
                         "machine_proxy_port",
+                        "backendType",
+                        "remoteProvider",
                         "last_activity",
                         "error_message",
                         "screenshot_url",
@@ -13045,6 +13184,51 @@
                         "status": {
                           "type": "string"
                         },
+                        "backendType": {
+                          "type": "string",
+                          "enum": [
+                            "local",
+                            "remote"
+                          ]
+                        },
+                        "schedulingTier": {
+                          "type": "string",
+                          "enum": [
+                            "primary",
+                            "overflow",
+                            "fallback"
+                          ]
+                        },
+                        "remoteProviders": {
+                          "anyOf": [
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "kind": {
+                                    "type": "string"
+                                  },
+                                  "maxConcurrent": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "kind",
+                                  "maxConcurrent"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "lastSeen": {
                           "type": "string",
                           "format": "date-time"
@@ -13069,6 +13253,9 @@
                         "instanceCount",
                         "maxInstances",
                         "status",
+                        "backendType",
+                        "schedulingTier",
+                        "remoteProviders",
                         "lastSeen",
                         "activeSessions",
                         "healthStatus"
@@ -13205,6 +13392,14 @@
                   },
                   "maxInstances": {
                     "type": "number"
+                  },
+                  "schedulingTier": {
+                    "type": "string",
+                    "enum": [
+                      "primary",
+                      "overflow",
+                      "fallback"
+                    ]
                   }
                 },
                 "additionalProperties": true
@@ -13260,6 +13455,51 @@
                         },
                         "status": {
                           "type": "string"
+                        },
+                        "backendType": {
+                          "type": "string",
+                          "enum": [
+                            "local",
+                            "remote"
+                          ]
+                        },
+                        "schedulingTier": {
+                          "type": "string",
+                          "enum": [
+                            "primary",
+                            "overflow",
+                            "fallback"
+                          ]
+                        },
+                        "remoteProviders": {
+                          "anyOf": [
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "kind": {
+                                    "type": "string"
+                                  },
+                                  "maxConcurrent": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "kind",
+                                  "maxConcurrent"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       },
                       "required": [
@@ -13267,7 +13507,10 @@
                         "hostname",
                         "ip",
                         "maxInstances",
-                        "status"
+                        "status",
+                        "backendType",
+                        "schedulingTier",
+                        "remoteProviders"
                       ],
                       "additionalProperties": false
                     }

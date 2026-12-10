@@ -77,6 +77,8 @@ export const userEditFormSchema = z.object({
       .refine((v) => /^https?:\/\//i.test(v), 'Webhook URL 必须是 http(s) 地址'),
   ]),
   password: z.union([z.literal(''), sharedPasswordRule]),
+  // 是否允许使用云端浏览器（云端浏览器池化调度）；开关关闭时该账号的会话永远不落云端网关
+  allowCloud: z.boolean(),
 });
 export type UserEditFormValues = z.infer<typeof userEditFormSchema>;
 

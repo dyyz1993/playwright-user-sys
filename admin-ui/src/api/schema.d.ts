@@ -6766,6 +6766,616 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/cloud/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    from?: string;
+                    to?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            data: {
+                                summary: {
+                                    sessions: number;
+                                    totalSeconds: number;
+                                    estimatedCost: number;
+                                    freeQuotaSeconds: number;
+                                    chargedCost: number;
+                                    activeSessions: number;
+                                };
+                                daily: {
+                                    date: string;
+                                    sessions: number;
+                                    seconds: number;
+                                    estimatedCost: number;
+                                }[];
+                                byProviderKind: {
+                                    providerKind: string;
+                                    sessions: number;
+                                    seconds: number;
+                                    estimatedCost: number;
+                                    freeQuotaSeconds: number;
+                                    unitPricePerHour: number;
+                                    currency: string;
+                                    billingIncrementSeconds: number;
+                                    freeDailySeconds: null | number;
+                                    freeMonthlySeconds: null | number;
+                                    dailyBudgetSeconds: null | number;
+                                    todayBillableSeconds: number;
+                                }[];
+                                byAccount: {
+                                    userId: number;
+                                    username: null | string;
+                                    sessions: number;
+                                    seconds: number;
+                                    estimatedCost: number;
+                                }[];
+                                byTier: {
+                                    schedulingTier: string;
+                                    sessions: number;
+                                    seconds: number;
+                                    estimatedCost: number;
+                                }[];
+                                byEndReason: {
+                                    endReason: string;
+                                    sessions: number;
+                                }[];
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/cloud/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    from?: string;
+                    to?: string;
+                    userId?: number;
+                    machineId?: string;
+                    provider?: string;
+                    providerKind?: string;
+                    endReason?: "released" | "disconnected" | "idle_timeout" | "activity_timeout" | "machine_offline" | "remote_disconnected" | "swept" | "expired";
+                    page?: number;
+                    limit?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            data: {
+                                items: {
+                                    id: number;
+                                    sessionId: string;
+                                    userId: number;
+                                    username: null | string;
+                                    machineId: null | string;
+                                    machineHostname: null | string;
+                                    provider: string;
+                                    providerKind: string;
+                                    providerSessionId: null | string;
+                                    /** @enum {string} */
+                                    schedulingTier: "primary" | "overflow" | "fallback";
+                                    placement: string;
+                                    startedAt: string;
+                                    endedAt: null | string;
+                                    durationSeconds: number;
+                                    endReason: null | string;
+                                    currency: string;
+                                    unitPricePerHour: number;
+                                    billingIncrementSeconds: number;
+                                    freeDailySeconds: null | number;
+                                    freeMonthlySeconds: null | number;
+                                    billableSeconds: number;
+                                    estimatedCost: number;
+                                    freeQuotaSeconds: number;
+                                    chargedCost: number;
+                                }[];
+                                total: number;
+                                page: number;
+                                limit: number;
+                                totalPages: number;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/cloud/pricing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            data: {
+                                items: {
+                                    id: number;
+                                    providerKind: string;
+                                    displayName: string;
+                                    currency: string;
+                                    pricePerHour: number;
+                                    billingIncrementSeconds: number;
+                                    freeDailySeconds: null | number;
+                                    freeMonthlySeconds: null | number;
+                                    quotaResetHourUtc: number;
+                                    dailyBudgetSeconds: null | number;
+                                    sourceUrl: null | string;
+                                    notes: null | string;
+                                    updatedAt: string;
+                                }[];
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/cloud/pricing/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    kind: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        displayName?: string;
+                        currency?: string;
+                        pricePerHour?: number;
+                        billingIncrementSeconds?: number;
+                        freeDailySeconds?: number | null;
+                        freeMonthlySeconds?: number | null;
+                        quotaResetHourUtc?: number;
+                        dailyBudgetSeconds?: number | null;
+                        sourceUrl?: string | null;
+                        notes?: string | null;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            message: string;
+                            data: {
+                                id: number;
+                                providerKind: string;
+                                displayName: string;
+                                currency: string;
+                                pricePerHour: number;
+                                billingIncrementSeconds: number;
+                                freeDailySeconds: null | number;
+                                freeMonthlySeconds: null | number;
+                                quotaResetHourUtc: number;
+                                dailyBudgetSeconds: null | number;
+                                sourceUrl: null | string;
+                                notes: null | string;
+                                updatedAt: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/cloud/reconciliation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    period?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            data: {
+                                items: {
+                                    id: number;
+                                    period: string;
+                                    providerKind: string;
+                                    ourSeconds: number;
+                                    ourCost: number;
+                                    reportedSeconds: null | number;
+                                    reportedCost: null | number;
+                                    differenceSeconds: null | number;
+                                    enteredBy: null | number;
+                                    note: null | string;
+                                    updatedAt: string;
+                                }[];
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        period: string;
+                        providerKind: string;
+                        reportedSeconds?: number | null;
+                        reportedCost?: number | null;
+                        note?: string | null;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            message: string;
+                            data: {
+                                id: number;
+                                period: string;
+                                providerKind: string;
+                                ourSeconds: number;
+                                ourCost: number;
+                                reportedSeconds: null | number;
+                                reportedCost: null | number;
+                                differenceSeconds: null | number;
+                                enteredBy: null | number;
+                                note: null | string;
+                                updatedAt: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/session": {
         parameters: {
             query?: never;

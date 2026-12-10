@@ -6,6 +6,7 @@ import machineRoutes from './machine.routes.js';
 import adminApiRoutes from './admin-api/index.js';
 import adminApiAuthRoutes from './admin-api-auth.routes.js';
 import adminMachineApiRoutes from './admin-machine-api.routes.js';
+import adminCloudApiRoutes from './admin-cloud-api.routes.js';
 import consoleApiRoutes from './console-api/index.js';
 import adminUiPlugin from '../plugins/admin-ui.plugin.js';
 import fileRoutes from './file.routes.js';
@@ -60,6 +61,8 @@ export default async function routes(fastify: FastifyInstance) {
   fastify.register(adminApiRoutes);
   fastify.register(adminApiAuthRoutes);
   fastify.register(adminMachineApiRoutes);
+  // 云端浏览器的费用与审计接口（PR-2b）：总览 / 流水 / 价目 / 对账
+  fastify.register(adminCloudApiRoutes);
   // 新后台（console）接口：迁移期与旧接口并行，共用同一套登录 Cookie
   fastify.register(consoleApiRoutes);
   fastify.register(demoRoutes);

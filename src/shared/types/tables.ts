@@ -10,6 +10,8 @@ export interface UserRow {
   credits: number;
   api_key: string | null;
   webhook_url: string | null;
+  /** 是否允许使用云端浏览器（0/1）；调度按它决定放置意图，默认 0 */
+  allow_cloud: number;
   created_at: string;
   updated_at: string;
 }
@@ -21,6 +23,12 @@ export interface SessionRow {
   port: number | null;
   status: SessionStatus;
   options: string | null;
+  /** 会话实际落在哪类机器（local / remote，启动成功时的快照） */
+  backend_type: string;
+  /** 远程会话的 provider 名；本地会话为 null */
+  remote_provider: string | null;
+  /** 厂商会话 id；本地会话为 null */
+  remote_session_id: string | null;
   start_time: string | null;
   end_time: string | null;
   disconnected_at: string | null;
@@ -45,6 +53,12 @@ export interface MachineRow {
   instance_count: number;
   max_instances: number;
   status: string;
+  /** 机器类型（local 本地 / remote 云端网关），机器端注册自报 */
+  backend_type: string;
+  /** 调度档位（primary / overflow / fallback），管理员可改 */
+  scheduling_tier: string;
+  /** 云端网关自报的 provider 列表（JSON 数组文本）；本地机器为 null */
+  remote_providers: string | null;
   last_seen: string;
   created_at: string;
   updated_at: string;

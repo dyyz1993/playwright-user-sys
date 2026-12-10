@@ -109,6 +109,28 @@ export type TypedHandler<T = unknown, U = unknown> = (
   reply: FastifyReply
 ) => Promise<ApiResponse<U>>;
 
+// 机器类型（machines.backend_type）：这台机器上的浏览器跑在哪
+export type MachineBackendType = 'local' | 'remote';
+
+// 调度档位（machines.scheduling_tier）：主力 = 有容量就一直用；扩容 = 主力都没有空位时介入；
+// 兜底 = 主力和扩容都不行（含回收空闲会话之后）才用。云端网关第一次注册默认 fallback
+export type SchedulingTier = 'primary' | 'overflow' | 'fallback';
+
+export const SCHEDULING_TIERS: readonly SchedulingTier[] = ['primary', 'overflow', 'fallback'];
+
+// 档位从低到高（调度时先看 primary，逐档上移）
+export const TIER_ORDER: readonly SchedulingTier[] = ['primary', 'overflow', 'fallback'];
+
+// 放置意图：这次请求允许落到哪类机器（local 只用本地 / any 都可以 / remote 只用云端）
+export type CloudPlacement = 'local' | 'any' | 'remote';
+
+/** 云端网关自报的一个 provider（machines.remote_providers JSON 数组的元素） */
+export interface RemoteProviderDescriptor {
+  name: string;
+  kind: string;
+  maxConcurrent: number;
+}
+
 // 会话创建参数
 // Note: Consider using ZodCreateSessionRequest from schemas for API validation
 export interface SessionCreateOptions {
@@ -147,6 +169,8 @@ export interface SessionCreateOptions {
   timezone?: string;
   // 追加到 Chromium 启动命令行的参数，只放行白名单内的开关（见 shared/validation/browser-args.ts）
   browserArgs?: string[];
+  // 是否允许使用云端浏览器：true 只用云端 / false 只用本地 / 不传由账号的 allow_cloud 决定
+  cloud?: boolean;
 }
 
 /**
@@ -183,6 +207,12 @@ export interface MachineInfo {
   instanceCount: number;
   maxInstances: number;
   status: 'online' | 'offline' | 'busy';
+  /** 机器类型（local 本地 / remote 云端网关），机器端注册自报 */
+  backendType: MachineBackendType;
+  /** 调度档位，管理员可改；云端网关第一次注册默认 fallback */
+  schedulingTier: SchedulingTier;
+  /** 云端网关自报的 provider 列表；本地机器为 null */
+  remoteProviders: RemoteProviderDescriptor[] | null;
   lastSeen: Date;
 }
 

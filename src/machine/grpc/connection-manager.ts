@@ -7,10 +7,14 @@ import { managerMessageSchema } from './request.schema.js';
 import { formatZodIssues } from '@shared/utils/validation.js';
 import type { ManagerMessage, HeartbeatRequest, MachineMessage } from '../../shared/types/grpc.js';
 
+// 会话减少后补发心跳的去抖窗口：一批会话接连关闭（批量回收、重启清理）只补一条，不打出一串
+const RESYNC_HEARTBEAT_DEBOUNCE_MS = 200;
+
 export class ConnectionManager {
   private call: grpc.ClientDuplexStream<MachineMessage, ManagerMessage> | null = null;
   private connected: boolean = false;
   private heartbeatInterval: NodeJS.Timeout | null = null;
+  private resyncHeartbeatTimer: NodeJS.Timeout | null = null;
   private lastManagerDataAt: number = Date.now();
   private machineId: string;
   private onDisconnected: () => void;
@@ -58,6 +62,8 @@ export class ConnectionManager {
       logger.info('管理端关闭了连接');
       this.connected = false;
       setGrpcConnected(false);
+      // 别再往已经断掉的流里补心跳
+      this.cancelResyncHeartbeat();
       // 心跳定时器保留运行：作为断线看门狗，每 30 秒触发 onReconnectNeeded 直至重连成功
       this.onDisconnected();
       this.onReconnectNeeded();
@@ -67,6 +73,7 @@ export class ConnectionManager {
       logger.error('连接错误:', error);
       this.connected = false;
       setGrpcConnected(false);
+      this.cancelResyncHeartbeat();
 
       if (
         error &&
@@ -170,6 +177,51 @@ export class ConnectionManager {
       clearInterval(this.heartbeatInterval);
       this.heartbeatInterval = null;
       logger.info('已停止心跳定时器');
+    }
+    this.cancelResyncHeartbeat();
+  }
+
+  /**
+   * 会话数减少（浏览器真正关闭、从会话表移除）后尽快补一条心跳：让管理端立刻按
+   * max(库内活跃会话, 机器上报) 把实例计数校正回来，不用等下一个心跳周期。
+   * 竞态背景：释放路径是管理端先结算落库（实例数 −1）再让机器关浏览器，机器在收到关闭
+   * 请求之前发出的心跳可能在结算之后才被处理，把实例数写回旧值（上报 1、库里 0），
+   * 期间「释放完马上再建」会被误拒。
+   *
+   * 只补减少不补增加：会话从创建那一刻起管理端就在库里算着它（建会话事务里 instance_count +1），
+   * 启动期上报反而可能把刚结算过的计数写回去。
+   *
+   * 去抖 RESYNC_HEARTBEAT_DEBOUNCE_MS：窗口内的多次关闭合并成一条；到点走 sendHeartbeat，
+   * 出错处理、断线判定沿用既有逻辑。未连接时直接忽略。
+   */
+  requestHeartbeatSoon(reason: string): void {
+    if (!this.connected || !this.call) {
+      logger.debug(`跳过补发心跳（未连接）: ${reason}`);
+      return;
+    }
+    // 已有待发的补发就复用：去抖窗口内的多次关闭合并成一条
+    if (this.resyncHeartbeatTimer) {
+      return;
+    }
+    this.resyncHeartbeatTimer = setTimeout(() => {
+      this.resyncHeartbeatTimer = null;
+      // end/error 会清定时器，这里是兜底：到点时连接可能已经断开，不能再往旧流里写
+      if (!this.connected || !this.call) {
+        logger.debug(`补发心跳时已断开，放弃: ${reason}`);
+        return;
+      }
+      logger.info(`会话减少后补发心跳 (${reason})`);
+      this.sendHeartbeat();
+    }, RESYNC_HEARTBEAT_DEBOUNCE_MS);
+    // 不持有事件循环：进程该退出时别被这个定时器拖着
+    this.resyncHeartbeatTimer.unref();
+  }
+
+  /** 清掉还没到点的补发定时器（流断开 / 停止时调用） */
+  private cancelResyncHeartbeat(): void {
+    if (this.resyncHeartbeatTimer) {
+      clearTimeout(this.resyncHeartbeatTimer);
+      this.resyncHeartbeatTimer = null;
     }
   }
 

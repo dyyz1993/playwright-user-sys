@@ -4,6 +4,7 @@ import { logger } from '@shared/utils/logger.js';
 import type { Session } from './types.js';
 import { crudMethods } from './session-crud.model.js';
 import { calculateCreditsUsed } from '../../shared/utils/credits-calculator.js';
+import { settleCloudUsage, markCloudUsageReclaimed } from '../../services/cloud-usage-ledger.service.js';
 
 /** 会话终态：进入后不再重复结算 / 扣费 / 递减机器实例计数 */
 const TERMINAL_SESSION_STATUSES: SessionStatus[] = [
@@ -12,6 +13,23 @@ const TERMINAL_SESSION_STATUSES: SessionStatus[] = [
   SessionStatus.EXPIRED,
   SessionStatus.COMPLETED,
 ];
+
+/**
+ * markExpired 的过期原因 → 流水的结束原因（PR-2b）。
+ * 空闲 / 活动超时、兜底清理和远端断开能区分就区分（原样透传）；
+ * 其余（resource_pressure / connect_timeout 等）统一 expired。
+ */
+function endReasonForExpired(reason?: string): string {
+  if (
+    reason === 'idle_timeout' ||
+    reason === 'activity_timeout' ||
+    reason === 'swept' ||
+    reason === 'remote_disconnected'
+  ) {
+    return reason;
+  }
+  return 'expired';
+}
 
 export const statusMethods = {
   async markMachineSessionsAsDisconnected(machineId: string): Promise<number> {
@@ -48,17 +66,20 @@ export const statusMethods = {
    * - 传 `{ status: SessionStatus.ERROR }`：最终状态为 ERROR，记录 error_message，不写 disconnected_at；
    *   用于机器离线等异常结束的场景；终态守卫、时长计算、差额扣点、点数不足扣到 0、
    *   credit_history、instance_count 递减都不变。
+   * - 传 `{ endReason }`：云端用量流水（PR-2b）的结束原因照抄机器端带来的 reason
+   *   （如 remote_disconnected）；不传时按场景给默认值（断开 disconnected / 机器离线 machine_offline）。
    */
   async markDisconnected(
     id: string,
     duration: number,
-    options?: { status?: SessionStatus.DISCONNECTED | SessionStatus.ERROR; error?: string }
+    options?: { status?: SessionStatus.DISCONNECTED | SessionStatus.ERROR; error?: string; endReason?: string }
   ): Promise<Session | null> {
     const { logger } = await import('@shared/utils/logger.js');
 
     const finalStatus = options?.status === SessionStatus.ERROR ? SessionStatus.ERROR : SessionStatus.DISCONNECTED;
     const isError = finalStatus === SessionStatus.ERROR;
     const actionLabel = isError ? '标记会话为错误' : '标记会话已断开';
+    const usageEndReason = options?.endReason ?? (isError ? 'machine_offline' : 'disconnected');
 
     await db.transaction(async (trx) => {
       const session = await trx('sessions').where({ id }).first();
@@ -151,6 +172,12 @@ export const statusMethods = {
           logger.info(`已递减机器实例计数 (${session.machine_id}), 会话: ${id}`);
         }
 
+        // 云端用量流水（PR-2b）：机器离线统一结算（status: ERROR）记 machine_offline，普通断开记 disconnected；
+        // 同一事务里关记录，幂等（WHERE ended_at IS NULL），只对有流水的会话生效
+        if (session.backend_type === 'remote') {
+          await settleCloudUsage(id, usageEndReason, { trx, now: new Date() });
+        }
+
         const creditsToDeduct = Math.max(0, creditsUsed - initialCreditsUsed);
 
         if (creditsToDeduct > 0) {
@@ -205,8 +232,10 @@ export const statusMethods = {
   /**
    * 会话刚被按「客户端断开」结算（disconnected），随后机器端报告它其实是被回收的（closed + 回收原因）：
    * 机器端回收时会关浏览器，客户端连接会先断，disconnected 可能先到一步（端到端实测）。
-   * 这里只把结果改成「已过期 + 原因」，计费、时长、机器实例计数都保持断开结算时的值（那一步已经做过）。
-   * 只对 status = disconnected 的行生效：返回更新后的会话；已被别的流程改走或不存在时返回 null。
+   * 这里只把结果改成「已过期 + 原因」，计费、时长、机器实例计数都保持断开结算时的值（那一步已经做过）；
+   * 云端用量流水（PR-2b）已经按 disconnected 关掉的，也只把 end_reason 跟着改成回收原因（时长和钱不动）。
+   * 只对 status = disconnected 的行生效：返回更新后的会话；已被别的流程改走或不存在时返回 null
+   * （返回 null 时流水也不会被改——重复上报在这里被挡住）。
    */
   async markReclaimedAfterDisconnect(id: string, reason: string): Promise<Session | null> {
     const updateResult = await db('sessions')
@@ -214,7 +243,15 @@ export const statusMethods = {
       .update({ status: SessionStatus.EXPIRED, error_message: reason, updated_at: new Date() });
 
     const rowsAffected = Array.isArray(updateResult) ? updateResult[0] : updateResult;
-    return rowsAffected > 0 ? crudMethods.findById(id) : null;
+    if (!(rowsAffected > 0)) {
+      return null;
+    }
+
+    const session = await crudMethods.findById(id);
+    if (session?.backend_type === 'remote') {
+      await markCloudUsageReclaimed(id, reason);
+    }
+    return session;
   },
 
   /**
@@ -308,6 +345,12 @@ export const statusMethods = {
               updated_at: new Date(),
             });
           logger.info(`已递减机器实例计数 (${current.machine_id}), 会话: ${id}`);
+        }
+
+        // 云端用量流水（PR-2b）：空闲 / 活动超时记 idle_timeout / activity_timeout，兜底清理记 swept，
+        // 其它过期原因统一 expired；同一事务里关记录，幂等
+        if (current.backend_type === 'remote') {
+          await settleCloudUsage(id, endReasonForExpired(reason), { trx, now: new Date() });
         }
 
         const creditsToDeduct = Math.max(0, creditsUsed - (current.credits_used || 0));

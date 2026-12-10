@@ -20,6 +20,10 @@ export async function clearAllTables() {
   await db('webhook_events').delete();
   await db('machines').delete();
   await db('users').delete();
+  // 云端用量（PR-2b）：流水 / 价目 / 对账一起清，避免跨用例串数
+  await db('remote_browser_usage').delete();
+  await db('remote_provider_pricing').delete();
+  await db('remote_usage_reconciliation').delete();
 }
 
 /**

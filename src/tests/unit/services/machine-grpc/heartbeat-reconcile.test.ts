@@ -277,14 +277,15 @@ describe('ConnectionMessageHandler - heartbeat reconcile', () => {
       expect(webhookTypes()).toEqual([WebhookEventType.SESSION_EXPIRED]);
     });
 
-    it('HR-13: reason 是未知值（将来的机器端新增原因）→ 走原有的 markDisconnected + session.disconnected', async () => {
+    it('HR-13: reason 是未知值（将来的机器端新增原因）→ 走原有的 markDisconnected + session.disconnected，reason 照抄进流水的 endReason', async () => {
       mockSessionFindById.mockResolvedValue(session(SessionStatus.CONNECTED));
 
       await handler.handle('machine-1', {
         session_status: { session_id: 'sess-1', status: 'closed', duration: 5, reason: 'some_future_reason' },
       });
 
-      expect(mockMarkDisconnected).toHaveBeenCalledWith('sess-1', 5);
+      // PR-2b 评审 1-i：机器端带的 reason 一律照抄（endReason），管理端不认识也不丢
+      expect(mockMarkDisconnected).toHaveBeenCalledWith('sess-1', 5, { endReason: 'some_future_reason' });
       expect(mockMarkExpired).not.toHaveBeenCalled();
       expect(webhookTypes()).toEqual([WebhookEventType.SESSION_DISCONNECTED]);
     });

@@ -133,6 +133,11 @@ export const sessionScreenshotSchema = z.object({
   screenshot_url: screenshotUrlSchema,
 });
 
+/** 机器端截图失败回报（session_screenshot_failed）：不带原因，管理端收到后唤醒等新截图的请求 */
+export const sessionScreenshotFailedSchema = z.object({
+  session_id: sessionIdSchema,
+});
+
 /**
  * machine 会上报、handler 认识的状态：
  * - switch 实际处理的五个：connected / disconnected / active / closed / error
@@ -182,6 +187,10 @@ export const heartbeatMessageSchema = z.object({ machine_id: machineIdSchema, he
 export const sessionScreenshotMessageSchema = z.object({
   machine_id: machineIdSchema,
   session_screenshot: sessionScreenshotSchema.nullable(),
+});
+export const sessionScreenshotFailedMessageSchema = z.object({
+  machine_id: machineIdSchema,
+  session_screenshot_failed: sessionScreenshotFailedSchema.nullable(),
 });
 export const sessionStatusMessageSchema = z.object({
   machine_id: machineIdSchema,

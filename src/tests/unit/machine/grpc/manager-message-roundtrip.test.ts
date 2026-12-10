@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as protoLoader from '@grpc/proto-loader';
 import { fileURLToPath } from 'url';
 import { readFileSync } from 'fs';
-import type { ManagerMessage } from '@shared/types/grpc.js';
+import type { ManagerMessage, MachineMessage } from '@shared/types/grpc.js';
 
 vi.mock('../../../../machine/grpc/system-info.js', () => ({
   getCpuUsage: vi.fn().mockReturnValue(45.5),
@@ -110,6 +110,34 @@ describe('ManagerMessage 线上往返', () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// MachineMessage 方向（machine → manager）：截图失败回报 session_screenshot_failed
+// ---------------------------------------------------------------------------
+
+const MachineMessageType = definition['machine.MachineMessage'] as protoLoader.MessageDefinition<
+  Record<string, unknown>
+>;
+
+/** MachineMessage 的线上往返：serialize + deserialize，看还剩什么 */
+function machineMessageOverTheWire(message: MachineMessage): Record<string, unknown> {
+  const buffer = Buffer.from(MachineMessageType.serialize(message as Record<string, unknown>));
+  return MachineMessageType.deserialize(buffer, MachineMessageType);
+}
+
+describe('MachineMessage 线上往返（截图失败回报）', () => {
+  it('session_screenshot_failed 带着会话 id 往返后保留，且不是 0 字节', () => {
+    const message: MachineMessage = {
+      machine_id: 'machine-001',
+      session_screenshot_failed: { session_id: 'sess-1' },
+    };
+    const buffer = Buffer.from(MachineMessageType.serialize(message as Record<string, unknown>));
+    expect(buffer.length).toBeGreaterThan(0);
+
+    const received = machineMessageOverTheWire(message);
+    expect(received.session_screenshot_failed).toMatchObject({ session_id: 'sess-1' });
+  });
+});
+
 describe('真实 proto 往返之后交给 machine 的 handleManagerMessage', () => {
   let dataHandler: (_message: unknown) => void;
 
@@ -153,5 +181,67 @@ describe('真实 proto 往返之后交给 machine 的 handleManagerMessage', () 
 
     expect(mockBrowserService.closeAllBrowsers).not.toHaveBeenCalled();
     expect(mockBrowserService.takeScreenshot).not.toHaveBeenCalled();
+  });
+});
+
+describe('机器端截图失败回报（request_screenshot → session_screenshot_failed）', () => {
+  const sessionId = '6f1c1a2e-3b4d-4c5e-8f90-a1b2c3d4e5f6';
+  let dataHandler: (_message: unknown) => void;
+  let mockWrite: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    const handlers: Record<string, (_message: unknown) => void> = {};
+    mockWrite = vi.fn().mockReturnValue(true);
+    const mockCall = {
+      on: vi.fn((event: string, handler: (_message: unknown) => void) => {
+        handlers[event] = handler;
+      }),
+      write: mockWrite,
+      end: vi.fn(),
+    };
+    const cm = new ConnectionManager('machine-001', vi.fn(), vi.fn());
+    cm.setConnected(true);
+    cm.setupStreamHandlers(mockCall as unknown as Record<string, unknown>);
+    dataHandler = handlers['data'];
+  });
+
+  /** handleManagerMessage 是异步的，等微任务 + 定时器跑完再看结果 */
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+  function sendScreenshotRequest() {
+    dataHandler(overTheWire({ request_screenshot: { session_id: sessionId } } as ManagerMessage));
+  }
+
+  it('takeScreenshot 返回 undefined（截图失败）时往流里写 session_screenshot_failed（带会话 id）', async () => {
+    mockBrowserService.takeScreenshot.mockResolvedValue(undefined);
+
+    sendScreenshotRequest();
+    await settle();
+
+    expect(mockWrite).toHaveBeenCalledTimes(1);
+    const written = mockWrite.mock.calls[0][0] as MachineMessage;
+    expect(written.machine_id).toBe('machine-001');
+    expect(written.session_screenshot_failed).toEqual({ session_id: sessionId });
+  });
+
+  it('takeScreenshot 抛错时也写 session_screenshot_failed', async () => {
+    mockBrowserService.takeScreenshot.mockRejectedValue(new Error('Target closed'));
+
+    sendScreenshotRequest();
+    await settle();
+
+    expect(mockWrite).toHaveBeenCalledTimes(1);
+    const written = mockWrite.mock.calls[0][0] as MachineMessage;
+    expect(written.session_screenshot_failed).toEqual({ session_id: sessionId });
+  });
+
+  it('截图成功时不写失败回报（照旧由 sessionScreenshot 事件回报）', async () => {
+    mockBrowserService.takeScreenshot.mockResolvedValue('/screenshots/a.jpeg');
+
+    sendScreenshotRequest();
+    await settle();
+
+    expect(mockWrite).not.toHaveBeenCalled();
   });
 });

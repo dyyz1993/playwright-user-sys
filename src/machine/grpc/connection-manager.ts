@@ -372,10 +372,17 @@ export class ConnectionManager {
         browserService
           .takeScreenshot(session_id)
           .then((url) => {
-            logger.info(`截图完成 (sessionId: ${session_id}): ${url}`);
+            if (url) {
+              logger.info(`截图完成 (sessionId: ${session_id}): ${url}`);
+              return;
+            }
+            // 截图失败也要回报：管理端的截图接口在等这个会话的新图，不回报它只能等到超时才放行
+            logger.warn(`截图失败，回报管理端 (sessionId: ${session_id})`);
+            this.sendSessionScreenshotFailed(session_id);
           })
           .catch((error: unknown) => {
             logger.error(`截图失败 (sessionId: ${session_id}):`, error);
+            this.sendSessionScreenshotFailed(session_id);
           });
         return;
       }
@@ -389,6 +396,31 @@ export class ConnectionManager {
       }
     } catch (error: unknown) {
       logger.error(`处理来自管理服务器的消息时出错:`, error);
+    }
+  }
+
+  /**
+   * 截图失败回报（session_screenshot_failed）：让管理端立刻放行等这个会话新截图的请求，
+   * 不用等它超时。成功路径不走这里（由 browserService 的 sessionScreenshot 事件回报 session_screenshot）。
+   */
+  private sendSessionScreenshotFailed(sessionId: string): void {
+    if (!this.connected || !this.call) {
+      logger.warn(`无法发送截图失败回报，未连接到管理服务器 (sessionId: ${sessionId})`);
+      return;
+    }
+
+    const message: MachineMessage = {
+      machine_id: this.machineId,
+      session_screenshot_failed: { session_id: sessionId },
+    };
+
+    try {
+      const writeResult = this.call.write(message);
+      if (writeResult === false) {
+        logger.warn(`发送截图失败回报缓冲区已满，等待排空 (sessionId: ${sessionId})`);
+      }
+    } catch (error: unknown) {
+      logger.error(`发送截图失败回报失败 (sessionId: ${sessionId}):`, error);
     }
   }
 

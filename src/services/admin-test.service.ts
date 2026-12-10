@@ -15,6 +15,8 @@ import type {
   SeedSessionInput,
   SeedCreditRowInput,
   SeedLogRowInput,
+  SeedCloudUsageRowInput,
+  SeedCloudReconciliationRowInput,
 } from '../schemas/admin-api.schema.js';
 
 /** 造数结果：各类数据新建后的 id，顺序与入参一致 */
@@ -24,6 +26,8 @@ export interface SeedResult {
   sessions: string[];
   creditHistory: number[];
   operationLogs: number[];
+  cloudUsage: number[];
+  cloudReconciliation: number[];
 }
 
 /** 清理结果：每类删了多少行（files 是落盘文件个数，不是表行数） */
@@ -34,6 +38,8 @@ export interface ClearSeededResult {
   creditHistory: number;
   operationLogs: number;
   files: number;
+  cloudUsage: number;
+  cloudReconciliation: number;
 }
 
 export async function createTestSessions(count: number, userId: number) {
@@ -187,8 +193,101 @@ async function seedLogRow(input: SeedLogRowInput, adminId: number | undefined, i
   ids.push(Number(id));
 }
 
+/** 默认价目种子：与 remote-pricing.model.ts 的内置默认一致的两家，端到端里改价目后用它重置 */
+const DEFAULT_CLOUD_PRICING_SEED = [
+  {
+    provider_kind: 'cloudflare',
+    display_name: 'Cloudflare Browser Run',
+    currency: 'USD',
+    price_per_hour: 0.09,
+    billing_increment_seconds: 1,
+    free_daily_seconds: 600,
+    free_monthly_seconds: null,
+    quota_reset_hour_utc: 0,
+    daily_budget_seconds: 1800,
+    source_url: 'https://developers.cloudflare.com/browser-rendering/platform/pricing/',
+    notes: null,
+  },
+  {
+    provider_kind: 'hyperbrowser',
+    display_name: 'Hyperbrowser',
+    currency: 'USD',
+    price_per_hour: 0.1,
+    billing_increment_seconds: 1,
+    free_daily_seconds: null,
+    free_monthly_seconds: null,
+    quota_reset_hour_utc: 0,
+    daily_budget_seconds: null,
+    source_url: null,
+    notes: null,
+  },
+];
+
+async function seedCloudUsageRow(input: SeedCloudUsageRowInput, ids: number[]): Promise<void> {
+  const [id] = await db('remote_browser_usage')
+    .insert({
+      session_id: input.session_id,
+      user_id: input.user_id,
+      machine_id: input.machine_id ?? null,
+      provider: input.provider,
+      provider_kind: input.provider_kind,
+      provider_session_id: input.provider_session_id ?? null,
+      scheduling_tier: input.scheduling_tier,
+      placement: input.placement,
+      started_at: new Date(input.started_at),
+      segment_started_at: new Date(input.segment_started_at ?? input.started_at),
+      ended_at: input.ended_at === undefined || input.ended_at === null ? null : new Date(input.ended_at),
+      duration_seconds: input.duration_seconds,
+      end_reason: input.end_reason ?? null,
+      pricing_id: input.pricing_id ?? null,
+      unit_price_per_hour: input.unit_price_per_hour,
+      currency: input.currency,
+      billing_increment_seconds: input.billing_increment_seconds,
+      free_daily_seconds: input.free_daily_seconds ?? null,
+      free_monthly_seconds: input.free_monthly_seconds ?? null,
+      quota_reset_hour_utc: input.quota_reset_hour_utc,
+      billable_seconds: input.billable_seconds,
+      estimated_cost: input.estimated_cost,
+      free_quota_seconds: input.free_quota_seconds,
+      charged_cost: input.charged_cost,
+    })
+    .onConflict('session_id')
+    .ignore();
+  if (id !== undefined) ids.push(Number(id));
+}
+
+async function seedCloudReconciliationRow(input: SeedCloudReconciliationRowInput, ids: number[]): Promise<void> {
+  const [id] = await db('remote_usage_reconciliation')
+    .insert({
+      period: input.period,
+      provider_kind: input.provider_kind,
+      our_seconds: input.our_seconds,
+      our_cost: input.our_cost,
+      reported_seconds: input.reported_seconds ?? null,
+      reported_cost: input.reported_cost ?? null,
+      entered_by: null,
+      note: input.note ?? null,
+    })
+    .onConflict(['period', 'provider_kind'])
+    .merge();
+  if (id !== undefined) ids.push(Number(id));
+}
+
+/** 价目重置为默认种子（upsert：管理员改过之后用例结束后也回到这个基线） */
+export async function resetCloudPricingSeed(): Promise<number> {
+  let count = 0;
+  for (const item of DEFAULT_CLOUD_PRICING_SEED) {
+    await db('remote_provider_pricing')
+      .insert(item)
+      .onConflict('provider_kind')
+      .merge();
+    count += 1;
+  }
+  return count;
+}
+
 /**
- * 端到端造数：按给定字段原样插入五类数据，返回各类新建的 id（顺序与入参一致）。
+ * 端到端造数：按给定字段原样插入数据，返回各类新建的 id（顺序与入参一致）。
  * 只在 ENABLE_E2E_TEST_ROUTES=true 的环境开放（test.routes.ts 控制注册），字段口径见
  * 03-验收标准/00-全局.md 第 3.2 节。
  */
@@ -199,6 +298,8 @@ export async function seed(body: SeedBody, adminId: number | undefined): Promise
     sessions: [],
     creditHistory: [],
     operationLogs: [],
+    cloudUsage: [],
+    cloudReconciliation: [],
   };
 
   for (const input of body.users) {
@@ -219,6 +320,18 @@ export async function seed(body: SeedBody, adminId: number | undefined): Promise
 
   for (const input of body.operationLogs) {
     await seedLogRow(input, adminId, result.operationLogs);
+  }
+
+  for (const input of body.cloudUsage) {
+    await seedCloudUsageRow(input, result.cloudUsage);
+  }
+
+  for (const input of body.cloudReconciliation) {
+    await seedCloudReconciliationRow(input, result.cloudReconciliation);
+  }
+
+  if (body.cloudPricingReset) {
+    await resetCloudPricingSeed();
   }
 
   return result;
@@ -263,6 +376,8 @@ export async function clearSeeded(prefix: string): Promise<ClearSeededResult> {
     creditHistory: 0,
     operationLogs: 0,
     files: 0,
+    cloudUsage: 0,
+    cloudReconciliation: 0,
   };
 
   // 前缀匹配用 JS 精确 startsWith，不走 SQL LIKE：LIKE 里 _ / % 是通配符，e2e_ 会误伤 e2ex…
@@ -273,6 +388,16 @@ export async function clearSeeded(prefix: string): Promise<ClearSeededResult> {
   const machineIds = allMachines.filter((machine) => machine.hostname.startsWith(prefix)).map((machine) => machine.id);
 
   // 会话：造数用户的，以及挂在造数机器上的
+  // 云端流水：造数用户的，以及挂在造数机器上的
+  if (userIds.length > 0 || machineIds.length > 0) {
+    result.cloudUsage = await db('remote_browser_usage')
+      .where((builder) => {
+        if (userIds.length > 0) builder.orWhereIn('user_id', userIds);
+        if (machineIds.length > 0) builder.orWhereIn('machine_id', machineIds);
+      })
+      .del();
+  }
+
   if (userIds.length > 0 || machineIds.length > 0) {
     result.sessions = await db('sessions')
       .where((builder) => {
@@ -292,6 +417,16 @@ export async function clearSeeded(prefix: string): Promise<ClearSeededResult> {
       .del();
 
     result.users = await db('users').whereIn('id', userIds).del();
+  }
+
+  // 云端对账：造数行的 note 固定以造数前缀开头（schema 注释里写明），前缀之外的一律不碰
+  const allRecon = (await db('remote_usage_reconciliation').select('id', 'note')) as Array<{
+    id: number;
+    note: string | null;
+  }>;
+  const reconIds = allRecon.filter((row) => (row.note ?? '').startsWith(prefix)).map((row) => row.id);
+  if (reconIds.length > 0) {
+    result.cloudReconciliation = await db('remote_usage_reconciliation').whereIn('id', reconIds).del();
   }
 
   if (machineIds.length > 0) {

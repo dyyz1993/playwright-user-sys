@@ -2,12 +2,15 @@
  * 远程启动路径 PR-1b（提速 / UA 对齐 / 关闭日志 / 断线原因）单元测试。
  * puppeteer.connect 全程 mock，不起真浏览器、不碰网：
  * - 并行化：页面级设置与浏览器级预注入并行发起（串行实现会在 R2-P1 上死锁）；各步骤调用次数与入参不变
- * - UA 版本对齐：browser.version() 的 Chrome 主版本（如 152）写回 UA / appVersion / userAgentData 品牌与请求头，
- *   GREASE 品牌（Not(A:Brand）不动；拿不到版本时保持指纹原值
+ * - UA 版本对齐：只作用于「指纹生成器生成的 UA」——browser.version() 的 Chrome 主版本（如 152）写回
+ *   UA / appVersion / userAgentData 品牌与请求头，GREASE 品牌（Not(A:Brand）不动；调用方显式传的
+ *   userAgent 原样生效、不改写（与本地路径 --user-agent= 一致）；拿不到版本时保持指纹原值
+ * - 注册之前任何一步失败（如 pages() 断连）→ 兜底 provider.closeSession + 释放本地连接 + 原样上抛
+ *   （带 keepAlive 的适配器不会跟着停，没人关会一直计费）
  * - 远程分支不再做文件选择器观察（本机文件上传在云端会话入口就被 remote-file-guard 拒绝）；
  *   剪贴板 / 文件点击拦截 / 反检测合并成一次 evaluateOnNewDocument + 一次 evaluate，注册顺序不变
- * - 断线：关闭流程中的 disconnected 只打 INFO（原来是误导的 WARN）；非关闭断开打 WARN 并以
- *   remote_disconnected 上报（closeBrowser 收到 reason，沿 sessionClosed 事件 → gRPC session_status.reason）
+ * - 断线：关闭流程中的 disconnected 只打 INFO（原来是误导的 WARN）；启动途中断开单独 WARN；
+ *   非关闭断开打 WARN 并以 remote_disconnected 上报（沿 sessionClosed 事件 → gRPC session_status.reason）
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
@@ -129,14 +132,17 @@ const UPSTREAM_WS = 'ws://127.0.0.1:9222/devtools/browser/mock-1';
 interface Deferred<T> {
   promise: Promise<T>;
   resolve: (value: T) => void;
+  reject: (reason?: unknown) => void;
 }
 
 function createDeferred<T>(): Deferred<T> {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((res) => {
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
     resolve = res;
+    reject = rej;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 function makeChrome142Fingerprint(): Record<string, unknown> {
@@ -392,27 +398,38 @@ describe('UA 版本对齐', () => {
     expect(applyFingerprintToPage.mock.calls[0][1]).toBe(fingerprint);
   });
 
-  it('R2-P6: 客户端自带 UA 时同样对齐主版本；指纹 UA 与之保持同步', async () => {
+  it('R2-P6: 调用方显式传的 userAgent 原样生效，UA/appVersion/brands/请求头都不改写（与本地路径一致）', async () => {
     const page = makePage();
     const fingerprint = makeChrome142Fingerprint();
     fingerprintHolder.value = fingerprint;
     mockConnect.mockResolvedValue(makeRemoteBrowser(page, 'HeadlessChrome/153.0.1.2'));
 
-    await launchBrowser(state, SESSION_ID, { userId: 7, userAgent: 'TestUA Chrome/142.0.0.0 Safari/537.36' });
+    const explicitUa = 'TestUA Chrome/142.0.0.0 Safari/537.36';
+    await launchBrowser(state, SESSION_ID, { userId: 7, userAgent: explicitUa });
 
-    expect(page.setUserAgent).toHaveBeenCalledWith('TestUA Chrome/153.0.0.0 Safari/537.36');
+    // 显式 UA 原样生效：哪怕和远端真实主版本（153）对不上也不改——这是调用方的选择
+    expect(page.setUserAgent).toHaveBeenCalledWith(explicitUa);
+    // 指纹侧同步显式 UA（原有行为），其余指纹特征保持原值、不被对齐
     const nav = (fingerprint.fingerprint as Record<string, unknown>).navigator as Record<string, unknown>;
-    expect(nav.userAgent).toBe('TestUA Chrome/153.0.0.0 Safari/537.36');
+    expect(nav.userAgent).toBe(explicitUa);
+    expect(nav.appVersion).toContain('Chrome/142.0.0.0');
+    const uaData = nav.userAgentData as Record<string, unknown>;
+    expect(uaData.brands).toEqual([
+      { brand: 'Not(A:Brand', version: '99' },
+      { brand: 'Chromium', version: '142' },
+      { brand: 'Google Chrome', version: '142' },
+    ]);
+    expect(fingerprint.headers).toEqual({ 'User-Agent': explicitUa });
   });
 
-  it('R2-P7: 拿不到远端版本（无 version / 解析不出 Chrome 主版本）→ 跳过对齐，其余照常', async () => {
+  it('R2-P7: 拿不到远端版本（无 version 方法）→ 指纹 UA 保持原值，启动照常', async () => {
     const page = makePage();
     fingerprintHolder.value = makeChrome142Fingerprint();
     mockConnect.mockResolvedValue(makeRemoteBrowser(page)); // 没有 version 方法
 
-    const instance = await launchBrowser(state, SESSION_ID, { userId: 7, userAgent: 'TestUA/1.0' });
+    const instance = await launchBrowser(state, SESSION_ID, { userId: 7 });
 
-    expect(page.setUserAgent).toHaveBeenCalledWith('TestUA/1.0');
+    expect(page.setUserAgent).toHaveBeenCalledWith(expect.stringContaining('Chrome/142.0.0.0'));
     expect(instance.remote).toBeDefined();
   });
 
@@ -508,5 +525,52 @@ describe('断线原因（remote_disconnected）与关闭日志', () => {
     await vi.advanceTimersByTimeAsync(61_000);
 
     expect(state.closeBrowser).toHaveBeenCalledWith(SESSION_ID, 'remote_disconnected');
+  });
+
+  it('R2-P15: 启动途中（会话还没注册）断开 → 单独 WARN「启动途中断开」，不调 closeBrowser', async () => {
+    const page = makePage();
+    const browser = makeRemoteBrowser(page);
+    const pagesGate = createDeferred<ReturnType<typeof makePage>>();
+    browser.pages = vi.fn(() => pagesGate.promise);
+    mockConnect.mockResolvedValue(browser);
+    mockLogger.warn.mockClear();
+    mockLogger.info.mockClear();
+
+    const launchPromise = launchBrowser(state, SESSION_ID, { userId: 7 });
+    // 等 disconnected 处理器挂上（connect 之后、pages() 返回之前），再模拟连接断开
+    for (let i = 0; i < 100; i++) {
+      if (browser.on.mock.calls.some(([event]) => event === 'disconnected')) break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(browser.on.mock.calls.some(([event]) => event === 'disconnected')).toBe(true);
+    getDisconnectedHandler(browser)();
+
+    expect(mockLogger.warn).toHaveBeenCalledTimes(1);
+    expect(mockLogger.warn.mock.calls[0][0]).toContain('启动途中断开');
+    expect(state.closeBrowser).not.toHaveBeenCalled();
+    expect(state.sessions.has(SESSION_ID)).toBe(false);
+
+    // 随后初始化步骤失败：启动失败 + 兜底关远端（与 R2-P14 同一条路径）
+    pagesGate.reject(new Error('cdp connection gone'));
+    await expect(launchPromise).rejects.toThrow(/cdp connection gone/);
+  });
+});
+
+describe('注册之前失败的兜底（防 keepAlive 型适配器的孤儿计费会话）', () => {
+  it('R2-P14: connect 成功后 pages() 失败 → closeSession 恰好一次、本地连接释放、错误原样上抛、会话不注册', async () => {
+    const page = makePage();
+    const browser = makeRemoteBrowser(page);
+    browser.pages = vi.fn(async () => {
+      throw new Error('cdp connection gone');
+    });
+    mockConnect.mockResolvedValue(browser);
+    const closeSessionSpy = vi.spyOn(staticProvider, 'closeSession');
+
+    await expect(launchBrowser(state, SESSION_ID, { userId: 7 })).rejects.toThrow(/cdp connection gone/);
+
+    expect(closeSessionSpy).toHaveBeenCalledTimes(1);
+    expect(closeSessionSpy).toHaveBeenCalledWith(SESSION_ID);
+    expect(browser.close).toHaveBeenCalledTimes(1);
+    expect(state.sessions.has(SESSION_ID)).toBe(false);
   });
 });

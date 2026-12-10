@@ -300,14 +300,24 @@ export async function launchRemoteBrowser(
   }
 
   // ---- 浏览器级事件：断线按会话结束处理 + 兜底关远端 ----
-  // 连接一建立就挂上（原来挂在页面设置之后），断线窗口只会更小。
-  // PR-1b：正常关闭（收到关闭请求 → closeBrowser 在途）触发的 disconnected 是预期内的，只打 INFO；
-  // 非关闭导致的断开（厂商回收 / 网络断开）才打 WARN，并以 remote_disconnected 上报结束原因，
-  // 管理端（PR-2b）靠这个字符串把结束原因记进费用流水
+  // 连接一建立就挂上（原来挂在页面设置之后），断线窗口只会更小。四种情况分开：
+  // - 关闭流程（closeBrowser 在途）触发的 disconnected：预期内（browser.close() 本来就断 CDP），只打 INFO；
+  // - 会话还没注册就断（启动途中）：启动会跟着失败并走兜底关远端，单独打 WARN 让它可见；
+  // - 注册过、但会话已随关闭清掉之后的迟到事件：安静收尾（INFO），不打扰；
+  // - 其余（厂商回收 / 网络断开）：打 WARN，并以 remote_disconnected 上报结束原因，
+  //   管理端（PR-2b）靠这个字符串把结束原因记进费用流水
+  let sessionRegistered = false;
   browser.on('targetchanged', handleTargetChangeHandler(sessionId) as unknown as Parameters<typeof browser.on>[1]);
   browser.on('disconnected', () => {
-    if (state.closingSessions.has(sessionId) || !state.sessions.has(sessionId)) {
-      // 关闭流程（含启动失败清理）里的断开：browser.close() 本来就会断开 CDP 连接，预期内
+    if (state.closingSessions.has(sessionId)) {
+      logger.info(`远程浏览器已关闭 (sessionId: ${sessionId})`);
+      return;
+    }
+    if (!sessionRegistered) {
+      logger.warn(`远程浏览器在启动途中断开，本次启动将失败并兜底关闭远端会话 (sessionId: ${sessionId})`);
+      return;
+    }
+    if (!state.sessions.has(sessionId)) {
       logger.info(`远程浏览器已关闭 (sessionId: ${sessionId})`);
       return;
     }
@@ -319,300 +329,340 @@ export async function launchRemoteBrowser(
       .catch((error: unknown) => logger.error(`关闭断开连接的浏览器时出错 (sessionId: ${sessionId}):`, error));
   });
 
-  // ---- 第一波并行：取初始页面 + 取远端浏览器版本（都是浏览器级 CDP，互不依赖）。
-  // 指纹生成是纯 CPU，趁两个 CDP 往返在飞的时候算，不占串行时间。 ----
-  const pagesPromise = timer.mark('browser.pages', browser.pages());
-  const versionPromise = timer.mark(
-    'browser.version',
-    Promise.resolve(browser.version?.())
-      .then((version) => (typeof version === 'string' ? version : undefined))
-      .catch((error: unknown) => {
-        logger.debug(`获取远端浏览器版本失败，跳过 UA 对齐 (sessionId: ${sessionId}):`, (error as Error)?.message);
-        return undefined;
-      })
-  );
-
-  // ---- 页面级设置：与本地路径的 primaryPage 处理保持一致 ----
-  const fingerprint = generateFingerprint(options);
-  if (fingerprint && !options.userAgent) {
-    options.userAgent = fingerprint.fingerprint.navigator.userAgent;
-  } else if (fingerprint && options.userAgent) {
-    fingerprint.fingerprint.navigator.userAgent = options.userAgent;
-    if (fingerprint.headers?.['User-Agent']) {
-      fingerprint.headers['User-Agent'] = options.userAgent;
-    }
-  }
-  // UA 版本对齐（PR-1b）：必须赶在任何 UA 生效（setUserAgent / 预注入 / 指纹注入）之前
-  const realBrowserVersion = await versionPromise;
-  const remoteMajor = realBrowserVersion ? extractChromeMajor(realBrowserVersion) : undefined;
-  if (remoteMajor && options.userAgent) {
-    options.userAgent = replaceChromeVersionsInText(options.userAgent, remoteMajor);
-    if (!fingerprint) {
-      logger.info(`UA 主版本已对齐到远端浏览器 ${remoteMajor} (sessionId: ${sessionId})`);
-    }
-  }
-  if (realBrowserVersion && fingerprint) {
-    alignFingerprintWithRemoteBrowser(fingerprint, realBrowserVersion, sessionId);
-  }
-  const initialConfig = {
-    ...DEFAULT_SESSION_CONFIG,
-    ...(options.sessionConfig || {}),
-  };
-  initialConfig.remoteCursorCalibrated = false;
-  if (initialConfig.remoteCursor === true) {
-    initialConfig.remoteCursor = false;
-    logger.warn(`Initial remote cursor request rejected without calibration (sessionId: ${sessionId})`);
-  }
-
-  const primaryPage = (await pagesPromise)[0];
-
-  // ---- 第二波并行：页面级设置（UA / 视口 / 时区，页面级 CDP，互不依赖）
-  // 与浏览器级预注入（attachPageInitHandlers，浏览器级 CDP）。两组互不依赖。 ----
-  // 闭包里用局部量：options 的属性在闭包里拿不到 TS 的收窄
-  const initialUserAgent = options.userAgent;
-  const initialViewport = options.viewport;
-  const initialTimezone = options.timezone;
-  const pageSetupTasks: Promise<void>[] = [];
-  if (primaryPage) {
-    if (initialUserAgent) {
-      // 本地路径用 --user-agent 启动参数，远程只能页面级设置
-      pageSetupTasks.push(
-        timer.mark(
-          'page.setUserAgent',
-          (async () => {
-            try {
-              await primaryPage.setUserAgent(initialUserAgent);
-            } catch (uaError: unknown) {
-              logger.warn(`设置 UserAgent 失败 (sessionId: ${sessionId}):`, uaError);
-            }
-          })()
-        )
-      );
-    }
-    if (initialViewport) {
-      pageSetupTasks.push(
-        timer.mark(
-          'page.setViewport',
-          (async () => {
-            try {
-              await primaryPage.setViewport(initialViewport);
-              logger.info(`Viewport 已设置: ${initialViewport.width}x${initialViewport.height}`);
-            } catch (viewportError: unknown) {
-              logger.warn('设置 Viewport 失败:', viewportError);
-            }
-          })()
-        )
-      );
-    }
-    if (initialTimezone) {
-      pageSetupTasks.push(
-        timer.mark(
-          'page.emulateTimezone',
-          (async () => {
-            try {
-              await primaryPage.emulateTimezone(initialTimezone);
-              logger.info(`时区已设置: ${initialTimezone}`);
-            } catch (timezoneError: unknown) {
-              logger.warn('设置时区失败:', timezoneError);
-            }
-          })()
-        )
-      );
-    }
-  }
-  pageSetupTasks.push(
-    timer.mark(
-      'browser.preInject',
-      (async () => {
-        try {
-          await attachPageInitHandlers(
-            browser as unknown as Parameters<typeof attachPageInitHandlers>[0],
-            sessionId,
-            fingerprint,
-            {
-              timezone: initialTimezone,
-              // 远程会话：新页面不再挂文件选择器观察（只为本机文件上传服务，见文件头注释）
-              remoteSession: true,
-              shouldInjectRemoteCursor: () => {
-                const config = state.sessions.get(sessionId)?.config;
-                return config?.remoteCursor === true || config?.remoteCursorPreview === true;
-              },
-            }
-          );
-        } catch (preinjectError: unknown) {
-          logger.warn(
-            `Failed to attach new-tab init handlers (non-fatal, new tabs only get the launch-level fingerprint) (sessionId: ${sessionId}):`,
-            preinjectError
-          );
-        }
-      })()
-    )
-  );
-  await Promise.all(pageSetupTasks);
-
-  // ---- storageState：里面逐个 origin 的 goto 是导航，保持串行、不与脚本注入抢页面 ----
-  if ((options.storageStatePath || options.storageState) && primaryPage) {
-    await timer.mark(
-      'storageState',
-      (async () => {
-        try {
-          let storageState = options.storageState;
-          if (options.storageStatePath && !storageState) {
-            // storageStatePath 指的是 machine 上的文件：只允许数据目录 / 系统临时目录，内容也要过 schema
-            const storageStateFile = resolvePathInsideRoots(options.storageStatePath, [CONFIG.dataDir, os.tmpdir()]);
-            if (!storageStateFile) {
-              throw new Error(`storageStatePath 必须位于数据目录或系统临时目录内: ${options.storageStatePath}`);
-            }
-            const storageContent = await fs.readFile(storageStateFile, 'utf-8');
-            storageState = storageStateFileSchema.parse(JSON.parse(storageContent));
-          }
-          if (storageState?.cookies?.length) {
-            try {
-              await primaryPage.setCookie(...storageState.cookies);
-              logger.info(`Cookies 设置成功 (${storageState.cookies.length} 个)`);
-            } catch (cookieError: unknown) {
-              logger.warn('设置 Cookies 失败:', cookieError);
-            }
-          }
-          if (storageState?.origins?.length) {
-            for (const origin of storageState.origins) {
-              try {
-                await primaryPage.goto(origin.origin, { waitUntil: 'domcontentloaded', timeout: 10000 });
-                await primaryPage.evaluate((items) => {
-                  items.forEach((item) => {
-                    localStorage.setItem(item.name, item.value);
-                  });
-                }, origin.localStorage);
-                logger.info(`localStorage 设置成功: ${origin.origin}`);
-              } catch (originError: unknown) {
-                logger.warn(`设置 localStorage 失败 (${origin.origin}):`, originError);
-              }
-            }
-          }
-        } catch (error: unknown) {
-          logger.error('处理 storageState 时出错:', error);
-        }
-      })()
-    );
-  }
-
-  // ---- 会话注册提前到页面脚本注入之前：启动截图（按 sessionId 找会话）与注入互不依赖，可以并行。
-  // 等待客户端接入的超时 / 保活的起点随之提前，对从未有客户端接入的会话只是早几秒回收。 ----
-  const now = Date.now();
-  const primaryPageTarget = primaryPage?.target() as unknown as { _targetId?: string } | undefined;
-  const remote: SessionRemoteInfo = {
-    provider: provider.name,
-    providerSessionId: created.providerSessionId,
-    upstreamWs: created.wsEndpoint,
-    connectedAt: now,
-    createRequestedAt,
-  };
-  state.sessions.set(sessionId, {
-    // 远程会话没有本机 CDP 端口 / 路径：port、path 不设（CDP 代理按 remote 分支透传）
-    browser: browser as unknown as import('puppeteer-core').Browser,
-    lastActivity: now,
-    startTime: now,
-    wsEndpoint: created.wsEndpoint,
-    config: initialConfig,
-    fingerprint: fingerprint ?? undefined,
-    userId,
-    sessionId,
-    sharedUserData,
-    activePageId: primaryPageTarget?._targetId,
-    remote,
-  });
-
-  // 会话已注册：等待客户端接入的超时与本地路径一致
-  scheduleConnectTimeout(state, sessionId, state.closeBrowser);
-
-  // 保活：兜住云侧空闲回收；ping 失败 = 我们的 CDP 连接已经不在了，
-  // 按断线结束会话并上报 remote_disconnected（与 disconnected 事件同因同因由）
-  startRemoteKeepalive(sessionId, browser as unknown as { target(): { createCDPSession(): Promise<unknown> } }, {
-    intervalMs: CONFIG.remoteKeepalivePingMs,
-    onDown: (downSessionId) => {
-      void state.closeBrowser(downSessionId, 'remote_disconnected').catch((error: unknown) => {
-        logger.error(`远程会话保活失败后的关闭出错 (sessionId: ${downSessionId}):`, error);
-      });
-    },
-  });
-
-  // ---- 第三波并行：主页面辅助脚本注入（dialog / 焦点 / 鼠标 / 剪贴板+文件拦截+反检测 / 指纹）
-  // 与启动截图。截图的是 about:blank，注入不改变它的画面；每步各自兜错，一步失败不挡其余。 ----
-  const screenshotPromise = timer.mark('takeScreenshot', state.takeScreenshot(sessionId));
-  const injectionTasks: Promise<void>[] = [];
-  if (primaryPage) {
-    primaryPage.on('dialog', (dialog) => observeRemoteDialog(sessionId, dialog));
-    // 远程会话不做文件选择器观察：filePaths 是机器本机路径，handleFileChooserSelect 对远程会话
-    // 直接回结构化错误（remote-file-guard），这个 observer 在远端是纯开销
-    injectionTasks.push(
-      timer.mark(
-        'page.focusin',
-        injectFocusinScript(sessionId, primaryPage as unknown as import('puppeteer-core').Page).catch(
-          (focusErr: unknown) => {
-            logger.warn(`Failed to inject focusin on primaryPage for session ${sessionId}:`, focusErr);
-          }
-        )
-      )
-    );
-    injectionTasks.push(
-      timer.mark(
-        'page.mouseTracking',
-        injectMouseTrackingScript(
-          primaryPage as unknown as import('puppeteer-core').Page,
-          initialConfig.remoteCursorPreview === true
-        ).catch((mouseErr: unknown) => {
-          logger.warn(`Failed to inject mouse tracking on primaryPage for session ${sessionId}:`, mouseErr);
+  // ---- 注册前后（第一波 → 第三波 + 截图）整体兜底：任何一步失败都不能把远端会话留在云上 ----
+  // 带 keepAlive 的适配器（如 hyperbrowser）在我们断开连接后不会跟着停，没人 closeSession 就会
+  // 一直计费到时长上限。catch 里按 sessionRegistered 分流：注册前失败走 closeSession 兜底
+  // （与 connect 失败同一条路径），注册后失败走正常关闭（带 sessionClosed 事件）。
+  try {
+    // ---- 第一波并行：取初始页面 + 取远端浏览器版本（都是浏览器级 CDP，互不依赖）。
+    // 指纹生成是纯 CPU，趁两个 CDP 往返在飞的时候算，不占串行时间。 ----
+    const pagesPromise = timer.mark('browser.pages', browser.pages());
+    const versionPromise = timer.mark(
+      'browser.version',
+      Promise.resolve(browser.version?.())
+        .then((version) => (typeof version === 'string' ? version : undefined))
+        .catch((error: unknown) => {
+          logger.debug(`获取远端浏览器版本失败，跳过 UA 对齐 (sessionId: ${sessionId}):`, (error as Error)?.message);
+          return undefined;
         })
-      )
     );
-    injectionTasks.push(
+
+    // ---- 页面级设置：与本地路径的 primaryPage 处理保持一致 ----
+    // UA 版本对齐（PR-1b）只作用于「指纹生成器生成的 UA」。调用方显式传的 userAgent 原样生效、
+    // 什么都不改写（UA / appVersion / brands / 请求头都保持原样，哪怕和远端真实版本对不上——
+    // 这是调用方自己的选择）：与本地路径 --user-agent= 原样生效一致。理由：兜底档只是资源不够
+    // 时的落点，同一个脚本因为这次落在本地还是云端而拿到不同的 UA，调用方没法预期、也没法排查。
+    const explicitUserAgent = options.userAgent;
+    const fingerprint = generateFingerprint(options);
+    // 对齐必须赶在任何 UA 生效（setUserAgent / 预注入 / 指纹注入）之前
+    const realBrowserVersion = await versionPromise;
+    if (fingerprint) {
+      if (explicitUserAgent) {
+        // 显式 UA：指纹侧同步显式值（原有行为），保持各级注入一致；其余指纹特征一律不动
+        fingerprint.fingerprint.navigator.userAgent = explicitUserAgent;
+        if (fingerprint.headers?.['User-Agent']) {
+          fingerprint.headers['User-Agent'] = explicitUserAgent;
+        }
+      } else {
+        // UA 来自指纹生成器：先把主版本对齐到远端浏览器，再落 options.userAgent
+        // （setUserAgent / 预注入 / 指纹注入用的都是对齐后的这一份）
+        if (realBrowserVersion) {
+          alignFingerprintWithRemoteBrowser(fingerprint, realBrowserVersion, sessionId);
+        }
+        options.userAgent = fingerprint.fingerprint.navigator.userAgent;
+      }
+    }
+    const initialConfig = {
+      ...DEFAULT_SESSION_CONFIG,
+      ...(options.sessionConfig || {}),
+    };
+    initialConfig.remoteCursorCalibrated = false;
+    if (initialConfig.remoteCursor === true) {
+      initialConfig.remoteCursor = false;
+      logger.warn(`Initial remote cursor request rejected without calibration (sessionId: ${sessionId})`);
+    }
+
+    const primaryPage = (await pagesPromise)[0];
+
+    // ---- 第二波并行：页面级设置（UA / 视口 / 时区，页面级 CDP，互不依赖）
+    // 与浏览器级预注入（attachPageInitHandlers，浏览器级 CDP）。两组互不依赖。 ----
+    // 闭包里用局部量：options 的属性在闭包里拿不到 TS 的收窄
+    const initialUserAgent = options.userAgent;
+    const initialViewport = options.viewport;
+    const initialTimezone = options.timezone;
+    const pageSetupTasks: Promise<void>[] = [];
+    if (primaryPage) {
+      if (initialUserAgent) {
+        // 本地路径用 --user-agent 启动参数，远程只能页面级设置
+        pageSetupTasks.push(
+          timer.mark(
+            'page.setUserAgent',
+            (async () => {
+              try {
+                await primaryPage.setUserAgent(initialUserAgent);
+              } catch (uaError: unknown) {
+                logger.warn(`设置 UserAgent 失败 (sessionId: ${sessionId}):`, uaError);
+              }
+            })()
+          )
+        );
+      }
+      if (initialViewport) {
+        pageSetupTasks.push(
+          timer.mark(
+            'page.setViewport',
+            (async () => {
+              try {
+                await primaryPage.setViewport(initialViewport);
+                logger.info(`Viewport 已设置: ${initialViewport.width}x${initialViewport.height}`);
+              } catch (viewportError: unknown) {
+                logger.warn('设置 Viewport 失败:', viewportError);
+              }
+            })()
+          )
+        );
+      }
+      if (initialTimezone) {
+        pageSetupTasks.push(
+          timer.mark(
+            'page.emulateTimezone',
+            (async () => {
+              try {
+                await primaryPage.emulateTimezone(initialTimezone);
+                logger.info(`时区已设置: ${initialTimezone}`);
+              } catch (timezoneError: unknown) {
+                logger.warn('设置时区失败:', timezoneError);
+              }
+            })()
+          )
+        );
+      }
+    }
+    pageSetupTasks.push(
       timer.mark(
-        'page.initScripts',
+        'browser.preInject',
         (async () => {
           try {
-            await primaryPage.evaluateOnNewDocument(buildPrimaryPageInitScript());
-          } catch (initErr: unknown) {
-            logger.warn(
-              `Failed to inject clipboard/file-input/anti-detection init scripts on primary page (session: ${sessionId}):`,
-              initErr
+            await attachPageInitHandlers(
+              browser as unknown as Parameters<typeof attachPageInitHandlers>[0],
+              sessionId,
+              fingerprint,
+              {
+                timezone: initialTimezone,
+                // 远程会话：新页面不再挂文件选择器观察（只为本机文件上传服务，见文件头注释）
+                remoteSession: true,
+                shouldInjectRemoteCursor: () => {
+                  const config = state.sessions.get(sessionId)?.config;
+                  return config?.remoteCursor === true || config?.remoteCursorPreview === true;
+                },
+              }
             );
-          }
-          try {
-            await primaryPage.evaluate(buildPrimaryPageCurrentDocScript());
-            logger.info(`Anti-detection injects applied on primaryPage for session ${sessionId}`);
-          } catch (curDocErr: unknown) {
+          } catch (preinjectError: unknown) {
             logger.warn(
-              `Failed to apply clipboard/anti-detection on primaryPage current document (session: ${sessionId}):`,
-              curDocErr
+              `Failed to attach new-tab init handlers (non-fatal, new tabs only get the launch-level fingerprint) (sessionId: ${sessionId}):`,
+              preinjectError
             );
           }
         })()
       )
     );
-    if (fingerprint) {
+    await Promise.all(pageSetupTasks);
+
+    // ---- storageState：里面逐个 origin 的 goto 是导航，保持串行、不与脚本注入抢页面 ----
+    if ((options.storageStatePath || options.storageState) && primaryPage) {
+      await timer.mark(
+        'storageState',
+        (async () => {
+          try {
+            let storageState = options.storageState;
+            if (options.storageStatePath && !storageState) {
+              // storageStatePath 指的是 machine 上的文件：只允许数据目录 / 系统临时目录，内容也要过 schema
+              const storageStateFile = resolvePathInsideRoots(options.storageStatePath, [CONFIG.dataDir, os.tmpdir()]);
+              if (!storageStateFile) {
+                throw new Error(`storageStatePath 必须位于数据目录或系统临时目录内: ${options.storageStatePath}`);
+              }
+              const storageContent = await fs.readFile(storageStateFile, 'utf-8');
+              storageState = storageStateFileSchema.parse(JSON.parse(storageContent));
+            }
+            if (storageState?.cookies?.length) {
+              try {
+                await primaryPage.setCookie(...storageState.cookies);
+                logger.info(`Cookies 设置成功 (${storageState.cookies.length} 个)`);
+              } catch (cookieError: unknown) {
+                logger.warn('设置 Cookies 失败:', cookieError);
+              }
+            }
+            if (storageState?.origins?.length) {
+              for (const origin of storageState.origins) {
+                try {
+                  await primaryPage.goto(origin.origin, { waitUntil: 'domcontentloaded', timeout: 10000 });
+                  await primaryPage.evaluate((items) => {
+                    items.forEach((item) => {
+                      localStorage.setItem(item.name, item.value);
+                    });
+                  }, origin.localStorage);
+                  logger.info(`localStorage 设置成功: ${origin.origin}`);
+                } catch (originError: unknown) {
+                  logger.warn(`设置 localStorage 失败 (${origin.origin}):`, originError);
+                }
+              }
+            }
+          } catch (error: unknown) {
+            logger.error('处理 storageState 时出错:', error);
+          }
+        })()
+      );
+    }
+
+    // ---- 会话注册提前到页面脚本注入之前：启动截图（按 sessionId 找会话）与注入互不依赖，可以并行。
+    // 等待客户端接入的超时 / 保活的起点随之提前，对从未有客户端接入的会话只是早几秒回收。 ----
+    const now = Date.now();
+    const primaryPageTarget = primaryPage?.target() as unknown as { _targetId?: string } | undefined;
+    const remote: SessionRemoteInfo = {
+      provider: provider.name,
+      providerSessionId: created.providerSessionId,
+      upstreamWs: created.wsEndpoint,
+      connectedAt: now,
+      createRequestedAt,
+    };
+    state.sessions.set(sessionId, {
+      // 远程会话没有本机 CDP 端口 / 路径：port、path 不设（CDP 代理按 remote 分支透传）
+      browser: browser as unknown as import('puppeteer-core').Browser,
+      lastActivity: now,
+      startTime: now,
+      wsEndpoint: created.wsEndpoint,
+      config: initialConfig,
+      fingerprint: fingerprint ?? undefined,
+      userId,
+      sessionId,
+      sharedUserData,
+      activePageId: primaryPageTarget?._targetId,
+      remote,
+    });
+    // 注册成功：之后的失败走「正常关闭」兜底，不再是 closeSession 直关
+    sessionRegistered = true;
+
+    // 会话已注册：等待客户端接入的超时与本地路径一致
+    scheduleConnectTimeout(state, sessionId, state.closeBrowser);
+
+    // 保活：兜住云侧空闲回收；ping 失败 = 我们的 CDP 连接已经不在了，
+    // 按断线结束会话并上报 remote_disconnected（与 disconnected 事件同因同因由）
+    startRemoteKeepalive(sessionId, browser as unknown as { target(): { createCDPSession(): Promise<unknown> } }, {
+      intervalMs: CONFIG.remoteKeepalivePingMs,
+      onDown: (downSessionId) => {
+        void state.closeBrowser(downSessionId, 'remote_disconnected').catch((error: unknown) => {
+          logger.error(`远程会话保活失败后的关闭出错 (sessionId: ${downSessionId}):`, error);
+        });
+      },
+    });
+
+    // ---- 第三波并行：主页面辅助脚本注入（dialog / 焦点 / 鼠标 / 剪贴板+文件拦截+反检测 / 指纹）
+    // 与启动截图。截图的是 about:blank，注入不改变它的画面；每步各自兜错，一步失败不挡其余。 ----
+    const screenshotPromise = timer.mark('takeScreenshot', state.takeScreenshot(sessionId));
+    const injectionTasks: Promise<void>[] = [];
+    if (primaryPage) {
+      primaryPage.on('dialog', (dialog) => observeRemoteDialog(sessionId, dialog));
+      // 远程会话不做文件选择器观察：filePaths 是机器本机路径，handleFileChooserSelect 对远程会话
+      // 直接回结构化错误（remote-file-guard），这个 observer 在远端是纯开销
       injectionTasks.push(
         timer.mark(
-          'page.fingerprint',
+          'page.focusin',
+          injectFocusinScript(sessionId, primaryPage as unknown as import('puppeteer-core').Page).catch(
+            (focusErr: unknown) => {
+              logger.warn(`Failed to inject focusin on primaryPage for session ${sessionId}:`, focusErr);
+            }
+          )
+        )
+      );
+      injectionTasks.push(
+        timer.mark(
+          'page.mouseTracking',
+          injectMouseTrackingScript(
+            primaryPage as unknown as import('puppeteer-core').Page,
+            initialConfig.remoteCursorPreview === true
+          ).catch((mouseErr: unknown) => {
+            logger.warn(`Failed to inject mouse tracking on primaryPage for session ${sessionId}:`, mouseErr);
+          })
+        )
+      );
+      injectionTasks.push(
+        timer.mark(
+          'page.initScripts',
           (async () => {
             try {
-              await applyFingerprintToPage(primaryPage as unknown as import('puppeteer').Page, fingerprint);
-              logger.info(`Fingerprint injected on primaryPage for session ${sessionId}`);
-            } catch (fpErr: unknown) {
-              logger.warn(`Failed to inject fingerprint on primaryPage (session: ${sessionId}):`, fpErr);
+              await primaryPage.evaluateOnNewDocument(buildPrimaryPageInitScript());
+            } catch (initErr: unknown) {
+              logger.warn(
+                `Failed to inject clipboard/file-input/anti-detection init scripts on primary page (session: ${sessionId}):`,
+                initErr
+              );
+            }
+            try {
+              await primaryPage.evaluate(buildPrimaryPageCurrentDocScript());
+              logger.info(`Anti-detection injects applied on primaryPage for session ${sessionId}`);
+            } catch (curDocErr: unknown) {
+              logger.warn(
+                `Failed to apply clipboard/anti-detection on primaryPage current document (session: ${sessionId}):`,
+                curDocErr
+              );
             }
           })()
         )
       );
+      if (fingerprint) {
+        injectionTasks.push(
+          timer.mark(
+            'page.fingerprint',
+            (async () => {
+              try {
+                await applyFingerprintToPage(primaryPage as unknown as import('puppeteer').Page, fingerprint);
+                logger.info(`Fingerprint injected on primaryPage for session ${sessionId}`);
+              } catch (fpErr: unknown) {
+                logger.warn(`Failed to inject fingerprint on primaryPage (session: ${sessionId}):`, fpErr);
+              }
+            })()
+          )
+        );
+      }
     }
+    await Promise.all(injectionTasks);
+    logger.info(
+      `远程浏览器已就绪 (sessionId: ${sessionId}, provider: ${provider.name}, providerSessionId: ${created.providerSessionId ?? '-'})`
+    );
+    const screenshotUrl = await screenshotPromise;
+    timer.summary();
+    // remote 带出远端信息：gRPC SessionResponse 用它回 remote_provider / remote_session_id / remote_started_at_ms
+    return { browserWSEndpoint: created.wsEndpoint, port: 0, path: '', screenshotUrl, remote };
+  } catch (error: unknown) {
+    if (sessionRegistered) {
+      // 注册之后才失败（注入 / 截图每步都各自兜了错，理论上只剩同步错误）：走正常关闭路径，
+      // 带上远端清理与 sessionClosed 事件
+      await state.closeBrowser(sessionId).catch((closeError: unknown) => {
+        logger.error(`远程会话注册后初始化失败，关闭会话出错 (sessionId: ${sessionId}):`, closeError);
+      });
+    } else {
+      // 注册之前任何一步失败：远端会话还没有人去关（keepAlive 型适配器不会跟着停，
+      // 会一直计费到时长上限），和 connect 失败走同一条兜底路径，错误原样上抛
+      if (created?.providerSessionId) {
+        try {
+          await provider.closeSession(created.providerSessionId);
+          logger.warn(`远程会话初始化失败，已兜底关闭远端会话 (sessionId: ${sessionId}, provider: ${provider.name})`);
+        } catch (closeError: unknown) {
+          logger.error(
+            `远程会话初始化失败，兜底关闭远端会话也失败（可能产生孤儿计费会话） (sessionId: ${sessionId}, provider: ${provider.name}):`,
+            closeError
+          );
+        }
+      }
+      // 本地这侧的 CDP 连接也释放：此时代码里还没有任何会话 / 浏览器记录，不关就泄漏
+      try {
+        await browser.close();
+      } catch (closeError: unknown) {
+        logger.debug(`初始化失败后释放本地 CDP 连接失败 (sessionId: ${sessionId}):`, (closeError as Error)?.message);
+      }
+    }
+    throw error;
   }
-  await Promise.all(injectionTasks);
-  logger.info(
-    `远程浏览器已就绪 (sessionId: ${sessionId}, provider: ${provider.name}, providerSessionId: ${created.providerSessionId ?? '-'})`
-  );
-  const screenshotUrl = await screenshotPromise;
-  timer.summary();
-  // remote 带出远端信息：gRPC SessionResponse 用它回 remote_provider / remote_session_id / remote_started_at_ms
-  return { browserWSEndpoint: created.wsEndpoint, port: 0, path: '', screenshotUrl, remote };
 }
 
 /**

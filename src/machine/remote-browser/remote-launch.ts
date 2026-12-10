@@ -52,6 +52,8 @@ export async function launchRemoteBrowser(
 
   let created: RemoteProviderSession | undefined;
   let browser: import('puppeteer').Browser | undefined;
+  // 厂商按会话存活时间计费：以「发出创建请求」的时刻为起点最接近账单，连接完成后再记就漏掉了启动耗时
+  const createRequestedAt = Date.now();
   try {
     created = await provider.createSession({
       sessionId,
@@ -291,6 +293,7 @@ export async function launchRemoteBrowser(
     providerSessionId: created.providerSessionId,
     upstreamWs: created.wsEndpoint,
     connectedAt: now,
+    createRequestedAt,
   };
   state.sessions.set(sessionId, {
     // 远程会话没有本机 CDP 端口 / 路径：port、path 不设（CDP 代理按 remote 分支透传）
@@ -325,7 +328,8 @@ export async function launchRemoteBrowser(
   );
 
   const screenshotUrl = await state.takeScreenshot(sessionId);
-  return { browserWSEndpoint: created.wsEndpoint, port: 0, path: '', screenshotUrl };
+  // remote 带出远端信息：gRPC SessionResponse 用它回 remote_provider / remote_session_id / remote_started_at_ms
+  return { browserWSEndpoint: created.wsEndpoint, port: 0, path: '', screenshotUrl, remote };
 }
 
 /**

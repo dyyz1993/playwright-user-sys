@@ -5,6 +5,17 @@ export interface SystemInfo {
   disk: number;
 }
 
+/** 远程浏览器后端里的一个 provider（云端网关注册时自报） */
+export interface RemoteProviderInfo {
+  name: string;
+  kind: string;
+  max_concurrent: number;
+}
+
+export interface RemoteBackendInfo {
+  providers: RemoteProviderInfo[];
+}
+
 export interface RegisterRequest {
   machine_id: string;
   name: string;
@@ -13,6 +24,12 @@ export interface RegisterRequest {
   proxy_port: number;
   max_sessions: number;
   system_info?: SystemInfo;
+  /**
+   * 远程浏览器后端自报（proto optional 消息字段）。
+   * proto-loader 实测（src/tests/unit/machine/grpc/remote-backend-proto.test.ts）：
+   * 没带 → 键不出现（undefined）；带了但 providers 为空 → { providers: [] }。判断「有没有带」以实测为准。
+   */
+  remote_backend?: RemoteBackendInfo | null;
 }
 
 export interface RegisterResponse {
@@ -96,6 +113,11 @@ export interface SessionResponse {
   browser_ws_endpoint: string;
   port: number;
   error: string;
+  /** 远程浏览器会话才带：provider 名 / 厂商会话 id；本地会话没有（undefined / 空串） */
+  remote_provider?: string;
+  remote_session_id?: string;
+  /** 厂商会话的创建时刻（Unix 毫秒）。proto int64 + longs:String → 线上是字符串数字 */
+  remote_started_at_ms?: number | string;
 }
 
 export interface CloseBrowserRequest {

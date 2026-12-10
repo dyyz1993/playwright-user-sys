@@ -13,6 +13,8 @@ import { grpcAuthStartupWarnings, grpcServerInterceptors, withGrpcAuthMetadata }
 import { ConnectionManager } from './connection-manager.js';
 import { getDiskSpace, getLocalIpAddress } from './system-info.js';
 import { serviceImplementation } from './service-handlers.js';
+import { buildRegisterRequest } from './register-request.js';
+import { getRemoteBrowserRuntime } from '../remote-browser/config.js';
 import type {
   RegisterRequest,
   RegisterResponse,
@@ -136,15 +138,12 @@ export class GrpcClient extends EventEmitter {
       };
 
       return new Promise((resolve, reject) => {
-        const request = {
-          machine_id: this.config.machineId,
-          name: this.config.machineName,
-          ip_address: getLocalIpAddress(),
-          grpc_port: this.config.grpcPort,
-          proxy_port: this.config.proxyPort,
-          max_sessions: this.config.maxSessions,
-          system_info: systemInfo,
-        };
+        const request = buildRegisterRequest(
+          this.config,
+          getLocalIpAddress(),
+          systemInfo,
+          getRemoteBrowserRuntime()
+        );
 
         logger.info('注册机器:', request);
 
@@ -172,15 +171,12 @@ export class GrpcClient extends EventEmitter {
           disk: 1000000000,
         };
 
-        const request: RegisterRequest = {
-          machine_id: this.config.machineId,
-          name: this.config.machineName,
-          ip_address: getLocalIpAddress(),
-          grpc_port: this.config.grpcPort,
-          proxy_port: this.config.proxyPort,
-          max_sessions: this.config.maxSessions,
-          system_info: systemInfo,
-        };
+        const request = buildRegisterRequest(
+          this.config,
+          getLocalIpAddress(),
+          systemInfo,
+          getRemoteBrowserRuntime()
+        );
 
         logger.info('使用默认磁盘空间注册机器:', request);
 

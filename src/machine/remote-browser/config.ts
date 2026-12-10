@@ -39,14 +39,26 @@ const remoteProviderItemSchema = z
   .superRefine((item, ctx) => {
     if (item.kind === 'cloudflare') {
       if (!item.accountIdEnv) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['accountIdEnv'], message: 'kind=cloudflare 需要 accountIdEnv' });
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['accountIdEnv'],
+          message: 'kind=cloudflare 需要 accountIdEnv',
+        });
       }
       if (!item.apiTokenEnv) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['apiTokenEnv'], message: 'kind=cloudflare 需要 apiTokenEnv' });
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['apiTokenEnv'],
+          message: 'kind=cloudflare 需要 apiTokenEnv',
+        });
       }
     }
     if (item.kind === 'static-ws' && !item.wsEndpointEnv) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['wsEndpointEnv'], message: 'kind=static-ws 需要 wsEndpointEnv' });
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['wsEndpointEnv'],
+        message: 'kind=static-ws 需要 wsEndpointEnv',
+      });
     }
   });
 
@@ -104,10 +116,7 @@ function readConfigFile(path: string, readFile: (p: string) => string): string |
   }
 }
 
-function buildProviders(
-  config: RemoteBrowsersConfig,
-  env: NodeJS.ProcessEnv
-): RemoteBrowserProvider[] {
+function buildProviders(config: RemoteBrowsersConfig, env: NodeJS.ProcessEnv): RemoteBrowserProvider[] {
   const providers: RemoteBrowserProvider[] = [];
   for (const item of config.providers) {
     if (item.kind === 'cloudflare') {

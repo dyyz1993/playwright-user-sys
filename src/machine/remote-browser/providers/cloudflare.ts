@@ -114,9 +114,7 @@ export class CloudflareRemoteBrowserProvider implements RemoteBrowserProvider {
         body: JSON.stringify({}),
       });
     } catch (error: unknown) {
-      throw new Error(
-        `[remote-browser:${this.name}] 创建云浏览器会话失败（网络错误）: ${(error as Error).message}`
-      );
+      throw new Error(`[remote-browser:${this.name}] 创建云浏览器会话失败（网络错误）: ${(error as Error).message}`);
     }
     // 响应体可能回显请求内容，错误信息只带状态码，不带 body，避免把敏感内容带进日志
     if (!response.ok) {
@@ -147,9 +145,7 @@ export class CloudflareRemoteBrowserProvider implements RemoteBrowserProvider {
         headers: { Authorization: `Bearer ${this.apiToken}` },
       });
     } catch (error: unknown) {
-      throw new Error(
-        `[remote-browser:${this.name}] 关闭云浏览器会话失败（网络错误）: ${(error as Error).message}`
-      );
+      throw new Error(`[remote-browser:${this.name}] 关闭云浏览器会话失败（网络错误）: ${(error as Error).message}`);
     }
     // 404 = 远端已经没了（空闲被云侧回收、或重复关闭）：当关闭成功
     if (!response.ok && response.status !== 404) {

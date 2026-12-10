@@ -108,7 +108,11 @@ import type { RemoteBrowserRuntime } from '../../../machine/remote-browser/confi
 import type { RemoteBrowserProvider } from '../../../machine/remote-browser/provider.js';
 import { StaticWsRemoteBrowserProvider } from '../../../machine/remote-browser/providers/static-ws.js';
 import { CloudflareRemoteBrowserProvider } from '../../../machine/remote-browser/providers/cloudflare.js';
-import { startRemoteKeepalive, stopAllRemoteKeepalives, isRemoteKeepaliveActive } from '../../../machine/remote-browser/keepalive.js';
+import {
+  startRemoteKeepalive,
+  stopAllRemoteKeepalives,
+  isRemoteKeepaliveActive,
+} from '../../../machine/remote-browser/keepalive.js';
 import { recordBrowserPid } from '../../../machine/browser-pid-registry.js';
 import { setupSessionDownloads } from '../../../machine/session_handlers/events-downloads.js';
 
@@ -139,14 +143,16 @@ function makeRemoteBrowser(page: ReturnType<typeof makePage>): Record<string, Re
     process: vi.fn(() => null),
     isConnected: vi.fn(() => true),
     wsEndpoint: vi.fn(() => UPSTREAM_WS),
-    target: vi.fn(() => ({ createCDPSession: vi.fn(async () => ({ send: vi.fn(async () => ({})), detach: vi.fn(async () => {}) })) })),
+    target: vi.fn(() => ({
+      createCDPSession: vi.fn(async () => ({ send: vi.fn(async () => ({})), detach: vi.fn(async () => {}) })),
+    })),
   };
 }
 
 /** 本地路径用的 launch 出来的浏览器（含进程） */
 function makeLocalBrowser(page: ReturnType<typeof makePage>): Record<string, ReturnType<typeof vi.fn>> {
   const browser = makeRemoteBrowser(page);
-  browser.process = vi.fn(() => ({ pid: 4321 } as unknown as NodeJS.Process));
+  browser.process = vi.fn(() => ({ pid: 4321 }) as unknown as NodeJS.Process);
   browser.wsEndpoint = vi.fn(() => 'ws://127.0.0.1:9333/devtools/browser/local-1');
   return browser;
 }
@@ -278,7 +284,7 @@ describe('launchBrowser 远程成功路径', () => {
   });
 
   it('R-05: cloudflare provider 的 Authorization 头传给 connect', async () => {
-    let nowMs = 1_700_000_000_000;
+    const nowMs = 1_700_000_000_000;
     const cfProvider = new CloudflareRemoteBrowserProvider({
       name: 'cf-main',
       accountId: 'acct-1',
@@ -315,7 +321,11 @@ describe('launchBrowser 远程失败路径（兜底关远端，防孤儿计费�
   });
 
   it('R-07: createSession 失败 → 直接抛错（还没有远端会话可关，closeSession 不被调）', async () => {
-    const failingProvider = new StaticWsRemoteBrowserProvider({ name: 'manual', wsEndpoint: UPSTREAM_WS, maxConcurrent: 1 });
+    const failingProvider = new StaticWsRemoteBrowserProvider({
+      name: 'manual',
+      wsEndpoint: UPSTREAM_WS,
+      maxConcurrent: 1,
+    });
     vi.spyOn(failingProvider, 'createSession').mockRejectedValue(new Error('no capacity'));
     const closeSessionSpy = vi.spyOn(failingProvider, 'closeSession');
     runtime = makeRuntime(failingProvider);

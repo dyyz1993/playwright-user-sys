@@ -232,17 +232,16 @@ export class ProxyService {
       // 以前是回 404 并记 ERROR，客户端分不清「还没准备好」和「已经没了」，于是每分钟重连一次（issue #108）。
       const session = sessionManager.getSession(sessionId);
       let target: string;
-      // headers / secure 在 @types/http-proxy 的 ProxyOptions 里部分是可选字段，取交集保证都能赋值
-      type CdpProxyWsOptions = httpProxy.ProxyOptions & { headers?: Record<string, string> };
+      // ServerOptions 没有 headers 字段（运行时 http-proxy 支持，common.js setupOutgoing 会把它并进出站头），
+      // 本地类型补上，传给 proxy.ws 时断言回 ServerOptions
+      type CdpProxyWsOptions = httpProxy.ServerOptions & { headers?: Record<string, string> };
       const proxyOptions: CdpProxyWsOptions = { ws: true };
 
       if (session?.remote?.upstreamWs) {
         // 远程浏览器会话（PR-1）：上游是 provider 返回的 wss 地址，透传时带上 provider 要求的头
         // （cloudflare 要 Authorization: Bearer）。凭证只进请求头，不进日志
         target = session.remote.upstreamWs;
-        const remoteHeaders = getRemoteBrowserRuntime()
-          ?.findProvider(session.remote.provider)
-          ?.connectionHeaders?.();
+        const remoteHeaders = getRemoteBrowserRuntime()?.findProvider(session.remote.provider)?.connectionHeaders?.();
         if (remoteHeaders) {
           proxyOptions.headers = remoteHeaders;
         }
@@ -262,7 +261,10 @@ export class ProxyService {
             );
           }
           // 用 end 而不是 write + destroy：destroy 可能还没把正文发出去就把连接断了
-          this.writeUpgradeResponse(socket, buildSessionEndedResponse({ kind: SESSION_ENDED_KIND.NOT_FOUND, sessionId }));
+          this.writeUpgradeResponse(
+            socket,
+            buildSessionEndedResponse({ kind: SESSION_ENDED_KIND.NOT_FOUND, sessionId })
+          );
           return;
         }
 
@@ -321,7 +323,7 @@ export class ProxyService {
       // !! 恢复原始逻辑：转发 WebSocket 连接到 CDP 端点（本地会话 → 本机端口；远程会话 → provider 的 wss 上游） !!
       proxyOptions.target = target;
       logger.info(`转发 WebSocket (CDP) 连接到上游 (sessionId: ${sessionId})`);
-      this.proxy.ws(req, socket, head, proxyOptions, (err: Error) => {
+      this.proxy.ws(req, socket, head, proxyOptions as httpProxy.ServerOptions, (err: Error) => {
         logger.error(`代理 WebSocket (CDP) 连接失败 (sessionId: ${sessionId}):`, err);
         cleanupProxyListeners(); // 清理监听器
         if (sessionId) {

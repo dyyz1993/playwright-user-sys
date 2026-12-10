@@ -5,7 +5,11 @@ import { logger } from '@shared/utils/logger.js';
 import { CONFIG } from '../config.js';
 import { sendNotification, sendResponse } from './events-helpers.js';
 import { activeEventConnections } from './events-types.js';
-import { isRemoteBrowserSession, sendRemoteFileUnsupported, REMOTE_FILE_UNSUPPORTED_MESSAGE } from './remote-file-guard.js';
+import {
+  isRemoteBrowserSession,
+  sendRemoteFileUnsupported,
+  REMOTE_FILE_UNSUPPORTED_MESSAGE,
+} from './remote-file-guard.js';
 
 export interface RemoteDownload {
   id: string;

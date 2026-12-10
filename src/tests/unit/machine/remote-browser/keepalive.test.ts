@@ -121,7 +121,19 @@ describe('startRemoteKeepalive', () => {
     const { browser, createCDPSession } = makeBrowser({ failAfter: 0 });
     // 让 createCDPSession 慢一拍，制造「stop 发生在 ping 在途时」的窗口
     createCDPSession.mockImplementation(
-      () => new Promise((resolve) => setTimeout(() => resolve({ send: async () => { throw new Error('closed'); }, detach: async () => {} }), 100))
+      () =>
+        new Promise((resolve) =>
+          setTimeout(
+            () =>
+              resolve({
+                send: async () => {
+                  throw new Error('closed');
+                },
+                detach: async () => {},
+              }),
+            100
+          )
+        )
     );
     const onDown = vi.fn();
     startRemoteKeepalive('s1', browser, { onDown });

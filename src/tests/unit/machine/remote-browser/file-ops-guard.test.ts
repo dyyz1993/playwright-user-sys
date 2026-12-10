@@ -19,7 +19,10 @@ vi.mock('../../../machine/browser.service.js', () => ({
 }));
 
 /** CONFIG.tempDir 每个用例指向当次的临时目录（对象引用不变，值在 beforeEach 里换） */
-const mockConfig = vi.hoisted(() => ({ tempDir: '/tmp/pus-remote-file-guard-default', dataDir: '/tmp/pus-remote-file-guard-default' }));
+const mockConfig = vi.hoisted(() => ({
+  tempDir: '/tmp/pus-remote-file-guard-default',
+  dataDir: '/tmp/pus-remote-file-guard-default',
+}));
 vi.mock('../../../machine/config.js', () => ({
   CONFIG: mockConfig,
   default: mockConfig,
@@ -77,7 +80,13 @@ describe('remote 会话：文件操作入口全部回结构化错误', () => {
     mockSessionManager.getSession.mockReturnValue(REMOTE_SESSION);
 
     const ws = makeWs();
-    await fileOps.handleFileUploadStart(ws as never, 's1', { filename: 'a.txt', totalChunks: 1, size: 3 }, 'fileUploadStart', 'req-1');
+    await fileOps.handleFileUploadStart(
+      ws as never,
+      's1',
+      { filename: 'a.txt', totalChunks: 1, size: 3 },
+      'fileUploadStart',
+      'req-1'
+    );
 
     expect(mockSendResponse).toHaveBeenCalledWith(
       ws,
@@ -94,7 +103,13 @@ describe('remote 会话：文件操作入口全部回结构化错误', () => {
     mockSessionManager.getSession.mockReturnValue(REMOTE_SESSION);
 
     const ws = makeWs();
-    await fileOps.handleFileUploadChunk(ws as never, 's1', { chunkIndex: 0, chunk: 'aGk=', isLast: true }, 'fileUploadChunk', 'req-2');
+    await fileOps.handleFileUploadChunk(
+      ws as never,
+      's1',
+      { chunkIndex: 0, chunk: 'aGk=', isLast: true },
+      'fileUploadChunk',
+      'req-2'
+    );
 
     expect(mockSendResponse).toHaveBeenCalledWith(
       ws,
@@ -109,7 +124,13 @@ describe('remote 会话：文件操作入口全部回结构化错误', () => {
     mockSessionManager.getSession.mockReturnValue(REMOTE_SESSION);
 
     const ws = makeWs();
-    await fileOps.handleFileInjectInBrowser(ws as never, 's1', { filepath: '/tmp/x', selector: 'input' }, 'fileInjectInBrowser', 'req-3');
+    await fileOps.handleFileInjectInBrowser(
+      ws as never,
+      's1',
+      { filepath: '/tmp/x', selector: 'input' },
+      'fileInjectInBrowser',
+      'req-3'
+    );
 
     expect(mockSendResponse).toHaveBeenCalledWith(
       ws,
@@ -138,7 +159,14 @@ describe('remote 会话：文件操作入口全部回结构化错误', () => {
     mockSessionManager.getSession.mockReturnValue(REMOTE_SESSION);
 
     const ws = makeWs();
-    await form.handleFileChooserSelect(ws as never, 's1', {} as never, { filePaths: ['/tmp/a.txt'] }, 'fileChooserSelect', 'req-4');
+    await form.handleFileChooserSelect(
+      ws as never,
+      's1',
+      {} as never,
+      { filePaths: ['/tmp/a.txt'] },
+      'fileChooserSelect',
+      'req-4'
+    );
 
     expect(mockSendResponse).toHaveBeenCalledWith(
       ws,
@@ -184,7 +212,13 @@ describe('本地会话：文件操作不受守卫影响', () => {
     const { fileOps } = await importModules();
     // getSession → undefined（本地会话没有 remote 字段）
     const ws = makeWs();
-    await fileOps.handleFileUploadStart(ws as never, 's1', { filename: 'a.txt', totalChunks: 1, size: 3 }, 'fileUploadStart', 'req-8');
+    await fileOps.handleFileUploadStart(
+      ws as never,
+      's1',
+      { filename: 'a.txt', totalChunks: 1, size: 3 },
+      'fileUploadStart',
+      'req-8'
+    );
 
     expect(mockSendResponse).toHaveBeenCalledWith(
       ws,
@@ -201,11 +235,6 @@ describe('本地会话：文件操作不受守卫影响', () => {
     const { downloads } = await importModules();
     const ws = makeWs();
     await downloads.handleDownloadList(ws as never, 's1', 'req-9');
-    expect(mockSendResponse).toHaveBeenCalledWith(
-      ws,
-      'downloadList',
-      { success: true, downloads: [] },
-      'req-9'
-    );
+    expect(mockSendResponse).toHaveBeenCalledWith(ws, 'downloadList', { success: true, downloads: [] }, 'req-9');
   });
 });

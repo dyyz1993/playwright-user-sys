@@ -28,7 +28,7 @@ export interface RemoteKeepaliveOptions {
 /** browser 只要提供 target().createCDPSession()（puppeteer Browser / mock 都满足），便于测试注入 */
 export type KeepaliveBrowser = { target(): { createCDPSession(): Promise<unknown> } };
 
-async function pingOnce(sessionId: string, browser: KeepaliveBrowser): Promise<void> {
+async function pingOnce(browser: KeepaliveBrowser): Promise<void> {
   const cdp = (await browser.target().createCDPSession()) as {
     send(command: string, input?: Record<string, unknown>): Promise<unknown>;
     detach(): Promise<void>;
@@ -50,7 +50,7 @@ export function startRemoteKeepalive(
     options.intervalMs && options.intervalMs > 0 ? options.intervalMs : DEFAULT_REMOTE_KEEPALIVE_PING_MS;
   const entry: KeepaliveEntry = { stopped: false, timer: undefined as unknown as NodeJS.Timeout };
   entry.timer = setInterval(() => {
-    void pingOnce(sessionId, browser)
+    void pingOnce(browser)
       .then(() => {
         logger.debug(`远程会话保活 ping 成功 (sessionId: ${sessionId})`);
       })

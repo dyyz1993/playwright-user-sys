@@ -17,9 +17,10 @@ interface FetchCall {
   init?: RequestInit;
 }
 
-function makeFetch(
-  responder: (call: FetchCall) => { status: number; body?: unknown } | Promise<never>
-): { fetchMock: ReturnType<typeof vi.fn>; calls: FetchCall[] } {
+function makeFetch(responder: (call: FetchCall) => { status: number; body?: unknown } | Promise<never>): {
+  fetchMock: ReturnType<typeof vi.fn>;
+  calls: FetchCall[];
+} {
   const calls: FetchCall[] = [];
   const fetchMock = vi.fn(async (url: string | URL, init?: RequestInit) => {
     const call: FetchCall = { url: String(url), init };
@@ -74,7 +75,11 @@ describe('createSession', () => {
     expect(headers.Authorization).toBe('Bearer SECRET-TOKEN');
     expect(provider.activeCount()).toBe(1);
     // 日志只打 id，不打 token
-    const logText = JSON.stringify([mockLogger.info.mock.calls, mockLogger.warn.mock.calls, mockLogger.error.mock.calls]);
+    const logText = JSON.stringify([
+      mockLogger.info.mock.calls,
+      mockLogger.warn.mock.calls,
+      mockLogger.error.mock.calls,
+    ]);
     expect(logText).not.toContain('SECRET-TOKEN');
   });
 

@@ -7,7 +7,6 @@ import { DEFAULT_SESSION_CONFIG } from '../browser-constants.js';
 import { generateFingerprint, applyFingerprintToPage } from '../browser-utils.js';
 import { handleTargetChangeHandler, attachPageInitHandlers } from '../browser-target-handlers.js';
 import { scheduleConnectTimeout } from '../browser-connection.js';
-import type { ConnectionState } from '../browser-connection.js';
 import { resolvePathInsideRoots, storageStateFileSchema } from '../grpc/launch-request.schema.js';
 import { CLIPBOARD_INTERCEPTOR_SCRIPT } from '../session_handlers/clipboard-constants.js';
 import { ANTI_DETECTION_SCRIPT } from '../browser-script-constants.js';
@@ -65,7 +64,8 @@ export async function launchRemoteBrowser(
       browserWSEndpoint: created.wsEndpoint,
       // cloudflare 的 wss 需要 Authorization: Bearer 头（puppeteer-core 24.x 的 ConnectOptions 支持 headers）
       headers: provider.connectionHeaders?.(),
-      defaultViewport: options.defaultViewport ??
+      defaultViewport:
+        options.defaultViewport ??
         (options.viewport
           ? { width: options.viewport.width || 1280, height: options.viewport.height || 800, deviceScaleFactor: 1 }
           : { width: 1280, height: 800, deviceScaleFactor: 1 }),

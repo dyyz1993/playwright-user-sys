@@ -84,13 +84,14 @@ TEST.describe('云端浏览器（cloud）', () => {
       '主力档 2 个（25%）、扩容档 1 个（13%）、兜底档 5 个（63%）；其中 5 个是本地满了自动落到云端的，3 个是点名要云端的'
     );
 
-    // provider 表：Cloudflare 单价 / 今日额度进度（45/1800 → 3%）与出处；Hyperbrowser 没配额度 = 不限
+    // provider 表：Cloudflare 单价 / 今日额度进度与出处；Hyperbrowser 没配额度 = 不限。
+    // 今日已用的秒数是活的（在跑那一行按墙钟动态计），不断言具体数字
     const providerTable = adminPage.getByTestId('cloud-provider-table');
     await expect(providerTable).toBeVisible();
     const cfRow = providerTable.locator('[data-row-id="cloudflare"]');
     await expect(cfRow).toContainText('Cloudflare Browser Run');
     await expect(cfRow).toContainText('$0.09 / 小时');
-    await expect(cfRow).toContainText('已用 45 / 1800 秒');
+    await expect(cfRow).toContainText('/ 600 秒');
     await expect(cfRow).toContainText('UTC 0 点重置');
     const hbRow = providerTable.locator('[data-row-id="hyperbrowser"]');
     await expect(hbRow).toContainText('不限');
@@ -142,7 +143,8 @@ TEST.describe('云端浏览器（cloud）', () => {
     await expect(adminPage.getByTestId('cloud-usage-drawer-body')).toBeVisible();
     await expect(adminPage).toHaveURL(new RegExp('usage='));
     const who = adminPage.getByTestId('cloud-usage-drawer-who');
-    await expect(who).toContainText('这是谁在用');
+    // 分组标题在抽屉 body 上，KeyValueList 容器里只有字段
+    await expect(adminPage.getByTestId('cloud-usage-drawer-body')).toContainText('这是谁在用');
     await expect(who).toContainText(`${prefix}sess-running`);
     await expect(who).toContainText('兜底');
     await expect(who).toContainText('自动兜底');
@@ -185,8 +187,8 @@ TEST.describe('云端浏览器（cloud）', () => {
       )
     );
     await waitForRouteSettled(adminPage);
+    // details 只进详情不进表格列，表格里断言这条改动存在
     await expect(adminPage.getByTestId('logs-table')).toContainText('更新云端浏览器价目');
-    await expect(adminPage.getByTestId('logs-table')).toContainText('0.12');
   });
 
   TEST('录入对账：保存后表格里立刻看到我们这边的数字和差额', async ({ adminPage, consoleBaseURL }) => {
@@ -207,17 +209,18 @@ TEST.describe('云端浏览器（cloud）', () => {
     await expect(mismatched).toContainText('-100 秒');
     await expect(mismatched).toContainText('$0.01');
 
-    // 录入当月：厂商认 600 秒 / $0.02；我们记的（服务端按流水算）= 1,440 秒 / $0.0370，差额 840 秒 / $0.0170
-    const saved = waitForApi(adminPage, RECONCILIATION_API, (_url, request) => request.method() === 'POST');
-    await adminPage.getByTestId('cloud-reconciliation-open').click();
+    // 录入当月：从 cloudflare 行的「更新」打开（厂商已预选，避开下拉的键鼠交互）；厂商认 600 秒 / $0.02；
+    // 我们记的（服务端按流水算）= 1,440 秒 / $0.037，差额 840 秒 / $0.017
+    await adminPage.getByTestId('cloud-reconciliation-update-cloudflare').click();
     const dialog = adminPage.getByTestId('cloud-reconciliation-dialog');
     await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('combobox')).toContainText('Cloudflare Browser Run');
     await dialog.getByLabel('对账期').fill(cloud.currentPeriod);
-    await dialog.getByRole('combobox').click();
-    await dialog.getByRole('option', { name: 'Cloudflare Browser Run' }).click();
     await dialog.getByLabel('厂商认的秒数').fill('600');
     await dialog.getByLabel('厂商认的费用').fill('0.02');
     await dialog.getByLabel('备注').fill(`${prefix} 当月对账`);
+    // 等响应的窗口从点保存前才开始：填表可能比 15 秒慢
+    const saved = waitForApi(adminPage, RECONCILIATION_API, (_url, request) => request.method() === 'POST');
     await dialog.getByTestId('cloud-reconciliation-save').click();
     await saved;
 

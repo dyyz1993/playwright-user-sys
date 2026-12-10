@@ -23,7 +23,13 @@ export const BROWSERLESS_DEFAULT_MAX_SESSION_SECONDS = 120;
 /** 握手预检需要的最小 socket 接口（ws 的 WebSocket 结构上兼容） */
 export interface ProviderWsSocket {
   on(event: 'open', listener: () => void): unknown;
-  on(event: 'unexpected-response', listener: (request: unknown, response: { statusCode?: number }) => void): unknown;
+  on(
+    event: 'unexpected-response',
+    listener: (
+      request: unknown,
+      response: { statusCode?: number; headers?: Record<string, string | string[] | undefined> }
+    ) => void
+  ): unknown;
   on(event: 'error', listener: (error: Error) => void): unknown;
   /** 正常关掉刚建立的连接（预检连上即断） */
   close(): void;
@@ -65,8 +71,9 @@ export interface BrowserlessProviderOptions extends ProviderBaseOptions {
  * 管理端算成「机器启动失败」进熔断。预检让我们在 createSession 就把这些变成
  * 带状态码的失败，进冷却、不进熔断。
  *
- * 预检本身是一次有意为之的短连接：连上（或被拒）就断，几百毫秒；免费档按
- * 30 秒一个 unit 计费，这次额外握手的成本可忽略。
+ * 预检本身是每次创建多一次短连接（连上或被拒即断，几百毫秒）。厂商对不足一个
+ * 计费周期（1 unit = 30 秒）的连接如何向上取整未实测，按最坏情况算每次创建
+ * 多花 1 个 unit（短会话成本直接翻倍）。
  */
 export class BrowserlessRemoteBrowserProvider extends BaseRemoteBrowserProvider {
   readonly kind = 'browserless' as const;
@@ -106,14 +113,7 @@ export class BrowserlessRemoteBrowserProvider extends BaseRemoteBrowserProvider 
     const timeoutMs = this.httpTimeoutMs ?? PROVIDER_HTTP_TIMEOUT_MS;
     return new Promise<void>((resolve, reject) => {
       let settled = false;
-      let socket: ProviderWsSocket | undefined;
-      const timer = setTimeout(() => {
-        settle(new Error(`[remote-browser:${this.name}] 创建云浏览器会话失败（超时 ${timeoutMs}ms）`));
-        socket?.terminate();
-      }, timeoutMs);
-      // 不让这个定时器拖住进程退出
-      timer.unref?.();
-
+      const socket = this.wsFactory(url);
       const settle = (error?: Error) => {
         if (settled) return;
         settled = true;
@@ -121,8 +121,13 @@ export class BrowserlessRemoteBrowserProvider extends BaseRemoteBrowserProvider 
         if (error) reject(error);
         else resolve();
       };
+      const timer = setTimeout(() => {
+        settle(new Error(`[remote-browser:${this.name}] 创建云浏览器会话失败（超时 ${timeoutMs}ms）`));
+        socket.terminate();
+      }, timeoutMs);
+      // 不让这个定时器拖住进程退出
+      timer.unref?.();
 
-      socket = this.wsFactory(url);
       socket.on('open', () => {
         settle();
         // 预检连上即断：不留着这条连接，真正的连接由 remote-launch 的 puppeteer.connect 建立
@@ -130,16 +135,21 @@ export class BrowserlessRemoteBrowserProvider extends BaseRemoteBrowserProvider 
       });
       socket.on('unexpected-response', (_request, response) => {
         const status = response.statusCode ?? 0;
+        // 提示只写实测证实过的原因（2026-12 免费档实测）：400 = timeout 超过套餐
+        // 单会话上限；坏 token 和不带 token 都是 401；并发占满是 429，不设想当然的提示
         let hint = '';
         if (status === 400) {
-          hint = '（多半是 timeout 超过套餐上限或并发已满）';
+          hint = '（timeout 超过套餐上限）';
         } else if (status === 401 || status === 403) {
           hint = '（token 无效或权限不足）';
         }
+        // 429（并发占满）可能带 Retry-After：透传给冷却模块，按它冷却（上限 1 小时）
+        const retryAfter = response.headers?.['retry-after'];
+        const retryAfterRaw = Array.isArray(retryAfter) ? retryAfter.join(', ') : retryAfter;
         settle(
           new RemoteProviderHttpError(
             `[remote-browser:${this.name}] 创建云浏览器会话失败: 握手被拒 HTTP ${status}${hint}`,
-            { status }
+            { status, retryAfterRaw }
           )
         );
         socket.terminate();

@@ -16,6 +16,7 @@ import {
   BROWSERLESS_DEFAULT_MAX_SESSION_SECONDS,
   normalizeBrowserlessHost,
 } from '../../../../../machine/remote-browser/providers/browserless.js';
+import { RemoteProviderHttpError } from '../../../../../machine/remote-browser/providers/provider-http.js';
 
 const mockLogger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }));
 vi.mock('@shared/utils/logger.js', () => ({ logger: mockLogger }));
@@ -34,7 +35,7 @@ interface FakeWsSocket {
   emit(event: string, ...args: unknown[]): void;
 }
 
-type WsBehavior = 'open' | { status: number } | 'hang';
+type WsBehavior = 'open' | { status: number; headers?: Record<string, string> } | 'hang';
 
 /** 造一个可注入的 wsFactory：open 立即连上；{status} 回握手拒绝；hang 永不响应 */
 function makeWsFactory(behavior: WsBehavior): { factory: ReturnType<typeof vi.fn>; sockets: FakeWsSocket[] } {
@@ -65,7 +66,9 @@ function makeWsFactory(behavior: WsBehavior): { factory: ReturnType<typeof vi.fn
     if (behavior === 'open') {
       queueMicrotask(() => socket.emit('open'));
     } else if (typeof behavior === 'object') {
-      queueMicrotask(() => socket.emit('unexpected-response', {}, { statusCode: behavior.status }));
+      queueMicrotask(() =>
+        socket.emit('unexpected-response', {}, { statusCode: behavior.status, headers: behavior.headers })
+      );
     }
     return socket;
   });
@@ -140,7 +143,7 @@ describe('createSession（预检 open + 拼地址）', () => {
 });
 
 describe('预检握手失败（脱敏 + 冷却）', () => {
-  it('握手 400（超限的 timeout 等）：抛带状态码的脱敏错误，无 token 无地址，进冷却', async () => {
+  it('握手 400（超限的 timeout）：抛带状态码的脱敏错误，无 token 无地址，进冷却', async () => {
     let nowMs = 1_700_000_000_000;
     const { provider, ws } = makeProvider({ maxSessionSeconds: 600, now: () => nowMs }, { status: 400 });
 
@@ -151,7 +154,9 @@ describe('预检握手失败（脱敏 + 冷却）', () => {
       thrown = error;
     }
     expect(String(thrown)).toContain('握手被拒 HTTP 400');
+    // 实测：400 只对应 timeout 超过套餐上限；并发占满的是 429，不设想当然
     expect(String(thrown)).toContain('timeout 超过套餐上限');
+    expect(String(thrown)).not.toContain('并发已满');
     expect(String(thrown)).not.toContain(FAKE_KEY);
     expect(String(thrown)).not.toContain('wss://');
     expect(provider.activeCount()).toBe(0);
@@ -186,6 +191,49 @@ describe('预检握手失败（脱敏 + 冷却）', () => {
     const rejected = provider.canAccept();
     expect(rejected.reason).toContain('鉴权失败 HTTP 401');
     nowMs += 600_000;
+    expect(provider.canAccept().ok).toBe(true);
+  });
+
+  it('握手 429（并发占满）：抛带 status 429 的 RemoteProviderHttpError，无 token 无地址', async () => {
+    const { provider } = makeProvider({}, { status: 429 });
+
+    let thrown: unknown;
+    try {
+      await provider.createSession({ sessionId: 's1' });
+    } catch (error: unknown) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(RemoteProviderHttpError);
+    expect((thrown as RemoteProviderHttpError).status).toBe(429);
+    expect(String(thrown)).toContain('握手被拒 HTTP 429');
+    expect(String(thrown)).not.toContain(FAKE_KEY);
+    expect(String(thrown)).not.toContain('wss://');
+    expect(provider.canAccept().ok).toBe(false);
+    expect(provider.canAccept().reason).toContain('HTTP 429');
+  });
+
+  it('握手 429 带 Retry-After：冷却时长按它走', async () => {
+    let nowMs = 1_700_000_000_000;
+    const { provider } = makeProvider({ now: () => nowMs }, { status: 429, headers: { 'retry-after': '300' } });
+
+    await expect(provider.createSession({ sessionId: 's1' })).rejects.toThrow(/429/);
+    // Retry-After=300：60 秒时仍在冷却，299 秒时仍在，300 秒整点到期
+    nowMs += 60_000;
+    expect(provider.canAccept().ok).toBe(false);
+    nowMs += 239_000;
+    expect(provider.canAccept().ok).toBe(false);
+    nowMs += 1_000;
+    expect(provider.canAccept().ok).toBe(true);
+  });
+
+  it('握手 429 不带 Retry-After：按默认 60 秒冷却', async () => {
+    let nowMs = 1_700_000_000_000;
+    const { provider } = makeProvider({ now: () => nowMs }, { status: 429 });
+
+    await expect(provider.createSession({ sessionId: 's1' })).rejects.toThrow(/429/);
+    nowMs += 59_000;
+    expect(provider.canAccept().ok).toBe(false);
+    nowMs += 1_000;
     expect(provider.canAccept().ok).toBe(true);
   });
 

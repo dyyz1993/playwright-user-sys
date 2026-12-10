@@ -1,5 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import {
+  Cloud,
   Coins,
   FileUp,
   FlaskConical,
@@ -38,6 +39,14 @@ export const NAV_ITEMS: readonly NavItem[] = [
     keywords: ['浏览器实例', 'sessions'],
   },
   { label: '机器', to: '/machines', icon: Server, group: '运营', adminOnly: true, keywords: ['节点', 'machines'] },
+  {
+    label: '云端浏览器',
+    to: '/cloud',
+    icon: Cloud,
+    group: '运营',
+    adminOnly: true,
+    keywords: ['云浏览器', 'cloud', '费用', '价目', '对账', '兜底'],
+  },
   { label: '操作日志', to: '/logs', icon: ScrollText, group: '记录', adminOnly: true, keywords: ['审计', 'logs'] },
   {
     label: '积分明细',

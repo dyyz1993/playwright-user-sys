@@ -393,12 +393,68 @@ export const seedLogRowSchema = z.object({
   created_at: z.string().datetime().optional(),
 });
 
+// 云端流水（PR-2c 端到端造数）：直接插 remote_browser_usage 行；tier / 放置 / 结束原因由用例给
+export const seedCloudUsageRowSchema = z.object({
+  session_id: z.string().min(1).max(64),
+  user_id: z.number().int().positive(),
+  machine_id: z.string().nullable().optional(),
+  provider: z.string().min(1).max(64),
+  provider_kind: z.string().min(1).max(64),
+  provider_session_id: z.string().nullable().optional(),
+  scheduling_tier: z.enum(['primary', 'overflow', 'fallback']).default('fallback'),
+  placement: z.enum(['cloud_only', 'auto']).default('auto'),
+  started_at: z.string().datetime(),
+  // 重连过的段：segment_started_at 晚于 started_at（页面不直接展示，覆盖数据形状用）
+  segment_started_at: z.string().datetime().optional(),
+  ended_at: z.string().datetime().nullable().optional(),
+  duration_seconds: z.number().int().min(0).default(0),
+  end_reason: z
+    .enum([
+      'released',
+      'disconnected',
+      'idle_timeout',
+      'activity_timeout',
+      'remote_disconnected',
+      'machine_offline',
+      'expired',
+      'swept',
+    ])
+    .nullable()
+    .optional(),
+  pricing_id: z.number().int().nullable().optional(),
+  unit_price_per_hour: z.number().min(0).default(0.09),
+  currency: z.string().min(1).max(8).default('USD'),
+  billing_increment_seconds: z.number().int().min(1).default(1),
+  free_daily_seconds: z.number().int().nullable().optional(),
+  free_monthly_seconds: z.number().int().nullable().optional(),
+  quota_reset_hour_utc: z.number().int().min(0).max(23).default(0),
+  billable_seconds: z.number().int().min(0).default(0),
+  estimated_cost: z.number().min(0).default(0),
+  free_quota_seconds: z.number().int().min(0).default(0),
+  charged_cost: z.number().min(0).default(0),
+});
+
+// 云端对账（PR-2c 端到端造数）：直接插 remote_usage_reconciliation 行；note 里带造数前缀以便清理
+export const seedCloudReconciliationRowSchema = z.object({
+  period: z.string().regex(/^\d{4}-\d{2}(-\d{2})?$/),
+  provider_kind: z.string().min(1).max(64),
+  our_seconds: z.number().int().min(0).default(0),
+  our_cost: z.number().min(0).default(0),
+  reported_seconds: z.number().int().min(0).nullable().optional(),
+  reported_cost: z.number().min(0).nullable().optional(),
+  note: z.string().max(1024).optional(), // 清理按「note 以造数前缀开头」匹配，务必带上前缀
+});
+
 export const seedBodySchema = z.object({
   users: z.array(seedUserSchema).max(100).default([]),
   machines: z.array(seedMachineSchema).max(20).default([]),
   sessions: z.array(seedSessionSchema).max(500).default([]),
   creditHistory: z.array(seedCreditRowSchema).max(1000).default([]),
   operationLogs: z.array(seedLogRowSchema).max(1000).default([]),
+  cloudUsage: z.array(seedCloudUsageRowSchema).max(500).default([]),
+  cloudReconciliation: z.array(seedCloudReconciliationRowSchema).max(100).default([]),
+  // 重置为默认价目种子（cloudflare / hyperbrowser 两家）：价目按 kind 唯一、属于全局配置，用例改完由种子重置回来
+  cloudPricingReset: z.boolean().default(false),
 });
 
 export const seedDeleteQuerySchema = z.object({
@@ -410,5 +466,7 @@ export type SeedMachineInput = z.infer<typeof seedMachineSchema>;
 export type SeedSessionInput = z.infer<typeof seedSessionSchema>;
 export type SeedCreditRowInput = z.infer<typeof seedCreditRowSchema>;
 export type SeedLogRowInput = z.infer<typeof seedLogRowSchema>;
+export type SeedCloudUsageRowInput = z.infer<typeof seedCloudUsageRowSchema>;
+export type SeedCloudReconciliationRowInput = z.infer<typeof seedCloudReconciliationRowSchema>;
 export type SeedBody = z.infer<typeof seedBodySchema>;
 export type SeedDeleteQuery = z.infer<typeof seedDeleteQuerySchema>;

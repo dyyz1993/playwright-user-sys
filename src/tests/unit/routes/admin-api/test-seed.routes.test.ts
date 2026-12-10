@@ -226,6 +226,9 @@ describe('POST /api/admin/test/seed', () => {
       sessions: [],
       creditHistory: [],
       operationLogs: [],
+      cloudUsage: [],
+      cloudReconciliation: [],
+      cloudPricingReset: false,
     });
 
     await app.close();
@@ -343,13 +346,16 @@ describe('原有测试接口行为不变（专属验收第 5 条）', () => {
 
 // 类型层面的保险：造数入参缺省值与 03-验收标准 3.2 的 SeedData 对齐
 describe('seedBodySchema 缺省值', () => {
-  it('五类数据缺省为空数组；DELETE 前缀缺省 e2e_', () => {
+  it('各类数据缺省为空数组（含云端流水 / 对账）；价目不重置；DELETE 前缀缺省 e2e_', () => {
     expect(seedBodySchema.parse({})).toEqual({
       users: [],
       machines: [],
       sessions: [],
       creditHistory: [],
       operationLogs: [],
+      cloudUsage: [],
+      cloudReconciliation: [],
+      cloudPricingReset: false,
     });
   });
 });

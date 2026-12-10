@@ -24,7 +24,8 @@ export interface PricingUpsertPatch {
 }
 
 /** 价目种子（出处见 cloud-browser-design/02-厂商计费与用量接口调研.md，2026-12-10 核对） */
-const PRICING_SEEDS: Array<{
+/** 默认价目种子：迁移补种与端到端造数的「价目重置」共用这一份（唯一来源） */
+export const PRICING_SEEDS: Array<{
   kind: string;
   displayName: string;
   currency: string;

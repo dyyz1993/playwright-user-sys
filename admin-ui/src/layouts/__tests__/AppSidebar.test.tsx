@@ -36,7 +36,7 @@ describe('AppSidebar', () => {
     if (!tabletAside) return;
 
     const links = Array.from(tabletAside.querySelectorAll('nav a'));
-    expect(links.length).toBe(9);
+    expect(links.length).toBe(10);
     for (const link of links) {
       expect(link.className).not.toContain('function');
       expect(link.className).not.toContain('=>');

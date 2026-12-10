@@ -6,6 +6,7 @@ import { db, initDatabase } from '../../../config/database.js';
 import { clearAllTables } from '../../helpers/database.js';
 import { seedBodySchema } from '../../../schemas/admin-api.schema.js';
 import * as AdminTestService from '../../../services/admin-test.service.js';
+import { PRICING_SEEDS } from '../../../models/remote/remote-pricing.model.js';
 
 /**
  * B-08a 造数接口：服务层造数与清理（真实 SQLite，建表走 unit.globalSetup 的 applySchema）
@@ -312,6 +313,203 @@ describe('AdminTestService.seed 五类数据', () => {
   });
 });
 
+describe('AdminTestService.seed 云端数据（PR-2c 端到端用）', () => {
+  it('cloudUsage：按字段插入流水行（含在跑与重连段），session_id 冲突时忽略而不是抛错', async () => {
+    const user = await createRawUser(uniq('cloud_user'));
+    const machineId = `cloud-m-${Date.now()}`;
+    await db('machines').insert({
+      id: machineId,
+      hostname: uniq('cloud-host'),
+      ip: '10.3.0.1',
+      status: 'online',
+      created_at: new Date(),
+      updated_at: new Date(),
+    });
+    const startedAt = new Date(Date.now() - 3600 * 1000);
+
+    const result = await AdminTestService.seed(
+      {
+        ...seedBodySchema.parse({}),
+        cloudUsage: [
+          {
+            session_id: uniq('cloud-sess'),
+            user_id: user.id,
+            machine_id: machineId,
+            provider: 'cf-free',
+            provider_kind: 'cloudflare',
+            provider_session_id: 'vendor-1',
+            scheduling_tier: 'fallback',
+            placement: 'cloud_only',
+            started_at: startedAt.toISOString(),
+            ended_at: new Date(startedAt.getTime() + 90 * 1000).toISOString(),
+            duration_seconds: 90,
+            end_reason: 'released',
+            unit_price_per_hour: 0.09,
+            billable_seconds: 90,
+            estimated_cost: 0.00225,
+            free_quota_seconds: 0,
+            charged_cost: 0.00225,
+          },
+          {
+            session_id: uniq('cloud-sess'),
+            user_id: user.id,
+            provider: 'hb-1',
+            provider_kind: 'hyperbrowser',
+            scheduling_tier: 'overflow',
+            placement: 'auto',
+            started_at: startedAt.toISOString(),
+            segment_started_at: new Date(startedAt.getTime() + 60 * 1000).toISOString(),
+            ended_at: null,
+            duration_seconds: 45,
+            end_reason: null,
+            billable_seconds: 45,
+            estimated_cost: 0.001125,
+            free_quota_seconds: 0,
+            charged_cost: 0.001125,
+          },
+        ],
+      },
+      1
+    );
+
+    expect(result.cloudUsage).toHaveLength(2);
+    const rows = await db('remote_browser_usage').whereIn('id', result.cloudUsage);
+    const bySession = new Map(
+      rows.map(
+        (row: {
+          session_id: string;
+          scheduling_tier: string;
+          placement: string;
+          end_reason: string | null;
+          segment_started_at: Date;
+          started_at: Date;
+        }) => [row.session_id, row]
+      )
+    );
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(bySession.get(row.session_id)).toBeTruthy();
+    }
+    const ended = rows.find((row: { end_reason: string | null }) => row.end_reason === 'released');
+    expect(ended?.scheduling_tier).toBe('fallback');
+    expect(ended?.placement).toBe('cloud_only');
+    const running = rows.find((row: { end_reason: string | null }) => row.end_reason === null);
+    // SQLite / MySQL 读回的 timestamp 可能是 Date 或字符串，统一过 new Date 再比
+    const runningSegmentStart = new Date(running?.segment_started_at as string | number | Date).getTime();
+    const runningBaseStart = new Date(running?.started_at as string | number | Date).getTime();
+    expect(runningSegmentStart).toBeGreaterThan(runningBaseStart);
+
+    // 同 session_id 再造一次：unique 冲突走 ignore，不新增行、不抛错（不同驱动下 ignore 的返回值不一致，按行数断言）
+    await AdminTestService.seed(
+      {
+        ...seedBodySchema.parse({}),
+        cloudUsage: [
+          {
+            session_id: (ended as { session_id: string }).session_id,
+            user_id: user.id,
+            provider: 'cf-free',
+            provider_kind: 'cloudflare',
+            scheduling_tier: 'fallback',
+            placement: 'auto',
+            started_at: startedAt.toISOString(),
+            duration_seconds: 1,
+          },
+        ],
+      },
+      1
+    );
+    const rowCount = await db('remote_browser_usage')
+      .where({ session_id: (ended as { session_id: string }).session_id })
+      .count('* as c');
+    expect(Number((rowCount[0] as { c: number }).c)).toBe(1);
+    expect(await db('remote_browser_usage').whereIn('id', result.cloudUsage)).toHaveLength(2);
+  });
+
+  it('cloudReconciliation：按字段插入对账行；clearSeeded 按 note 前缀清理、别的行保留', async () => {
+    const mine = await AdminTestService.seed(
+      {
+        ...seedBodySchema.parse({}),
+        cloudReconciliation: [
+          {
+            period: '2026-11',
+            provider_kind: 'cloudflare',
+            our_seconds: 3600,
+            our_cost: 0.09,
+            reported_seconds: 3600,
+            reported_cost: 0.09,
+            note: `${PREFIX} 云端对账一致`,
+          },
+        ],
+      },
+      1
+    );
+    expect(mine.cloudReconciliation).toHaveLength(1);
+    const mineRow = await db('remote_usage_reconciliation').where({ id: mine.cloudReconciliation[0] }).first();
+    expect(mineRow.period).toBe('2026-11');
+    expect(Number(mineRow.our_seconds)).toBe(3600);
+
+    // 别人的行（note 不带前缀）：必须活过清理
+    const otherRow = await AdminTestService.seed(
+      {
+        ...seedBodySchema.parse({}),
+        cloudReconciliation: [
+          { period: '2026-12', provider_kind: 'hyperbrowser', our_seconds: 1, our_cost: 0, note: '别的任务的记录' },
+        ],
+      },
+      1
+    );
+
+    const deleted = await AdminTestService.clearSeeded(PREFIX);
+    expect(deleted.cloudReconciliation).toBe(1);
+    expect(await db('remote_usage_reconciliation').where({ id: mine.cloudReconciliation[0] }).first()).toBeUndefined();
+    expect(await db('remote_usage_reconciliation').where({ id: otherRow.cloudReconciliation[0] }).first()).toBeTruthy();
+    await db('remote_usage_reconciliation').where({ id: otherRow.cloudReconciliation[0] }).del();
+  });
+
+  it('cloudPricingReset：价目重置为模型种子（逐字段与 remote-pricing.model.ts 的 PRICING_SEEDS 一致）', async () => {
+    // 先造一个「管理员改过」的价目，重置后必须回到种子值
+    await db('remote_provider_pricing').insert({
+      provider_kind: 'cloudflare',
+      display_name: '被管理员改过的名字',
+      currency: 'USD',
+      price_per_hour: 0.99,
+      billing_increment_seconds: 60,
+      free_daily_seconds: null,
+      free_monthly_seconds: null,
+      quota_reset_hour_utc: 12,
+      daily_budget_seconds: 9999,
+      source_url: null,
+      notes: null,
+      updated_by: null,
+      created_at: new Date(),
+      updated_at: new Date(),
+    });
+
+    await AdminTestService.seed({ ...seedBodySchema.parse({}), cloudPricingReset: true }, 1);
+
+    const kinds = await db('remote_provider_pricing').orderBy('provider_kind');
+    expect(kinds.map((row: { provider_kind: string }) => row.provider_kind).sort()).toEqual(
+      [...PRICING_SEEDS.map((seed) => seed.kind)].sort()
+    );
+    for (const seed of PRICING_SEEDS) {
+      const row = (await db('remote_provider_pricing').where({ provider_kind: seed.kind }).first()) as Record<
+        string,
+        string | number | null
+      >;
+      expect(row).toBeTruthy();
+      expect(row.display_name).toBe(seed.displayName);
+      expect(Number(row.price_per_hour)).toBe(seed.pricePerHour);
+      expect(row.billing_increment_seconds).toBe(seed.increment);
+      expect(row.free_daily_seconds).toBe(seed.freeDaily);
+      expect(row.free_monthly_seconds).toBe(seed.freeMonthly);
+      expect(row.quota_reset_hour_utc).toBe(seed.resetHour);
+      expect(row.daily_budget_seconds).toBe(seed.budget);
+      expect(row.source_url).toBe(seed.sourceUrl);
+      expect(row.notes).toBe(seed.notes);
+    }
+  });
+});
+
 describe('AdminTestService.clearSeeded 清理范围', () => {
   it('只删前缀命中的造数数据及其关联记录，不碰别的数据', async () => {
     // ---- 非造数数据（不带前缀，必须活过清理）----
@@ -416,6 +614,8 @@ describe('AdminTestService.clearSeeded 清理范围', () => {
       creditHistory: 2,
       operationLogs: 2,
       files: 2,
+      cloudUsage: 0,
+      cloudReconciliation: 0,
     });
 
     // 前缀数据全部消失

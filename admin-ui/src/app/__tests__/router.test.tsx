@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { RouterProvider, createBrowserRouter, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
+import { cloudRoutes } from '@/features/cloud';
 import { creditRoutes } from '@/features/credits';
 import { dashboardRoutes } from '@/features/dashboard';
 import { fileRoutes } from '@/features/files';
@@ -47,7 +48,7 @@ describe('正式路由（createAppRouter）', () => {
     expect(await screen.findByText('管理后台')).toBeInTheDocument();
   });
 
-  // 十个业务域的页面由各自的页面任务包实现：这里只验证每个域都登记了一条懒加载路由、
+  // 各业务域的页面由各自的页面任务包实现：这里只验证每个域都登记了一条懒加载路由、
   // 且能加载出一个组件（占位页或真实页都算过）。不渲染页面本身——真实页面需要 Provider、
   // 路由器和接口数据，断言「开发中」占位文案会让每个页面任务包的 CI 必红。
   it('十个业务域各登记一条懒加载路由，且都能加载出页面组件', async () => {
@@ -56,6 +57,7 @@ describe('正式路由（createAppRouter）', () => {
       ...userRoutes,
       ...sessionRoutes,
       ...machineRoutes,
+      ...cloudRoutes,
       ...logRoutes,
       ...creditRoutes,
       ...storageRoutes,
@@ -71,8 +73,8 @@ describe('正式路由（createAppRouter）', () => {
       const Comp = loaded.Component;
       expect(Comp, `域 ${route.path ?? '(无路径)'} 的懒加载没有返回组件`).toBeTypeOf('function');
     }
-    // 十个域一条不少，路径各不相同
-    expect(new Set(routePaths).size).toBe(10);
+    // 十一个域一条不少，路径各不相同
+    expect(new Set(routePaths).size).toBe(11);
   });
 });
 

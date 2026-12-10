@@ -185,7 +185,9 @@ export async function handlePaste(
     try {
       await client.send('Input.insertText', { text });
     } finally {
-      void client.detach().catch(() => {});
+      void client.detach().catch(() => {
+        // 输入已发送完，分离 CDP 会话失败不影响注入结果
+      });
     }
 
     // 假成功防线 2：回读焦点元素内容，确认文本真的进了页面（替换选区场景下

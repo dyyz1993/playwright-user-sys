@@ -36,7 +36,9 @@ async function pingOnce(browser: KeepaliveBrowser): Promise<void> {
   try {
     await cdp.send('Browser.getVersion');
   } finally {
-    await cdp.detach().catch(() => {});
+    await cdp.detach().catch(() => {
+      // best-effort 释放调试连接：连接多半已不在，失败不影响 ping 结果
+    });
   }
 }
 

@@ -17,7 +17,9 @@ interface FetchCall {
   init?: RequestInit;
 }
 
-function makeFetch(responder: (call: FetchCall) => { status: number; body?: unknown } | Promise<never>): {
+function makeFetch(
+  responder: (call: FetchCall) => { status: number; body?: unknown; headers?: Record<string, string> } | Promise<never>
+): {
   fetchMock: ReturnType<typeof vi.fn>;
   calls: FetchCall[];
 } {
@@ -26,9 +28,13 @@ function makeFetch(responder: (call: FetchCall) => { status: number; body?: unkn
     const call: FetchCall = { url: String(url), init };
     calls.push(call);
     const result = await responder(call);
+    const headerEntries = Object.entries(result.headers ?? {});
     return {
       ok: result.status >= 200 && result.status < 300,
       status: result.status,
+      headers: {
+        get: (name: string) => headerEntries.find(([key]) => key.toLowerCase() === name)?.[1] ?? null,
+      },
       json: async () => result.body,
     } as Response;
   });
@@ -222,5 +228,81 @@ describe('当日预算（dailyBudgetMinutes）', () => {
     const { fetchMock } = makeFetch(() => ({ status: 200, body: {} }));
     const provider = makeProvider(fetchMock);
     expect(provider.connectionHeaders()).toEqual({ Authorization: 'Bearer SECRET-TOKEN' });
+  });
+});
+
+describe('失败后冷却（PR-3）', () => {
+  it('创建 429 后 canAccept 拒绝（reason 无密钥），默认 60 秒后恢复', async () => {
+    let nowMs = 1_700_000_000_000;
+    const { fetchMock } = makeFetch(() => ({
+      status: 429,
+      body: { errors: [{ message: 'Browser time limit exceeded for today SECRET-TOKEN' }] },
+    }));
+    const provider = makeProvider(fetchMock, { now: () => nowMs });
+
+    let thrown: unknown;
+    try {
+      await provider.createSession({ sessionId: 's1' });
+    } catch (error: unknown) {
+      thrown = error;
+    }
+    // 错误里只有状态码，响应正文（含 token）不出现
+    expect(String(thrown)).toContain('HTTP 429');
+    expect(String(thrown)).not.toContain('SECRET-TOKEN');
+    expect(String(thrown)).not.toContain('time limit');
+
+    const rejected = provider.canAccept();
+    expect(rejected.ok).toBe(false);
+    expect(rejected.reason).toContain('冷却中');
+    expect(rejected.reason).not.toContain('SECRET-TOKEN');
+
+    nowMs += 60_000;
+    expect(provider.canAccept().ok).toBe(true);
+  });
+
+  it('429 带 Retry-After：按它冷却（上限 1 小时）', async () => {
+    let nowMs = 1_700_000_000_000;
+    const { fetchMock } = makeFetch(() => ({
+      status: 429,
+      body: {},
+      headers: { 'retry-after': '300' },
+    }));
+    const provider = makeProvider(fetchMock, { now: () => nowMs });
+
+    await expect(provider.createSession({ sessionId: 's1' })).rejects.toThrow(/429/);
+    nowMs += 60_000;
+    expect(provider.canAccept().ok).toBe(false);
+    nowMs += 241_000;
+    expect(provider.canAccept().ok).toBe(true);
+  });
+
+  it('创建 401（鉴权失效）：冷却 10 分钟', async () => {
+    let nowMs = 1_700_000_000_000;
+    const { fetchMock } = makeFetch(() => ({ status: 401, body: {} }));
+    const provider = makeProvider(fetchMock, { now: () => nowMs });
+
+    await expect(provider.createSession({ sessionId: 's1' })).rejects.toThrow(/401/);
+    nowMs += 60_000;
+    expect(provider.canAccept().ok).toBe(false);
+    nowMs += 600_000;
+    expect(provider.canAccept().ok).toBe(true);
+  });
+
+  it('只有创建失败才进冷却：关闭失败不影响 canAccept', async () => {
+    const nowMs = 1_700_000_000_000;
+    const closeShouldFail = true;
+    const { fetchMock } = makeFetch((call) => {
+      if (call.init?.method === 'DELETE' && closeShouldFail) {
+        return { status: 500, body: {} };
+      }
+      return { status: 200, body: { sessionId: 'cf-x', webSocketDebuggerUrl: 'wss://x' } };
+    });
+    const provider = makeProvider(fetchMock, { now: () => nowMs });
+
+    await provider.createSession({ sessionId: 's1' });
+    await expect(provider.closeSession('cf-x')).rejects.toThrow(/500/);
+    // 关闭失败不冷却（也不该把并发算成已满）
+    expect(provider.canAccept().ok).toBe(true);
+    expect(provider.activeCount()).toBe(0);
   });
 });

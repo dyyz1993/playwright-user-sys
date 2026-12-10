@@ -97,6 +97,88 @@ describe('manager 侧 gRPC schema —— Register', () => {
     }
   });
 
+  it('health_port：带了合法值（9102）就归一成数字', () => {
+    const result = registerRequestSchema.safeParse(
+      overTheWire('machine.RegisterRequest', {
+        machine_id: 'machine-001',
+        name: 'node-a',
+        ip_address: '192.168.1.10',
+        grpc_port: 50052,
+        proxy_port: 8080,
+        max_sessions: 10,
+        health_port: 9102,
+      })
+    );
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.health_port).toBe(9102);
+    }
+  });
+
+  it('health_port：字符串形态（不经 proto）也接受', () => {
+    const result = registerRequestSchema.safeParse({
+      machine_id: 'machine-001',
+      name: 'node-a',
+      ip_address: '192.168.1.10',
+      grpc_port: 50052,
+      proxy_port: 8080,
+      max_sessions: 10,
+      health_port: '9102',
+    });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.health_port).toBe(9102);
+    }
+  });
+
+  it('health_port：旧机器端不带（proto 缺省在线上是 0）＝「没报」，归一成 undefined', () => {
+    const result = registerRequestSchema.safeParse(
+      overTheWire('machine.RegisterRequest', {
+        machine_id: 'machine-001',
+        name: 'node-a',
+        ip_address: '192.168.1.10',
+        grpc_port: 50052,
+        proxy_port: 8080,
+        max_sessions: 10,
+      })
+    );
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.health_port).toBeUndefined();
+    }
+  });
+
+  it.each([
+    ['health_port 负数', { health_port: -1 }],
+    ['health_port 超过 65535', { health_port: 65536 }],
+  ])('拒绝%s', (_label, override) => {
+    const result = registerRequestSchema.safeParse(
+      overTheWire('machine.RegisterRequest', {
+        machine_id: 'machine-001',
+        name: 'node-a',
+        ip_address: '192.168.1.10',
+        grpc_port: 50052,
+        proxy_port: 8080,
+        max_sessions: 10,
+        ...override,
+      })
+    );
+    expect(result.success).toBe(false);
+  });
+
+  it('拒绝非整数的 health_port（不经 proto 的形态）', () => {
+    const result = registerRequestSchema.safeParse({
+      machine_id: 'machine-001',
+      name: 'node-a',
+      ip_address: '192.168.1.10',
+      grpc_port: 50052,
+      proxy_port: 8080,
+      max_sessions: 10,
+      health_port: 1.5,
+    });
+    expect(result.success).toBe(false);
+  });
+
   it.each([
     ['machine_id 带非法字符', { machine_id: 'machine/001' }],
     ['machine_id 超长', { machine_id: 'a'.repeat(65) }],

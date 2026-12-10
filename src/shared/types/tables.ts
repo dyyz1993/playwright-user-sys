@@ -47,6 +47,8 @@ export interface MachineRow {
   ip: string;
   grpc_port: number | null;
   proxy_port: number | null;
+  /** 机器自报的健康检查 HTTP 端口（管理端取截图按它回源）；没报过为 null */
+  health_port: number | null;
   cpu_usage: number;
   memory_usage: number;
   disk_usage: number;

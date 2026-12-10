@@ -77,6 +77,11 @@ export const serviceImplementation = {
 
       const existingMachine = await MachineModel.findById(request.machine_id);
 
+      // 健康端口自报（截图回源用）：schema 已把「没报」（proto3 int32 缺省在线上是 0）归一成 undefined。
+      // 新注册必写（没报落 null，回源回落 9100）；重新注册自报了才覆盖、没自报不冲掉已有值
+      //（与 backend_type / remote_providers 的处理同口径）
+      const healthPort = request.health_port ?? null;
+
       // 只在「第一次见到这台机器且它是云端网关」时落兜底档（云端默认兜底，不抢本地机器的活）；
       // 其它情况不碰 scheduling_tier——管理员改过的档位不能被重新注册冲掉
       const schedulingTier = !existingMachine && backendType === 'remote' ? ('fallback' as const) : undefined;
@@ -91,6 +96,7 @@ export const serviceImplementation = {
           status: 'online',
           ...(backendType !== undefined ? { backendType } : {}),
           ...(remoteProvidersJson !== undefined ? { remoteProvidersJson } : {}),
+          ...(healthPort !== null ? { healthPort } : {}),
         });
 
         logger.info(
@@ -102,6 +108,7 @@ export const serviceImplementation = {
             maxInstances: request.max_sessions,
             backendType: backendType ?? '(不变)',
             remoteProviders: remoteProvidersJson === undefined ? '(不变)' : remoteProvidersJson,
+            healthPort: healthPort ?? '(不变)',
           })}`
         );
 
@@ -113,6 +120,7 @@ export const serviceImplementation = {
           ip: request.ip_address,
           grpcPort: request.grpc_port,
           proxyPort: request.proxy_port,
+          healthPort,
           maxInstances: request.max_sessions,
           ...(backendType !== undefined ? { backendType } : {}),
           ...(schedulingTier !== undefined ? { schedulingTier } : {}),
@@ -126,6 +134,7 @@ export const serviceImplementation = {
             ip: request.ip_address,
             grpcPort: request.grpc_port,
             proxyPort: request.proxy_port,
+            healthPort,
             maxInstances: request.max_sessions,
             backendType: backendType ?? 'local',
             schedulingTier: schedulingTier ?? 'primary',

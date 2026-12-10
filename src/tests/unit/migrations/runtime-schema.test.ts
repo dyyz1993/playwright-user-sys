@@ -77,6 +77,8 @@ const KEY_COLUMNS: Record<string, string[]> = {
     'ip',
     'grpc_port',
     'proxy_port',
+    // 截图回源：机器自报的健康检查端口（没报过为 null）
+    'health_port',
     'cpu_usage',
     'memory_usage',
     'disk_usage',

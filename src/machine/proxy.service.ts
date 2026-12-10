@@ -14,6 +14,7 @@ import { handleStreamConnection } from './session_handlers/stream.handler.js';
 import { WebSocketServer, WebSocket } from 'ws';
 import { DataFrameCounter } from './ws-frame-classifier.js';
 import { sessionEndedThrottle } from './session-ended-throttle.js';
+import { getRemoteBrowserRuntime } from './remote-browser/config.js';
 import {
   SESSION_ENDED_KIND,
   buildSessionEndedResponse,
@@ -225,27 +226,50 @@ export class ProxyService {
       }
 
       // !! Fallback: 路径不匹配，执行原始代理逻辑 !!
-      // !! 恢复原始逻辑：获取 port 和 path !!
-      const port = sessionManager.getPort(sessionId);
-      const path = sessionManager.getPath(sessionId);
-
-      // 会话在本机不存在（已释放 / 被回收 / 机器端重启过）或缺路径信息：接入不可能成功。
+      // 先查会话是否还在 Map 里：不在（已释放 / 被回收 / 机器端重启过）说明接入不可能成功，
       // 在握手阶段就拒绝，回 410 Gone + 结构化原因（X-Session-Ended 头 + JSON 正文）：
       // 410 的语义是「资源已永久消失、不要重试」，通用客户端不认识我们的私有格式也不会重试；
       // 以前是回 404 并记 ERROR，客户端分不清「还没准备好」和「已经没了」，于是每分钟重连一次（issue #108）。
-      if (!port || path === null) {
-        if (sessionEndedThrottle.record(sessionId)) {
-          logger.warn(
-            `CDP 代理拒绝：会话 ${sessionId} 不存在或已结束，已回 410（之后 60 秒内的重连只计数，客户端应停止重连、重新创建会话）`
-          );
-        }
-        // 用 end 而不是 write + destroy：destroy 可能还没把正文发出去就把连接断了
-        this.writeUpgradeResponse(socket, buildSessionEndedResponse({ kind: SESSION_ENDED_KIND.NOT_FOUND, sessionId }));
-        return;
-      }
+      const session = sessionManager.getSession(sessionId);
+      let target: string;
+      // headers / secure 在 @types/http-proxy 的 ProxyOptions 里部分是可选字段，取交集保证都能赋值
+      type CdpProxyWsOptions = httpProxy.ProxyOptions & { headers?: Record<string, string> };
+      const proxyOptions: CdpProxyWsOptions = { ws: true };
 
-      logger.info(`收到 WebSocket 升级请求: ${redactUrl(req.url)}，执行默认 CDP 代理 (sessionId: ${sessionId})`);
-      logger.info(`获取到端口: ${port}, 路径: ${path} 用于 CDP 代理`);
+      if (session?.remote?.upstreamWs) {
+        // 远程浏览器会话（PR-1）：上游是 provider 返回的 wss 地址，透传时带上 provider 要求的头
+        // （cloudflare 要 Authorization: Bearer）。凭证只进请求头，不进日志
+        target = session.remote.upstreamWs;
+        const remoteHeaders = getRemoteBrowserRuntime()
+          ?.findProvider(session.remote.provider)
+          ?.connectionHeaders?.();
+        if (remoteHeaders) {
+          proxyOptions.headers = remoteHeaders;
+        }
+        proxyOptions.secure = true; // wss 上游按默认策略校验证书
+        logger.info(
+          `收到 WebSocket 升级请求，转发到远程上游 (sessionId: ${sessionId}, provider: ${session.remote.provider})`
+        );
+      } else {
+        const port = sessionManager.getPort(sessionId);
+        const path = sessionManager.getPath(sessionId);
+
+        // 会话不存在（Map 里查不到）或缺本机 CDP 路径信息：接入不可能成功，同样回 410
+        if (!session || !port || path === null) {
+          if (sessionEndedThrottle.record(sessionId)) {
+            logger.warn(
+              `CDP 代理拒绝：会话 ${sessionId} 不存在或已结束，已回 410（之后 60 秒内的重连只计数，客户端应停止重连、重新创建会话）`
+            );
+          }
+          // 用 end 而不是 write + destroy：destroy 可能还没把正文发出去就把连接断了
+          this.writeUpgradeResponse(socket, buildSessionEndedResponse({ kind: SESSION_ENDED_KIND.NOT_FOUND, sessionId }));
+          return;
+        }
+
+        logger.info(`收到 WebSocket 升级请求: ${redactUrl(req.url)}，执行默认 CDP 代理 (sessionId: ${sessionId})`);
+        logger.info(`获取到端口: ${port}, 路径: ${path} 用于 CDP 代理`);
+        target = `ws://localhost:${port}${path}`;
+      }
 
       // !! 为 CDP 代理连接设置活动监控：客户端往浏览器发了数据帧才算「在用」 !!
       // 以前这里有一个每秒无条件刷新活动时间的定时器，连着但一直不发消息的会话永远不会被空闲回收（#99）
@@ -294,10 +318,10 @@ export class ProxyService {
         }
       });
 
-      // !! 恢复原始逻辑：转发 WebSocket 连接到 CDP 端点 !!
-      const target = `ws://localhost:${port}${path}`;
-      logger.info(`转发 WebSocket (CDP) 连接到: ${target}`);
-      this.proxy.ws(req, socket, head, { target, ws: true }, (err: Error) => {
+      // !! 恢复原始逻辑：转发 WebSocket 连接到 CDP 端点（本地会话 → 本机端口；远程会话 → provider 的 wss 上游） !!
+      proxyOptions.target = target;
+      logger.info(`转发 WebSocket (CDP) 连接到上游 (sessionId: ${sessionId})`);
+      this.proxy.ws(req, socket, head, proxyOptions, (err: Error) => {
         logger.error(`代理 WebSocket (CDP) 连接失败 (sessionId: ${sessionId}):`, err);
         cleanupProxyListeners(); // 清理监听器
         if (sessionId) {

@@ -154,6 +154,9 @@ describe('管理后台 JSON API 的 Zod 校验（带生产同款 Ajv 配置 + �
       proxyPort: 8080,
       maxInstances: 10,
       status: 'offline',
+      backendType: 'local',
+      schedulingTier: 'primary',
+      remoteProviders: null,
     });
     mock(AdminMachineService.batchHealthCheck).mockResolvedValue([]);
     mock(AdminSessionService.batchReleaseSessions).mockResolvedValue({ released: [UUID], failed: [] });
@@ -189,6 +192,8 @@ describe('管理后台 JSON API 的 Zod 校验（带生产同款 Ajv 配置 + �
       port: null,
       status: 'ended',
       options: {},
+      backendType: 'local',
+      remoteProvider: null,
       start_time: new Date('2026-12-01T00:00:00Z'),
       end_time: null,
       duration: 10,

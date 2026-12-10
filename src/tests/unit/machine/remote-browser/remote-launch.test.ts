@@ -251,13 +251,20 @@ describe('launchBrowser 远程成功路径', () => {
     expect(connectOptions.protocolTimeout).toBe(60000);
     expect(connectOptions.defaultViewport).toEqual({ width: 800, height: 600, deviceScaleFactor: 1 });
 
-    // 返回的实例：远程会话没有本机端口
+    // 返回的实例：远程会话没有本机端口，远端信息随实例带出（gRPC SessionResponse 用）
     expect(instance).toEqual({
       browserWSEndpoint: UPSTREAM_WS,
       port: 0,
       path: '',
       screenshotUrl: '/screenshots/x.jpeg',
+      remote: expect.objectContaining({
+        provider: 'manual',
+        providerSessionId: SESSION_ID,
+        upstreamWs: UPSTREAM_WS,
+      }),
     });
+    expect(typeof instance.remote?.createRequestedAt).toBe('number');
+    expect(instance.remote?.createRequestedAt).toBeLessThanOrEqual(instance.remote?.connectedAt ?? Infinity);
 
     // SessionInfo
     const session = state.sessions.get(SESSION_ID);
@@ -270,6 +277,9 @@ describe('launchBrowser 远程成功路径', () => {
       upstreamWs: UPSTREAM_WS,
     });
     expect(typeof session!.remote!.connectedAt).toBe('number');
+    // createRequestedAt 是发出创建请求前的墙钟，不晚于连接完成时刻（PR-2a 起随 SessionInfo / SessionResponse 带出）
+    expect(typeof session!.remote!.createRequestedAt).toBe('number');
+    expect(session!.remote!.createRequestedAt).toBeLessThanOrEqual(session!.remote!.connectedAt);
 
     // 远程路径不登记 pid、不做下载管理
     expect(recordBrowserPid).not.toHaveBeenCalled();

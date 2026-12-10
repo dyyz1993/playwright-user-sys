@@ -51,6 +51,24 @@ const hostSchema = z
     message: 'ip_address 必须是 IPv4 / IPv6 地址或主机名',
   });
 
+/** 远程浏览器后端自报的一个 provider（云端网关注册时带来） */
+export const remoteProviderInfoSchema = z.object({
+  name: z.string().min(1, 'provider name 不能为空').max(64, 'provider name 最长 64 个字符'),
+  kind: z.string().min(1, 'provider kind 不能为空').max(64, 'provider kind 最长 64 个字符'),
+  max_concurrent: wireNumber.pipe(
+    z
+      .number()
+      .int('max_concurrent 必须是整数')
+      .min(0, 'max_concurrent 不能为负数')
+      .max(100000, 'max_concurrent 超出合理范围')
+  ),
+});
+
+/** RegisterRequest.remote_backend：optional 消息字段。旧机器端不带（undefined / null），带了就校验内容 */
+export const remoteBackendSchema = z.object({
+  providers: z.array(remoteProviderInfoSchema).max(100, 'providers 最多 100 个'),
+});
+
 export const registerRequestSchema = z.object({
   machine_id: machineIdSchema,
   name: z.string().max(255, 'name 最长 255 个字符'),
@@ -60,6 +78,7 @@ export const registerRequestSchema = z.object({
   max_sessions: wireNumber.pipe(
     z.number().int('max_sessions 必须是整数').min(1, 'max_sessions 范围 1~1000').max(1000, 'max_sessions 范围 1~1000')
   ),
+  remote_backend: remoteBackendSchema.nullable().optional(),
 });
 
 /** Connect 流首条消息：只需要 machine_id */

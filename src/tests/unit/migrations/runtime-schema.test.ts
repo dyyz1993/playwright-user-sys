@@ -44,6 +44,10 @@ const KEY_COLUMNS: Record<string, string[]> = {
     'port',
     'status',
     'options',
+    // 云端浏览器池化调度：会话落在哪类机器 + 远程会话的 provider / 厂商会话 id
+    'backend_type',
+    'remote_provider',
+    'remote_session_id',
     'start_time',
     'end_time',
     'disconnected_at',
@@ -67,6 +71,10 @@ const KEY_COLUMNS: Record<string, string[]> = {
     'instance_count',
     'max_instances',
     'status',
+    // 云端浏览器池化调度：机器类型 / 调度档位 / 自报 provider 列表
+    'backend_type',
+    'scheduling_tier',
+    'remote_providers',
     'last_seen',
     'created_at',
     'updated_at',
@@ -81,6 +89,8 @@ const KEY_COLUMNS: Record<string, string[]> = {
     'credits',
     'api_key',
     'webhook_url',
+    // 云端浏览器池化调度：是否允许使用云端浏览器
+    'allow_cloud',
     'created_at',
     'updated_at',
   ],

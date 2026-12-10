@@ -54,6 +54,10 @@ export interface CreateSessionResponseDTO {
   browserWSEndpoint: string;
   directUrl: string;
   viewerUrl: string;
+  /** 会话是否落在云端网关（启动成功时的机器类型快照） */
+  isCloud: boolean;
+  /** 云端会话的 provider 名；本地会话为 null */
+  cloudProvider: string | null;
   created_at: string | null;
 }
 

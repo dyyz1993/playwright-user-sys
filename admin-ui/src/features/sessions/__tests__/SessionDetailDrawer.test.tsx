@@ -49,6 +49,8 @@ const BASE_SESSION: SessionDetail = {
   last_activity: '2026-12-07T06:11:21.000Z',
   error_message: null,
   screenshot_url: null,
+  backendType: 'local',
+  remoteProvider: null,
 };
 
 describe('SessionDetailDrawer', () => {

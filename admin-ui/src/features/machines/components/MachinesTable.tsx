@@ -4,7 +4,7 @@ import { DataTable, type SortState } from '@/components/shared/DataTable';
 import { RelativeTime } from '@/components/shared/RelativeTime';
 import { StatusBadge } from '@/components/shared/StatusBadge';
 import { Checkbox } from '@/components/ui/checkbox';
-import { machineStatusView } from '@/lib/status-labels';
+import { machineBackendView, machineStatusView, machineTierView } from '@/lib/status-labels';
 import type { MachineAction, MachineItem } from '../types';
 import { isCriticalUsage, isHighUsage, isInstanceUsageWarning, usagePercent } from '../utils';
 import { MachineActionsCell } from './MachineActionsCell';
@@ -114,6 +114,21 @@ export function MachinesTable({
       cell: ({ row }) => {
         const view = machineStatusView(row.original.status);
         return <StatusBadge tone={view.tone}>{view.label}</StatusBadge>;
+      },
+    },
+    {
+      id: 'backend',
+      header: '类型 / 档位',
+      enableSorting: false,
+      cell: ({ row }) => {
+        const backendView = machineBackendView(row.original.backendType);
+        const tierView = machineTierView(row.original.schedulingTier);
+        return (
+          <div className="flex flex-wrap items-center gap-1">
+            <StatusBadge tone={backendView.tone}>{backendView.label}</StatusBadge>
+            <StatusBadge tone={tierView.tone}>{tierView.label}</StatusBadge>
+          </div>
+        );
       },
     },
     {

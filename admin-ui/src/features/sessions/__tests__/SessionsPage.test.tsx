@@ -98,6 +98,8 @@ const SAMPLE_ITEMS: SessionItem[] = [
     machine_name: 'gpu-node-01',
     machine_ip: '192.0.2.10',
     machine_proxy_port: 3000,
+    backendType: 'local' as const,
+    remoteProvider: null,
   },
   {
     id: '9f8e7d6c-0000-4000-8000-000000000002',
@@ -115,6 +117,8 @@ const SAMPLE_ITEMS: SessionItem[] = [
     machine_name: 'gpu-node-02',
     machine_ip: '192.0.2.11',
     machine_proxy_port: 3000,
+    backendType: 'local' as const,
+    remoteProvider: null,
   },
   {
     id: '7c6b5a4d-0000-4000-8000-000000000003',
@@ -132,6 +136,8 @@ const SAMPLE_ITEMS: SessionItem[] = [
     machine_name: null,
     machine_ip: null,
     machine_proxy_port: null,
+    backendType: 'local' as const,
+    remoteProvider: null,
   },
   {
     id: '5e4f3a2b-0000-4000-8000-000000000004',
@@ -149,6 +155,8 @@ const SAMPLE_ITEMS: SessionItem[] = [
     machine_name: 'gpu-node-02',
     machine_ip: '192.0.2.11',
     machine_proxy_port: 3000,
+    backendType: 'local' as const,
+    remoteProvider: null,
   },
 ];
 

@@ -21,7 +21,7 @@ import { DEFAULT_MAX_INSTANCES } from '../constants';
 import { machineFormSchema, type MachineFormInput, type MachineFormValues } from '../schemas';
 import type { MachineEditable } from '../types';
 import { toMachineBody, toMachineFormValues } from '../utils';
-import { MachineFormFields } from './MachineFormFields';
+import { MachineBackendReadonly, MachineFormFields } from './MachineFormFields';
 
 export type MachineFormDialogProps = {
   open: boolean;
@@ -60,6 +60,8 @@ function MachineFormBody({
         grpcPort: undefined,
         proxyPort: undefined,
         maxInstances: DEFAULT_MAX_INSTANCES,
+        // 新增机器默认主力档（与后端列默认值一致）
+        schedulingTier: 'primary',
       };
 
   const form = useForm<MachineFormInput, unknown, MachineFormValues>({
@@ -74,6 +76,7 @@ function MachineFormBody({
   onPendingChange(isSubmitting);
 
   const onSubmit = async (values: MachineFormValues) => {
+    // 档位随表单一起提交（新增机器落初始档位；编辑更新档位）。机器类型自报为准，不随表单提交
     const body = toMachineBody(values);
     if (isEdit && machine) {
       try {
@@ -124,6 +127,7 @@ function MachineFormBody({
   return (
     <Form {...form}>
       <form onSubmit={form.handleSubmit(onSubmit)} noValidate className="space-y-4">
+        {isEdit && machine ? <MachineBackendReadonly backendType={machine.backendType} /> : null}
         <MachineFormFields control={form.control} isEdit={isEdit} isSubmitting={isSubmitting} />
         <DialogFooter>
           <Button

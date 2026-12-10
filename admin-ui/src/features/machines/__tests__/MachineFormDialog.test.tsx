@@ -31,6 +31,9 @@ const sampleMachine: MachineItem = {
   lastSeen: '2026-12-07T10:00:00.000Z',
   activeSessions: 0,
   healthStatus: 'offline',
+  backendType: 'local' as const,
+  schedulingTier: 'primary' as const,
+  remoteProviders: null,
 };
 
 describe('MachineFormDialog', () => {
@@ -85,6 +88,7 @@ describe('MachineFormDialog', () => {
         grpcPort: 50051,
         proxyPort: 3000,
         maxInstances: 25,
+        schedulingTier: 'primary',
       },
     });
     expect(onOpenChange).toHaveBeenCalledWith(false);
@@ -117,7 +121,12 @@ describe('MachineFormDialog', () => {
 
     await waitFor(() => expect(client.POST).toHaveBeenCalledTimes(1));
     const callArg = vi.mocked(client.POST).mock.calls[0]?.[1] as { body: Record<string, unknown> };
-    expect(callArg.body).toEqual({ hostname: 'node-new', ip: '192.0.2.20', maxInstances: 25 });
+    expect(callArg.body).toEqual({
+      hostname: 'node-new',
+      ip: '192.0.2.20',
+      maxInstances: 25,
+      schedulingTier: 'primary',
+    });
     expect('grpcPort' in callArg.body).toBe(false);
     expect('proxyPort' in callArg.body).toBe(false);
     expect(onCreated).toHaveBeenCalledWith('new-machine-uuid');
@@ -156,7 +165,12 @@ describe('MachineFormDialog', () => {
 
     await waitFor(() => expect(client.PUT).toHaveBeenCalledTimes(1));
     const callArg = vi.mocked(client.PUT).mock.calls[0]?.[1] as { body: Record<string, unknown> };
-    expect(callArg.body).toEqual({ hostname: 'node-m6', ip: '192.0.2.61', maxInstances: 10 });
+    expect(callArg.body).toEqual({
+      hostname: 'node-m6',
+      ip: '192.0.2.61',
+      maxInstances: 10,
+      schedulingTier: 'primary',
+    });
     expect('grpcPort' in callArg.body).toBe(false);
     expect('proxyPort' in callArg.body).toBe(false);
   });

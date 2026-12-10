@@ -25,6 +25,7 @@ const sampleUser = {
   status: 'active',
   credits: 1200,
   webhook_url: 'https://hook.example.com/u12',
+  allow_cloud: false,
   created_at: '2026-12-01T10:00:00.000Z',
 };
 
@@ -72,6 +73,25 @@ describe('UserFormDialog', () => {
     mockUseCurrentUser.mockReturnValue({ data: { id: 12, username: 'zhang_san', role: 'admin' } });
     rerender(<UserFormDialog open onOpenChange={onOpenChange} user={{ id: 12, username: 'zhang_san' }} />);
     expect(screen.getByTestId('user-form-self-warning')).toHaveTextContent('你正在修改自己的账号');
+  });
+
+  it('开启「允许使用云端浏览器」开关后提交体带 allowCloud（云端浏览器池化调度）', async () => {
+    const user = userEvent.setup();
+    mockUpdateMutateAsync.mockResolvedValue({ success: true });
+
+    renderWithApp(<UserFormDialog open onOpenChange={vi.fn()} user={{ id: 12, username: 'zhang_san' }} />);
+
+    // 旁边一句说明：云端会话不支持文件上传和共享登录态
+    expect(screen.getByText(/云端会话不支持文件上传和共享登录态/)).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('user-form-allow-cloud'));
+    await user.click(screen.getByTestId('user-form-submit'));
+    await waitFor(() => {
+      expect(mockUpdateMutateAsync).toHaveBeenCalledWith({
+        id: 12,
+        body: { allowCloud: true },
+      });
+    });
   });
 
   it('清除按钮清空邮箱与 Webhook 并提示「保存后将清空」，提交空字符串', async () => {

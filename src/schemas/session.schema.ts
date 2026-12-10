@@ -60,6 +60,8 @@ export const sessionOptionsSchema = z
     sharedUserData: z.boolean().optional(),
     timezone: z.string().optional(),
     browserArgs: z.array(z.string()).optional(),
+    // 是否允许使用云端浏览器（落库的 options 里带这个字段，读回来别丢）
+    cloud: z.boolean().optional(),
   })
   .nullable();
 
@@ -94,6 +96,9 @@ export const createSessionRequestInputSchema = z
     // 顶层改成 strict 之后不收下它的话，这些调用方会从"参数没生效"变成直接 400
     // 别名 args 用独立实例：与 browserArgs 共用同一个实例会在 JSON Schema 里产生失效的相对 $ref（见 createBrowserArgsSchema）
     args: createBrowserArgsSchema().optional(),
+    // 是否允许使用云端浏览器：true 只用云端 / false 只用本地 / 不传由账号的「允许云端」开关决定。
+    // cloud: true 不能越过账号开关（花费厂商的额度和钱，由管理员决定哪个账号能用）
+    cloud: z.boolean().optional(),
   })
   .strict();
 
@@ -138,6 +143,9 @@ export const createSessionResponseSchema = successResponseSchema(
     browserWSEndpoint: z.string(),
     directUrl: z.string(),
     viewerUrl: z.string().optional(),
+    // 会话实际落在哪类机器：isCloud = 落在云端网关；cloudProvider 是 provider 名（本地会话为 null）
+    isCloud: z.boolean(),
+    cloudProvider: z.string().nullable(),
   })
 );
 

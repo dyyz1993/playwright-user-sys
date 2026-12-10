@@ -51,6 +51,20 @@ message RegisterRequest {
   int32 proxy_port = 5;
   int32 max_sessions = 6;
   SystemInfo system_info = 7;
+  // 远程浏览器后端自报（云端浏览器池化调度）。optional：旧机器端不带这个字段，
+  // 管理端按「没带」处理——不改动已有的机器类型；带了且 providers 为空 = 明确自报本地机器
+  optional RemoteBackendInfo remote_backend = 8;
+}
+
+// 远程浏览器后端里的一个 provider（云端网关自报：name + kind + 并发上限）
+message RemoteProviderInfo {
+  string name = 1;
+  string kind = 2;
+  int32 max_concurrent = 3;
+}
+
+message RemoteBackendInfo {
+  repeated RemoteProviderInfo providers = 1;
 }
 
 // 系统信息
@@ -184,6 +198,11 @@ message SessionResponse {
   string browser_ws_endpoint = 3;
   int32 port = 4;
   string error = 5;
+  // 下面三个只有远程浏览器会话才带，本地会话不带（管理端按「没带」处理）：
+  // provider 名 / 厂商会话 id / 厂商会话的创建时刻（毫秒时间戳，给费用按墙钟计时用）
+  string remote_provider = 6;
+  string remote_session_id = 7;
+  int64 remote_started_at_ms = 8;
 }
 
 // 会话状态更新

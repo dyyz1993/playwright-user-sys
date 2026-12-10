@@ -23,6 +23,8 @@ const mockCreateSession = vi.hoisted(() =>
           created_at: new Date().toISOString(),
           browserWSEndpoint: 'ws://127.0.0.1:9222/devtools/browser/x',
           directUrl: 'ws://127.0.0.1:8082/?sessionId=session-1',
+          isCloud: false,
+          cloudProvider: null,
         },
       })
   )

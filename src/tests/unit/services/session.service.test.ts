@@ -56,13 +56,19 @@ vi.mock('../../../models/session/index.js', () => ({
   },
 }));
 
-vi.mock('../../../models/machine.model.js', () => ({
-  MachineModel: {
-    findAvailable: vi.fn(),
-    incrementInstanceCount: vi.fn().mockResolvedValue(1),
-    decrementInstanceCount: vi.fn().mockResolvedValue(1),
-  },
-}));
+vi.mock('../../../models/machine.model.js', async (importOriginal) => {
+  // 错误类（AllMachinesTrippedError / AllMachinesOverloadedError）要保留真实实现：
+  // session.service 按 instanceof 判断「主力+扩容全部熔断/过载」后走兜底趟
+  const actual = await importOriginal<typeof import('../../../models/machine.model.js')>();
+  return {
+    ...actual,
+    MachineModel: {
+      findAvailable: vi.fn(),
+      incrementInstanceCount: vi.fn().mockResolvedValue(1),
+      decrementInstanceCount: vi.fn().mockResolvedValue(1),
+    },
+  };
+});
 
 // 资源紧张时回收空闲会话（issue #100）：这里只验证 createBrowserSession 什么时候调它
 const mockReclaimIdleSessionForCapacity = vi.fn();
@@ -137,11 +143,29 @@ function createCreateSessionTrx(userCredits = 100) {
   return Object.assign(trx, { sessionsChain, machinesChain, usersChain, creditHistoryChain });
 }
 
-vi.mock('../../../config/database.js', () => ({
-  db: Object.assign(vi.fn(), {
-    transaction: vi.fn(),
-  }),
-}));
+vi.mock('../../../config/database.js', () => {
+  // createBrowserSession 在建会话事务之前会读一次 allow_cloud（放置意图用），
+  // 无容量时的「未开通提示」还会按 backend_type 数一遍云端机器：db(table) 返回一条通用链，
+  // first 统一回 { allow_cloud: 0, count: 0 }（没开云端、没有云端机器）
+  const universalChain = {
+    where: vi.fn().mockReturnThis(),
+    whereIn: vi.fn().mockReturnThis(),
+    whereRaw: vi.fn().mockReturnThis(),
+    count: vi.fn().mockReturnThis(),
+    del: vi.fn().mockResolvedValue(1),
+    insert: vi.fn().mockResolvedValue([1]),
+    update: vi.fn().mockResolvedValue(1),
+    first: vi.fn().mockResolvedValue({ allow_cloud: 0, count: 0 }),
+  };
+  return {
+    db: Object.assign(
+      vi.fn(() => universalChain),
+      {
+        transaction: vi.fn(),
+      }
+    ),
+  };
+});
 
 vi.mock('../../../utils/logger.js', () => ({
   logger: {
@@ -393,7 +417,8 @@ describe('SessionService', () => {
     mockReclaimIdleSessionForCapacity.mockResolvedValue(['sess-idle']);
 
     await expect(createBrowserSession(1, {})).rejects.toThrow('所有机器并发已满');
-    expect(MachineModel.findAvailable).toHaveBeenCalledTimes(2);
+    // 主力+扩容两趟（第一趟 + 回收后重试）+ 新增的兜底趟
+    expect(MachineModel.findAvailable).toHaveBeenCalledTimes(3);
     expect(db.transaction).not.toHaveBeenCalled();
   });
 
@@ -420,7 +445,8 @@ describe('SessionService', () => {
     // 不还原的话后面的用例都会带着「回收关闭」的开关（不能用 restoreAllMocks：它会把 uuid 等 vi.fn 的实现一起清掉）
     envSpy.mockRestore();
     expect(mockReclaimIdleSessionForCapacity).not.toHaveBeenCalled();
-    expect(MachineModel.findAvailable).toHaveBeenCalledTimes(1);
+    // 主力一趟 + 新增的兜底趟
+    expect(MachineModel.findAvailable).toHaveBeenCalledTimes(2);
   });
 
   it('SS-04g: 回收过程抛错也不能把创建请求带崩：按回收不到处理', async () => {
@@ -969,6 +995,8 @@ describe('SessionService', () => {
 
     const machinesChain = {
       where: vi.fn().mockReturnThis(),
+      // 建会话前读 allow_cloud 的链式调用也落在这条覆盖链上，first 要能调通（没开云端）
+      first: vi.fn().mockResolvedValue({ allow_cloud: 0 }),
       decrement: vi.fn().mockResolvedValue(1),
     };
     vi.mocked(db).mockReturnValue(machinesChain);
@@ -1230,7 +1258,11 @@ describe('SessionService', () => {
     const result = await createBrowserSession(1, { sharedUserData: true });
 
     expect(affinityMock.find).toHaveBeenCalledWith(1, expect.objectContaining({ sharedUserData: true }));
-    expect(MachineModel.findAvailable).toHaveBeenCalledWith({ preferMachineId: 'aff-machine-home' });
+    expect(MachineModel.findAvailable).toHaveBeenCalledWith({
+      preferMachineId: 'aff-machine-home',
+      backend: 'local',
+      tiers: ['primary', 'overflow'],
+    });
     expect(result.machineId).toBe('aff-machine-home');
   });
 
@@ -1247,7 +1279,11 @@ describe('SessionService', () => {
       1,
       expect.objectContaining({ storageStatePath: '/tmp/fake-state.json' })
     );
-    expect(MachineModel.findAvailable).toHaveBeenCalledWith({ preferMachineId: 'aff-machine-path' });
+    expect(MachineModel.findAvailable).toHaveBeenCalledWith({
+      preferMachineId: 'aff-machine-path',
+      backend: 'local',
+      tiers: ['primary', 'overflow'],
+    });
     expect(result.machineId).toBe('aff-machine-path');
   });
 
@@ -1260,7 +1296,11 @@ describe('SessionService', () => {
     await createBrowserSession(1, { storageState: { cookies: [], origins: [] } });
 
     expect(affinityMock.find).not.toHaveBeenCalled();
-    expect(MachineModel.findAvailable).toHaveBeenCalledWith({ preferMachineId: undefined });
+    expect(MachineModel.findAvailable).toHaveBeenCalledWith({
+      preferMachineId: undefined,
+      backend: 'local',
+      tiers: ['primary', 'overflow'],
+    });
   });
 
   it('AFF-S4: SESSION_AFFINITY=false 时完全不走亲和', async () => {
@@ -1276,7 +1316,11 @@ describe('SessionService', () => {
     try {
       await createBrowserSession(1, { sharedUserData: true });
       expect(affinityMock.find).not.toHaveBeenCalled();
-      expect(MachineModel.findAvailable).toHaveBeenCalledWith({ preferMachineId: undefined });
+      expect(MachineModel.findAvailable).toHaveBeenCalledWith({
+        preferMachineId: undefined,
+        backend: 'local',
+        tiers: ['primary', 'overflow'],
+      });
     } finally {
       // 不能用 restoreAllMocks：它会把 uuid 等 vi.fn 的实现一起清掉
       envSpy.mockRestore();
@@ -1293,7 +1337,11 @@ describe('SessionService', () => {
     const result = await createBrowserSession(1, { sharedUserData: true });
 
     expect(result.machineId).toBe('machine-001');
-    expect(MachineModel.findAvailable).toHaveBeenCalledWith({ preferMachineId: undefined });
+    expect(MachineModel.findAvailable).toHaveBeenCalledWith({
+      preferMachineId: undefined,
+      backend: 'local',
+      tiers: ['primary', 'overflow'],
+    });
   });
 
   it('AFF-S6: 推断返回 null（如修订规则：有活跃共享会话）→ 无偏好，走普通分配', async () => {
@@ -1306,7 +1354,11 @@ describe('SessionService', () => {
     const result = await createBrowserSession(1, { sharedUserData: true });
 
     expect(affinityMock.find).toHaveBeenCalled();
-    expect(MachineModel.findAvailable).toHaveBeenCalledWith({ preferMachineId: undefined });
+    expect(MachineModel.findAvailable).toHaveBeenCalledWith({
+      preferMachineId: undefined,
+      backend: 'local',
+      tiers: ['primary', 'overflow'],
+    });
     expect(result.machineId).toBe('machine-001');
   });
 });

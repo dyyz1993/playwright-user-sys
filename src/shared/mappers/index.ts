@@ -133,7 +133,9 @@ export function toCreateSessionResponse(
   status: string,
   directUrl: string,
   viewerUrl: string,
-  createdAt: Date | string | null | undefined
+  createdAt: Date | string | null | undefined,
+  isCloud: boolean = false,
+  cloudProvider: string | null = null
 ): CreateSessionResponseDTO {
   return {
     id: sessionId,
@@ -141,6 +143,8 @@ export function toCreateSessionResponse(
     browserWSEndpoint: directUrl,
     directUrl,
     viewerUrl,
+    isCloud,
+    cloudProvider,
     created_at: toISO(createdAt),
   };
 }

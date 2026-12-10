@@ -14,6 +14,7 @@ const mockSessionManager = vi.hoisted(() => ({
   handleDisconnection: vi.fn(),
   getPort: vi.fn(),
   getPath: vi.fn(),
+  getSession: vi.fn(),
 }));
 
 vi.mock('../../../machine/browser.service.js', () => ({
@@ -104,6 +105,8 @@ beforeEach(async () => {
   vi.clearAllMocks();
   mockSessionManager.getPort.mockReturnValue(9333);
   mockSessionManager.getPath.mockReturnValue('/devtools/browser/abc');
+  // 默认会话不在 Map 里（410 判定的第一层）；远程会话用例单独覆盖
+  mockSessionManager.getSession.mockReturnValue(undefined);
   const { sessionEndedThrottle } = await import('../../../machine/session-ended-throttle.js');
   sessionEndedThrottle.reset();
 });
@@ -134,6 +137,7 @@ describe('机器端 CDP 代理：会话不存在时握手阶段拒绝（issue #1
   });
 
   it('SE-02: 有端口但缺路径信息的会话同样 410（接入只会失败，让客户端别重试）', async () => {
+    mockSessionManager.getSession.mockReturnValue({ port: 9333, path: null });
     mockSessionManager.getPath.mockReturnValue(null);
 
     const socket = await upgradeCdp(SESSION_ID);
@@ -143,6 +147,8 @@ describe('机器端 CDP 代理：会话不存在时握手阶段拒绝（issue #1
   });
 
   it('SE-03: 存在的会话照旧转发，不写任何拒绝响应', async () => {
+    mockSessionManager.getSession.mockReturnValue({ port: 9333, path: '/devtools/browser/abc' });
+
     const socket = await upgradeCdp(SESSION_ID);
 
     expect(mockProxy.ws).toHaveBeenCalledTimes(1);

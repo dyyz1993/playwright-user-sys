@@ -5,6 +5,7 @@ import { logger } from '@shared/utils/logger.js';
 import { CONFIG } from '../config.js';
 import { sendNotification, sendResponse } from './events-helpers.js';
 import { activeEventConnections } from './events-types.js';
+import { isRemoteBrowserSession, sendRemoteFileUnsupported, REMOTE_FILE_UNSUPPORTED_MESSAGE } from './remote-file-guard.js';
 
 export interface RemoteDownload {
   id: string;
@@ -117,6 +118,11 @@ export function getSessionDownload(sessionId: string, downloadId: string): Remot
 }
 
 export async function handleDownloadList(ws: WebSocket, sessionId: string, requestId?: string | number): Promise<void> {
+  // 云端会话守卫：远程浏览器的下载落在云上，机器端没有下载管理
+  if (await isRemoteBrowserSession(sessionId)) {
+    sendRemoteFileUnsupported(ws, 'downloadList', requestId);
+    return;
+  }
   const downloads = [...(sessionDownloads.get(sessionId)?.values() ?? [])].map(normalizeDownload);
   downloads.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   sendResponse(ws, 'downloadList', { success: true, downloads }, requestId);
@@ -128,6 +134,11 @@ export async function handleDownloadContent(
   data: { downloadId?: string; offset?: number; length?: number },
   requestId?: string | number
 ): Promise<void> {
+  // 云端会话守卫：下载内容同样在云上，机器端没有可读的本地文件
+  if (await isRemoteBrowserSession(sessionId)) {
+    sendRemoteFileUnsupported(ws, 'downloadContent', requestId);
+    return;
+  }
   try {
     const download = getSessionDownload(sessionId, String(data.downloadId || ''));
     if (!download?.filePath || download.state !== 'completed') throw new Error('下载未完成或不存在');
@@ -173,6 +184,11 @@ export async function handleSavePdf(
   },
   requestId?: string | number
 ): Promise<void> {
+  // 云端会话守卫：savePdf 把 PDF 写到机器端本机磁盘，远程会话的下载管理没初始化
+  if (await isRemoteBrowserSession(sessionId)) {
+    sendResponse(ws, 'savePdf', { success: false, error: REMOTE_FILE_UNSUPPORTED_MESSAGE }, requestId);
+    return;
+  }
   try {
     const downloads = sessionDownloads.get(sessionId);
     if (!downloads) throw new Error('下载管理未初始化');

@@ -3,6 +3,7 @@ import type { FileChooser, Page } from 'puppeteer-core';
 import { activeEventConnections } from './events-types.js';
 import { sendNotification, sendResponse } from './events-helpers.js';
 import { logger } from '@shared/utils/logger.js';
+import { isRemoteBrowserSession, sendRemoteFileUnsupported } from './remote-file-guard.js';
 
 export function notifyFileChooser(sessionId: string, event: { backendNodeId: number; mode: string }): void {
   for (const [ws, connection] of activeEventConnections) {
@@ -119,6 +120,11 @@ export async function handleFileChooserSelect(
   requestType: string,
   requestId?: string | number
 ): Promise<void> {
+  // 云端会话守卫：filePaths 是机器端本机路径，远程浏览器的 DOM.setFileInputFiles 拿不到这些文件
+  if (await isRemoteBrowserSession(_sessionId)) {
+    sendRemoteFileUnsupported(ws, requestType, requestId);
+    return;
+  }
   const files = Array.isArray(data.filePaths) ? data.filePaths.filter(Boolean) : [];
   try {
     if (!files.length) throw new Error('No files selected');

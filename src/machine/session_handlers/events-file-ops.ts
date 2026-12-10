@@ -13,6 +13,7 @@ import type {
 } from '../schemas/ws-events.schema.js';
 import { MAX_UPLOAD_SIZE } from '../schemas/ws-events.schema.js';
 import { safeFileIdSchema } from '../schemas/file.schema.js';
+import { isRemoteBrowserSession, sendRemoteFileUnsupported } from './remote-file-guard.js';
 
 /** 每个上传文件已写入的字节数（key 是 machine 上的文件路径），用来卡住"声明很小、实际一直写"的上传 */
 const receivedBytesByFile = new Map<string, number>();
@@ -74,6 +75,11 @@ export async function handleFileUploadStart(
   requestType = 'fileUploadStart',
   requestId?: string | number
 ): Promise<void> {
+  // 云端会话守卫：上传落的是机器端本机临时目录，远程浏览器用不到
+  if (await isRemoteBrowserSession(sessionId)) {
+    sendRemoteFileUnsupported(ws, requestType, requestId);
+    return;
+  }
   try {
     logger.info(`Starting file upload for session ${sessionId}: ${data.filename}`);
 
@@ -138,6 +144,11 @@ export async function handleFileUploadChunk(
   requestType = 'fileUploadChunk',
   requestId?: string | number
 ): Promise<void> {
+  // 云端会话守卫：分片同样要落机器端本机临时目录
+  if (await isRemoteBrowserSession(sessionId)) {
+    sendRemoteFileUnsupported(ws, requestType, requestId);
+    return;
+  }
   try {
     logger.info(`Receiving file chunk ${data.chunkIndex} for session ${sessionId}`);
 
@@ -370,6 +381,11 @@ export async function handleFileInjectInBrowser(
   requestType = 'fileInjectInBrowser',
   requestId?: string | number
 ): Promise<void> {
+  // 云端会话守卫：注入的文件在机器端本机磁盘上，远程浏览器读不到
+  if (await isRemoteBrowserSession(sessionId)) {
+    sendRemoteFileUnsupported(ws, requestType, requestId);
+    return;
+  }
   try {
     const { browserInjectService } = await import('../services/browser-inject.service.js');
     const result = await browserInjectService.injectFile({
@@ -392,6 +408,11 @@ export async function handleInjectFile(
   selector: unknown,
   page: import('puppeteer-core').Page
 ): Promise<void> {
+  // 云端会话守卫：injectFile 的 fileId 指向机器端本机临时目录里的文件
+  if (await isRemoteBrowserSession(sessionId)) {
+    sendNotification(ws, 'injectResult', { success: false, error: '云端会话暂不支持本机文件上传/下载' });
+    return;
+  }
   if (!fileId) {
     return;
   }

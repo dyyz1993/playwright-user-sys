@@ -6,6 +6,7 @@ import type { PricingUpsertPatch } from '../models/remote/remote-pricing.model.j
 import { RemoteReconciliationModel, parseReconciliationPeriod } from '../models/remote/remote-reconciliation.model.js';
 import type { RemoteBrowserUsageRow } from '@shared/types/tables.js';
 import { startOfQuotaDay, toMicros, fromMicros } from '../models/remote/usage-math.js';
+import { RemoteUsageModel } from '../models/remote/remote-usage.model.js';
 import { toEpochMs } from '../utils/time.js';
 
 /**
@@ -85,15 +86,18 @@ export interface CloudOverviewResponse {
     estimatedCost: number;
   }>;
   byTier: Array<{ schedulingTier: string; sessions: number; seconds: number; estimatedCost: number }>;
+  /** 按放置方式（auto 系统兜底 / cloud_only 请求点名云端），口径与 byTier 一致 */
+  byPlacement: Array<{ placement: string; sessions: number; seconds: number; estimatedCost: number }>;
   byEndReason: Array<{ endReason: string; sessions: number }>;
 }
 
-/** 总览：区间内汇总卡片 + 按天 / 按账号 / 按档位 / 按结束原因分组；按 provider kind 附当前价目与当日已用 */
+/** 总览：区间内汇总卡片 + 按天 / 按账号 / 按档位 / 按放置方式 / 按结束原因分组；按 provider kind 附当前价目与当日已用 */
 export async function getCloudOverview(window: CloudWindow): Promise<CloudOverviewResponse> {
   const rowsQuery = db('remote_browser_usage').select(
     'user_id',
     'provider_kind',
     'scheduling_tier',
+    'placement',
     'end_reason',
     'started_at',
     'duration_seconds',
@@ -133,6 +137,7 @@ export async function getCloudOverview(window: CloudWindow): Promise<CloudOvervi
   const byUser = new Map<number, GroupAcc>();
   const usernames = new Map<number, string | null>();
   const byTier = new Map<string, GroupAcc>();
+  const byPlacement = new Map<string, GroupAcc>();
   const byKind = new Map<string, GroupAcc>();
   const freeByKind = new Map<string, number>();
   const byReason = new Map<string, number>();
@@ -162,6 +167,14 @@ export async function getCloudOverview(window: CloudWindow): Promise<CloudOvervi
     tierAcc.micros += moneyMicros(row.estimated_cost);
     byTier.set(tier, tierAcc);
 
+    // 按放置方式（auto 系统兜底 / cloud_only 点名云端），口径与 byTier 完全一样
+    const placement = String(row.placement);
+    const placementAcc = byPlacement.get(placement) ?? newAcc();
+    placementAcc.sessions += 1;
+    placementAcc.seconds += num(row.duration_seconds);
+    placementAcc.micros += moneyMicros(row.estimated_cost);
+    byPlacement.set(placement, placementAcc);
+
     const kind = String(row.provider_kind);
     const kindAcc = byKind.get(kind) ?? newAcc();
     kindAcc.sessions += 1;
@@ -184,7 +197,8 @@ export async function getCloudOverview(window: CloudWindow): Promise<CloudOvervi
     }
   }
 
-  // 当日已用（按价目的重置时刻算当日窗口，UTC）；与查询窗口无关，看的永远是「今天」
+  // 当日已用（按价目的重置时刻算当日窗口，UTC）；与查询窗口无关，看的永远是「今天」。
+  // 口径与预算护栏共用（RemoteUsageModel.sumBillableSecondsSince）：已结 billable + 在跑流水按运行秒数取整
   const now = new Date();
   const todayBillable = new Map<string, number>();
   for (const pricing of pricingRows) {
@@ -192,12 +206,10 @@ export async function getCloudOverview(window: CloudWindow): Promise<CloudOvervi
       continue;
     }
     const dayStart = startOfQuotaDay(now, Number(pricing.quota_reset_hour_utc) || 0);
-    const agg = await db('remote_browser_usage')
-      .where({ provider_kind: pricing.provider_kind })
-      .where('started_at', '>=', dayStart)
-      .sum('billable_seconds as total')
-      .first();
-    todayBillable.set(pricing.provider_kind, num(agg?.total));
+    todayBillable.set(
+      pricing.provider_kind,
+      await RemoteUsageModel.sumBillableSecondsSince(pricing.provider_kind, dayStart, now)
+    );
   }
 
   const daily = [...byDay.entries()]
@@ -246,6 +258,15 @@ export async function getCloudOverview(window: CloudWindow): Promise<CloudOvervi
     }))
     .sort((a, b) => b.sessions - a.sessions);
 
+  const byPlacementList = [...byPlacement.entries()]
+    .map(([placement, acc]) => ({
+      placement,
+      sessions: acc.sessions,
+      seconds: acc.seconds,
+      estimatedCost: fromMicros(acc.micros),
+    }))
+    .sort((a, b) => b.sessions - a.sessions || a.placement.localeCompare(b.placement));
+
   const byEndReason = [...byReason.entries()]
     .map(([endReason, sessions]) => ({ endReason, sessions }))
     .sort((a, b) => b.sessions - a.sessions);
@@ -263,6 +284,7 @@ export async function getCloudOverview(window: CloudWindow): Promise<CloudOvervi
     byProviderKind,
     byAccount,
     byTier: byTierList,
+    byPlacement: byPlacementList,
     byEndReason,
   };
 }
@@ -274,6 +296,8 @@ export interface CloudUsageQuery {
   provider?: string;
   providerKind?: string;
   endReason?: string;
+  /** 放置方式等值过滤：cloud_only 点名云端 / auto 系统兜底 */
+  placement?: string;
   page: number;
   limit: number;
 }
@@ -325,6 +349,9 @@ export async function listCloudUsage(
     }
     if (query.endReason) {
       builder.where('remote_browser_usage.end_reason', query.endReason);
+    }
+    if (query.placement) {
+      builder.where('remote_browser_usage.placement', query.placement);
     }
   };
 

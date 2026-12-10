@@ -90,6 +90,35 @@ async function seedUsage(kind: string, billableSeconds: number, startedAt: Date)
   });
 }
 
+/** 一条还在跑的流水：未结（ended_at 为空），billable_seconds 是 0，段起点在 segmentStartedAt 时刻 */
+async function seedOpenUsage(kind: string, segmentStartedAt: Date, incrementSeconds = 1): Promise<string> {
+  const sessionId = `open-${kind}-${Math.random().toString(36).slice(2, 8)}`;
+  await db('remote_browser_usage').insert({
+    session_id: sessionId,
+    user_id: 1,
+    machine_id: 'gateway-1',
+    provider: 'p1',
+    provider_kind: kind,
+    scheduling_tier: 'fallback',
+    placement: 'auto',
+    started_at: segmentStartedAt,
+    segment_started_at: segmentStartedAt,
+    ended_at: null,
+    duration_seconds: 0,
+    end_reason: null,
+    unit_price_per_hour: 0.1,
+    currency: 'USD',
+    billing_increment_seconds: incrementSeconds,
+    quota_reset_hour_utc: 0,
+    billable_seconds: 0,
+    estimated_cost: 0,
+    charged_cost: 0,
+    created_at: segmentStartedAt,
+    updated_at: segmentStartedAt,
+  });
+  return sessionId;
+}
+
 async function seedGateway(
   id: string,
   providers: Array<{ name: string; kind: string; maxConcurrent: number }>,
@@ -167,6 +196,35 @@ describe('exhaustedKinds', () => {
     // 超过 10 秒：缓存过期，重新汇总
     const t11 = new Date(t0.getTime() + BUDGET_CACHE_TTL_MS + 1000);
     expect((await exhaustedKinds(t11)).has('cloudflare')).toBe(true);
+  });
+
+  it('评审 2：在跑的会话也算当日用量——未结流水按段内运行秒数（按粒度向上取整）计入', async () => {
+    // 预算 540 秒（9 分钟）：一条还在跑 9 分钟的流水就该把这家拦住，不能等它结束后才生效
+    await seedPricing('cloudflare', 540);
+    await seedOpenUsage('cloudflare', new Date(NOW.getTime() - 540 * 1000));
+
+    const exhausted = await exhaustedKinds(NOW);
+    expect(exhausted.has('cloudflare')).toBe(true);
+  });
+
+  it('评审 2：在跑的流水结算后数字不变——结算前后当日已用一致（不因结算跳变）', async () => {
+    await seedPricing('cloudflare', 540);
+    const segmentStart = new Date(NOW.getTime() - 540 * 1000);
+    const sessionId = await seedOpenUsage('cloudflare', segmentStart);
+    expect((await exhaustedKinds(NOW)).has('cloudflare')).toBe(true);
+
+    // 结算：ended = 段起点 + 540 秒（还在今天），billable = ceil(540/1) = 540
+    await db('remote_browser_usage')
+      .where({ session_id: sessionId })
+      .whereNull('ended_at')
+      .update({
+        ended_at: new Date(segmentStart.getTime() + 540 * 1000),
+        duration_seconds: 540,
+        billable_seconds: 540,
+        end_reason: 'released',
+      });
+    resetCloudBudgetCache();
+    expect((await exhaustedKinds(NOW)).has('cloudflare')).toBe(true);
   });
 });
 

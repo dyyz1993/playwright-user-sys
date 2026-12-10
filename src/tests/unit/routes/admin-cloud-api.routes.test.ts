@@ -117,6 +117,9 @@ async function seedFixedData(): Promise<{ userA: number; userB: number }> {
     freeQuota: number;
     charged: number;
     endReason: string;
+    placement?: string;
+    startedAtOverride?: Date;
+    open?: boolean;
   }): Promise<void> => {
     await db('remote_browser_usage').insert({
       session_id: row.sessionId,
@@ -126,12 +129,12 @@ async function seedFixedData(): Promise<{ userA: number; userB: number }> {
       provider_kind: row.kind,
       provider_session_id: 'provider-1',
       scheduling_tier: 'fallback',
-      placement: 'auto',
-      started_at: new Date(row.startedAt),
-      segment_started_at: new Date(row.startedAt),
-      ended_at: new Date(new Date(row.startedAt).getTime() + row.duration * 1000),
+      placement: row.placement ?? 'auto',
+      started_at: row.startedAtOverride ?? new Date(row.startedAt),
+      segment_started_at: row.startedAtOverride ?? new Date(row.startedAt),
+      ended_at: row.open ? null : new Date(new Date(row.startedAt).getTime() + row.duration * 1000),
       duration_seconds: row.duration,
-      end_reason: row.endReason,
+      end_reason: row.open ? null : row.endReason,
       pricing_id: null,
       unit_price_per_hour: row.kind === 'cloudflare' ? 0.09 : 0.1,
       currency: 'USD',
@@ -173,6 +176,8 @@ async function seedFixedData(): Promise<{ userA: number; userB: number }> {
     freeQuota: 0,
     charged: ESTIMATED_B,
     endReason: 'remote_disconnected',
+    // 点名要云端的请求（cloud: true）：给 byPlacement / placement 筛选一组真实两边的样本
+    placement: 'cloud_only',
   });
 
   return { userA: userA.id, userB: userB.id };
@@ -248,6 +253,15 @@ describe('管理端「云端浏览器」接口', () => {
     const remoteLost = data.byEndReason.find((item: { endReason: string }) => item.endReason === 'remote_disconnected');
     expect(released.sessions).toBe(1);
     expect(remoteLost.sessions).toBe(1);
+
+    // 按放置方式：auto（兜底）1 条 700 秒、cloud_only（点名云端）1 条 37 秒，口径与 byTier 一致
+    const auto = data.byPlacement.find((item: { placement: string }) => item.placement === 'auto');
+    const cloudOnly = data.byPlacement.find((item: { placement: string }) => item.placement === 'cloud_only');
+    expect(auto).toEqual({ placement: 'auto', sessions: 1, seconds: 700, estimatedCost: expect.any(Number) });
+    expect(auto.estimatedCost).toBeCloseTo(ESTIMATED_A, 6);
+    expect(cloudOnly.sessions).toBe(1);
+    expect(cloudOnly.seconds).toBe(37);
+    expect(cloudOnly.estimatedCost).toBeCloseTo(ESTIMATED_B, 6);
   });
 
   it('流水分页：时间范围筛选；总览的汇总与流水列表的 total 一致', async () => {
@@ -282,6 +296,42 @@ describe('管理端「云端浏览器」接口', () => {
     // 非法结束原因 → 400
     const badReason = await app.inject({ method: 'GET', url: '/api/admin/cloud/usage?endReason=nope' });
     expect(badReason.statusCode).toBe(400);
+
+    // 放置方式筛选（等值过滤）：cloud_only 只剩 B，auto 只剩 A；非法值 400
+    const cloudOnly = await app.inject({ method: 'GET', url: '/api/admin/cloud/usage?placement=cloud_only' });
+    expect(cloudOnly.json().data.total).toBe(1);
+    expect(cloudOnly.json().data.items[0].sessionId).toBe('fixed-b');
+    const autoOnly = await app.inject({ method: 'GET', url: '/api/admin/cloud/usage?placement=auto' });
+    expect(autoOnly.json().data.total).toBe(1);
+    expect(autoOnly.json().data.items[0].sessionId).toBe('fixed-a');
+    const badPlacement = await app.inject({ method: 'GET', url: '/api/admin/cloud/usage?placement=nope' });
+    expect(badPlacement.statusCode).toBe(400);
+  });
+
+  it('总览：在跑的云端会话也计入今日已用（与预算护栏同口径）', async () => {
+    // 把 fixed-a 改成「还在跑」：ended_at 清空、billable_seconds 还是 0、段起点拨到 700 秒前
+    await db('remote_browser_usage')
+      .where({ session_id: 'fixed-a' })
+      .update({
+        ended_at: null,
+        end_reason: null,
+        duration_seconds: 0,
+        billable_seconds: 0,
+        segment_started_at: new Date(Date.now() - 700 * 1000),
+        updated_at: new Date(),
+      });
+
+    const res = await app.inject({ method: 'GET', url: '/api/admin/cloud/overview' });
+    expect(res.statusCode).toBe(200);
+    const data = res.json().data;
+
+    // 在跑 700+ 秒要算进今日已用（旧实现只汇总已结的 billable_seconds，这里是 0）
+    const cloudflare = data.byProviderKind.find((item: { providerKind: string }) => item.providerKind === 'cloudflare');
+    expect(cloudflare.todayBillableSeconds).toBeGreaterThanOrEqual(700);
+    // 流水行条数不受影响：总览与流水列表的 total 仍一致
+    expect(data.summary.sessions).toBe(2);
+    const usage = await app.inject({ method: 'GET', url: '/api/admin/cloud/usage' });
+    expect(usage.json().data.total).toBe(2);
   });
 
   it('价目：全表返回；改价目落库 + 写审计（改前改后）；非法 kind / 负数价格 400', async () => {

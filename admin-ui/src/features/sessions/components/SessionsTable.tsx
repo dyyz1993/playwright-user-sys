@@ -148,7 +148,16 @@ export function SessionsTable({
       enableSorting: false,
       cell: ({ row }) => {
         const view = sessionStatusView(row.original.status);
-        return <StatusBadge tone={view.tone}>{view.label}</StatusBadge>;
+        return (
+          <div className="flex flex-wrap items-center gap-1">
+            <StatusBadge tone={view.tone}>{view.label}</StatusBadge>
+            {row.original.backendType === 'remote' ? (
+              <StatusBadge tone="info" testId="session-cloud-badge">
+                云端
+              </StatusBadge>
+            ) : null}
+          </div>
+        );
       },
     },
     {

@@ -40,6 +40,9 @@ describe('isMachineHealthFailure', () => {
     expect(isMachineHealthFailure(new Error('每个用户同时只能有 1 个共享数据会话'))).toBe(false);
     expect(isMachineHealthFailure(new Error('已达到最大并发会话数上限'))).toBe(false);
     expect(isMachineHealthFailure(new Error('Machine no longer available'))).toBe(false);
+    // 云端网关上的能力不可用拒绝：调用方配置问题，不算网关的机器故障（云端浏览器池化调度）
+    expect(isMachineHealthFailure(new Error('远程会话暂不支持按会话代理'))).toBe(false);
+    expect(isMachineHealthFailure(new Error('共享登录态在远程会话不可用'))).toBe(false);
   });
 
   it('启动超时、gRPC 不可用、Chrome 启动失败等一律算', () => {

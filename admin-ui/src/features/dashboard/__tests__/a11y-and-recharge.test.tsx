@@ -26,6 +26,9 @@ const ONLINE_MACHINE: DashboardMachine = {
   lastSeen: '2026-12-07T11:20:00.000Z',
   activeSessions: 3,
   healthStatus: 'healthy',
+  backendType: 'local' as const,
+  schedulingTier: 'primary' as const,
+  remoteProviders: null,
 };
 
 function QuickRechargeHarness() {

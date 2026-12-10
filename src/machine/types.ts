@@ -108,6 +108,8 @@ export interface BrowserInstance {
   /** 本机 CDP 路径；远程会话没有本机端点，固定为空串 */
   path: string;
   screenshotUrl?: string;
+  /** 远程浏览器会话的远端信息；本地启动的会话没有这个字段（gRPC SessionResponse 按它的有无带 remote_* 字段） */
+  remote?: SessionRemoteInfo;
 }
 
 /**
@@ -123,6 +125,11 @@ export interface SessionRemoteInfo {
   upstreamWs: string;
   /** 连接建立时刻（Unix 毫秒） */
   connectedAt: number;
+  /**
+   * 发出「创建远端会话」请求那一刻的墙钟（Unix 毫秒），早于 connectedAt（要加上网络往返和远端启动的耗时）。
+   * 厂商按会话存活时间计费，管理端对账时以这个时刻为起点最接近账单
+   */
+  createRequestedAt: number;
 }
 
 export interface SessionInfo {

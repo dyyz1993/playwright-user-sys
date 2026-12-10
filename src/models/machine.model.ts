@@ -1,5 +1,13 @@
 import { db } from '../config/database.js';
-import { MachineInfo, PaginationQuery, PaginatedResponse, SessionStatus } from '@shared/types/index.js';
+import {
+  MachineInfo,
+  PaginationQuery,
+  PaginatedResponse,
+  SessionStatus,
+  SCHEDULING_TIERS,
+  TIER_ORDER,
+} from '@shared/types/index.js';
+import type { RemoteProviderDescriptor, SchedulingTier } from '@shared/types/index.js';
 import type { MachineRow } from '@shared/types/tables.js';
 import { env } from '../config/env.js';
 import { logger } from '@shared/utils/logger.js';
@@ -20,8 +28,37 @@ function mapMachineRow(machine: MachineRow): MachineInfo {
     instanceCount: machine.instance_count,
     maxInstances: machine.max_instances,
     status: machine.status as MachineInfo['status'],
+    // 默认值兜底：ensureColumns 补列后旧行的列值由 DB 默认值填充，但防御性地容忍空串 / NULL
+    backendType: (machine.backend_type === 'remote' ? 'remote' : 'local') as MachineInfo['backendType'],
+    schedulingTier: (SCHEDULING_TIERS as readonly string[]).includes(machine.scheduling_tier)
+      ? (machine.scheduling_tier as SchedulingTier)
+      : 'primary',
+    remoteProviders: parseRemoteProviders(machine.remote_providers),
     lastSeen: new Date(machine.last_seen),
   };
+}
+
+/** remote_providers 列是 JSON 文本；解析失败按没有 provider 处理（不影响机器本身的功能） */
+function parseRemoteProviders(raw: string | null | undefined): RemoteProviderDescriptor[] | null {
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      return null;
+    }
+    return parsed.filter(
+      (item): item is RemoteProviderDescriptor =>
+        typeof item === 'object' &&
+        item !== null &&
+        typeof (item as Record<string, unknown>).name === 'string' &&
+        typeof (item as Record<string, unknown>).kind === 'string' &&
+        typeof (item as Record<string, unknown>).maxConcurrent === 'number'
+    );
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -99,6 +136,12 @@ export interface CreateMachineInput {
   instanceCount?: number;
   /** 新记录的初始状态：管理员手动添加传 offline（还没有机器端连上来），机器端自注册走默认 online */
   status?: MachineInfo['status'];
+  /** 机器类型（机器端注册自报；不传按 local 落库默认值） */
+  backendType?: MachineInfo['backendType'];
+  /** 首次注册的档位：云端网关写 fallback，其它情况不传（走列默认 primary） */
+  schedulingTier?: SchedulingTier;
+  /** 云端网关自报的 provider 列表（已序列化的 JSON 文本）；本地机器传 null */
+  remoteProvidersJson?: string | null;
 }
 
 export interface UpdateMachineInput {
@@ -114,6 +157,11 @@ export interface UpdateMachineInput {
   maxInstances?: number;
   status?: 'online' | 'offline' | 'busy';
   lastSeen?: Date;
+  /** 调度档位：只有管理接口和首次注册会写；机器端重新注册不碰它（管理员改过的不能被冲掉） */
+  schedulingTier?: SchedulingTier;
+  /** 机器类型与自报 provider 列表：只由机器端注册写；管理接口不收这两个字段（机器自报为准） */
+  backendType?: MachineInfo['backendType'];
+  remoteProvidersJson?: string | null;
 }
 
 /**
@@ -132,6 +180,9 @@ export interface AdminMachineListItem {
   instanceCount: number;
   maxInstances: number;
   status: 'online' | 'offline' | 'busy';
+  backendType: MachineInfo['backendType'];
+  schedulingTier: SchedulingTier;
+  remoteProviders: RemoteProviderDescriptor[] | null;
   lastSeen: Date;
   activeSessions: number;
   healthStatus: 'healthy' | 'warning' | 'offline' | 'unknown';
@@ -143,8 +194,9 @@ export class MachineModel {
     const exists = await db('machines').where({ id: data.id }).first();
 
     if (exists) {
-      // 如果机器已存在，则更新状态
-      await db('machines').where({ id: data.id }).update({
+      // 如果机器已存在，则更新状态。backend_type / remote_providers 只在机器端自报了才覆盖：
+      // 旧机器端（不带 remote_backend）重新注册时不能改动已有的机器类型
+      const updateFields: Record<string, unknown> = {
         hostname: data.hostname,
         ip: data.ip,
         grpc_port: data.grpcPort,
@@ -152,7 +204,14 @@ export class MachineModel {
         status: 'online',
         last_seen: db.fn.now(),
         updated_at: new Date(),
-      });
+      };
+      if (data.backendType !== undefined) {
+        updateFields.backend_type = data.backendType;
+      }
+      if (data.remoteProvidersJson !== undefined) {
+        updateFields.remote_providers = data.remoteProvidersJson;
+      }
+      await db('machines').where({ id: data.id }).update(updateFields);
     } else {
       // 创建新机器记录
       await db('machines').insert({
@@ -164,6 +223,10 @@ export class MachineModel {
         instance_count: data.instanceCount || 0,
         max_instances: data.maxInstances || 10,
         status: data.status ?? 'online',
+        // 云端网关第一次注册默认兜底档；不传走列默认 primary
+        backend_type: data.backendType ?? 'local',
+        scheduling_tier: data.schedulingTier ?? 'primary',
+        remote_providers: data.remoteProvidersJson ?? null,
         last_seen: db.fn.now(),
         created_at: new Date(),
         updated_at: new Date(),
@@ -196,6 +259,17 @@ export class MachineModel {
       last_seen: data.lastSeen || new Date(),
       updated_at: new Date(),
     };
+
+    // 调度档位：管理接口 / 注册首次落档；backend_type / remote_providers 只由机器端注册写
+    if (data.schedulingTier !== undefined) {
+      updateData.scheduling_tier = data.schedulingTier;
+    }
+    if (data.backendType !== undefined) {
+      updateData.backend_type = data.backendType;
+    }
+    if (data.remoteProvidersJson !== undefined) {
+      updateData.remote_providers = data.remoteProvidersJson;
+    }
 
     // 处理可选的 port 字段
     if (data.grpcPort !== undefined) {
@@ -272,7 +346,11 @@ export class MachineModel {
   // 获取可用机器（实例数量最少的；CPU / 内存过载的机器优先避开；全部熔断时抛 AllMachinesTrippedError；
   // 候选全部过载时抛 AllMachinesOverloadedError，除非 rejectWhenOverloaded 为 false。
   // preferMachineId（会话亲和，feat/session-affinity）：该机器通过全部过滤后在候选里优先选它；
-  // 不在候选里（离线 / 满 / 熔断 / 过载）就回退为按负载分配，亲和绝不绕过保护）
+  // 不在候选里（离线 / 满 / 熔断 / 过载）就回退为按负载分配，亲和绝不绕过保护。
+  // backend / tiers（云端浏览器池化调度）：backend 限定机器类型（默认 local，不显式允许就不会选到云端机器），
+  // tiers 限定调度档位（默认三档全含）；限定后按档位从低到高选：有未过载候选时只在「未过载候选里最低的那一档」
+  // 里选，这一档全过载而更高一档有空位就用更高一档；所有档都过载时沿用单档时代的行为（拒绝清单 / 回退
+  // 只看最低一档）。所有机器都是主力且 backend 不过滤掉任何机器时，选择结果与改动前完全一致）
   static async findAvailable(
     options: {
       cpuThreshold?: number;
@@ -283,6 +361,10 @@ export class MachineModel {
       rejectWhenOverloaded?: boolean;
       /** 会话亲和的偏好机器 id：登录态在本地盘的会话优先回到那台（见 session-affinity.service.ts） */
       preferMachineId?: string;
+      /** 机器类型：local 只选本地（默认）/ remote 只选云端 / any 都可以 */
+      backend?: MachineInfo['backendType'] | 'any';
+      /** 调度档位白名单：默认三档全含 */
+      tiers?: SchedulingTier[];
     } = {}
   ): Promise<MachineInfo | null> {
     try {
@@ -293,6 +375,8 @@ export class MachineModel {
       const rejectWhenOverloaded = options.rejectWhenOverloaded ?? env.MACHINE_REJECT_WHEN_OVERLOADED === 'true';
       const now = options.now ?? Date.now();
       const maxMetricAgeMs = options.maxMetricAgeMs ?? MachineModel.MAX_METRIC_AGE_MS;
+      const backend = options.backend ?? 'local';
+      const tiers = options.tiers ?? [...TIER_ORDER];
 
       // 直接从 connectionManager 获取已连接的机器
       const { connectionManager } = await import('../services/machine-grpc/index.js');
@@ -305,12 +389,14 @@ export class MachineModel {
         return null;
       }
 
-      // 从数据库中获取这些已连接机器的详细信息（按 id 作为次序键，平票时结果稳定）
-      const machines = await db('machines')
-        .whereIn('id', connectedMachineIds)
-        .whereRaw('instance_count < max_instances')
-        .orderBy('instance_count', 'asc')
-        .orderBy('id', 'asc');
+      // 从数据库中获取这些已连接机器的详细信息（按 id 作为次序键，平票时结果稳定）。
+      // backend / tiers 是「谁有资格」的过滤，排在容量条件之前，语义与原来的 whereRaw 一致
+      let query = db('machines').whereIn('id', connectedMachineIds);
+      if (backend === 'local' || backend === 'remote') {
+        query = query.where('backend_type', backend);
+      }
+      query = query.whereIn('scheduling_tier', tiers).whereRaw('instance_count < max_instances');
+      const machines = await query.orderBy('instance_count', 'asc').orderBy('id', 'asc');
 
       logger.info(`找到 ${machines.length} 台可用的已连接机器`);
 
@@ -352,10 +438,12 @@ export class MachineModel {
 
       // 按负载过滤：指标过期的机器按未知处理，不算过载
       const overloaded: Array<{ id: string; reason: string }> = [];
+      const overloadedIds = new Set<string>();
       const candidates = healthy.filter((machine) => {
         const reason = this.describeOverload(machine, { cpuThreshold, memoryThreshold, now, maxMetricAgeMs });
         if (reason) {
           overloaded.push({ id: machine.id, reason });
+          overloadedIds.add(machine.id);
           return false;
         }
         return true;
@@ -367,43 +455,67 @@ export class MachineModel {
         );
       }
 
-      // 会话亲和：先在「未过载的候选」里认领偏好机器——必须在下面的过载兜底之前取。
-      // rejectWhenOverloaded=false 时兜底会把过载机器塞回 candidates，之后再看偏好就会
-      // 「偏好机器哪怕过载、哪怕实例数最多也被选中」，与「目标机器不可用就回退按负载分配」
-      // 不一致，还在全部过载时往最熟的那台压。塞回来的过载机器不认偏好
-      const preferredCandidate = options.preferMachineId
-        ? candidates.find((candidate) => candidate.id === options.preferMachineId)
-        : undefined;
-
+      // 档位选择（设计 §3.2 第 3 条）：有未过载候选时只在「未过载候选里最低的那一档」里选；
+      // 只有当所有候选档都全过载时才走下面的拒绝 / 回退，且只看最低一档
+      let selectedPool: MachineRow[];
       if (candidates.length === 0) {
+        // 最低一档 = 本次候选里（tiers 过滤后）档位最低、确实有机器的那一档
+        const lowestTier = TIER_ORDER.find((tier) => healthy.some((machine) => machine.scheduling_tier === tier));
+        const lowestOverloaded = lowestTier
+          ? overloaded.filter((item) => this.tierOfMachine(healthy, item.id) === lowestTier)
+          : overloaded;
+
         if (rejectWhenOverloaded) {
-          const reasonList = overloaded.map((item) => `${item.id} (${item.reason})`).join(', ');
+          const reasonList = lowestOverloaded.map((item) => `${item.id} (${item.reason})`).join(', ');
           logger.warn(
             `所有 ${healthy.length} 台有容量的机器 CPU 或内存都超过阈值 (cpu>${cpuThreshold}%, memory>${memoryThreshold}%)，拒绝本次分配: ${reasonList}`
           );
           recordOverloadOutcome(
-            overloaded.map((item) => item.id),
+            lowestOverloaded.map((item) => item.id),
             'reject'
           );
           throw new AllMachinesOverloadedError(
-            overloaded.map((item) => item.id),
-            Object.fromEntries(overloaded.map((item) => [item.id, item.reason]))
+            lowestOverloaded.map((item) => item.id),
+            Object.fromEntries(lowestOverloaded.map((item) => [item.id, item.reason]))
           );
         }
-        // 开关关闭：不因为负载保护而拒绝服务，所有候选都过载时回退到原有行为
+        // 开关关闭：不因为负载保护而拒绝服务，最低一档的过载机器回退为按实例数分配
         logger.warn(
           `所有 ${healthy.length} 台有容量的机器 CPU 或内存都超过阈值 (cpu>${cpuThreshold}%, memory>${memoryThreshold}%)，回退为按实例数分配`
         );
-        candidates.push(...healthy);
+        if (lowestTier) {
+          candidates.push(...healthy.filter((machine) => machine.scheduling_tier === lowestTier));
+        }
         recordOverloadOutcome(
-          overloaded.map((item) => item.id),
+          lowestOverloaded.map((item) => item.id),
           'fallback'
         );
+        selectedPool = candidates;
+      } else {
+        // 从低到高找第一个有未过载机器的档：低档全过载、高档有空位时自然落到高档（扩容 / 兜底的用途）。
+        // candidates 非空时必有一档命中
+        selectedPool = [];
+        for (const tier of TIER_ORDER) {
+          const tierCandidates = candidates.filter((machine) => machine.scheduling_tier === tier);
+          if (tierCandidates.length > 0) {
+            selectedPool = tierCandidates;
+            break;
+          }
+        }
+        logger.info(`按调度档位从 ${selectedPool[0].scheduling_tier} 档选择（候选 ${selectedPool.length} 台）`);
       }
 
-      // 会话亲和：偏好机器通过了全部过滤（在线 / 并发槽 / 熔断 / 过载，见上面的提前认领）就
+      // 会话亲和：先在「选定档的未过载候选」里认领偏好机器。
+      // 偏好机器在更高一档时不认领（档位决定「谁有资格」，亲和只决定「有资格的里面选谁」）；
+      // rejectWhenOverloaded=false 时兜底塞回的过载机器也不认——必须在过载兜底之前从未过载候选里认领，
+      // 否则偏好机器哪怕过载、哪怕实例数最多也会被选中（与「目标机器不可用就回退按负载分配」不一致）
+      const preferredCandidate = options.preferMachineId
+        ? selectedPool.find((candidate) => candidate.id === options.preferMachineId && !overloadedIds.has(candidate.id))
+        : undefined;
+
+      // 会话亲和：偏好机器通过了全部过滤（在线 / 并发槽 / 熔断 / 过载 / 档位，见上面的认领）就
       // 直接选它，不看实例数 / 宿主机 CPU 排序——登录态在本地盘的会话优先回到那台机器；
-      // 未过载候选里没有它（离线 / 满 / 熔断 / 过载）就回退为按负载分配，亲和绝不绕过保护
+      // 选定档的未过载候选里没有它（离线 / 满 / 熔断 / 过载 / 在更高一档）就回退为按负载分配，亲和绝不绕过保护
       if (options.preferMachineId) {
         if (preferredCandidate) {
           logger.info(
@@ -411,10 +523,10 @@ export class MachineModel {
           );
           return mapMachineRow(preferredCandidate);
         }
-        logger.info(`会话亲和: 目标机器 ${options.preferMachineId} 不在未过载的可用候选里，回退为按负载分配`);
+        logger.info(`会话亲和: 目标机器 ${options.preferMachineId} 不在选定档的未过载候选里，回退为按负载分配`);
       }
 
-      const machine = candidates[0];
+      const machine = selectedPool[0];
       const hostCpu = hostCpuOf(machine.id);
       logger.info(
         `选择机器: ${machine.id}, 当前实例数: ${machine.instance_count}/${machine.max_instances}` +
@@ -430,6 +542,11 @@ export class MachineModel {
       logger.error('查找可用机器失败:', error);
       return null;
     }
+  }
+
+  /** 机器 id → 调度档位（只在 healthy 候选里查，查不到返回 undefined） */
+  private static tierOfMachine(healthy: MachineRow[], machineId: string): SchedulingTier | undefined {
+    return healthy.find((machine) => machine.id === machineId)?.scheduling_tier as SchedulingTier | undefined;
   }
 
   /**

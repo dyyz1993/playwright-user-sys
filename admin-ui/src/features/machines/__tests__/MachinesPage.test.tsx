@@ -38,6 +38,9 @@ const machinesFixture: MachineItem[] = [
     lastSeen: '2026-12-07T11:20:36.000Z',
     activeSessions: 4,
     healthStatus: 'healthy',
+    backendType: 'local' as const,
+    schedulingTier: 'primary' as const,
+    remoteProviders: null,
   },
   {
     id: 'm-busy',
@@ -54,6 +57,9 @@ const machinesFixture: MachineItem[] = [
     lastSeen: '2026-12-07T11:20:29.000Z',
     activeSessions: 10,
     healthStatus: 'warning',
+    backendType: 'local' as const,
+    schedulingTier: 'primary' as const,
+    remoteProviders: null,
   },
   {
     id: 'm-offline',
@@ -70,6 +76,9 @@ const machinesFixture: MachineItem[] = [
     lastSeen: null,
     activeSessions: 0,
     healthStatus: 'offline',
+    backendType: 'local' as const,
+    schedulingTier: 'primary' as const,
+    remoteProviders: null,
   },
 ];
 

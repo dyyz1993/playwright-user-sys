@@ -38,6 +38,18 @@ export default async function adminMachineApiRoutes(fastify: FastifyInstance): P
                 instanceCount: z.number(),
                 maxInstances: z.number(),
                 status: z.string(),
+                // 机器类型与 provider 列表由机器端注册自报；档位管理员可改
+                backendType: z.enum(['local', 'remote']),
+                schedulingTier: z.enum(['primary', 'overflow', 'fallback']),
+                remoteProviders: z
+                  .array(
+                    z.object({
+                      name: z.string(),
+                      kind: z.string(),
+                      maxConcurrent: z.number(),
+                    })
+                  )
+                  .nullable(),
                 lastSeen: z.date(),
                 activeSessions: z.number(),
                 healthStatus: z.enum(['healthy', 'warning', 'offline', 'unknown']),
@@ -85,6 +97,18 @@ export default async function adminMachineApiRoutes(fastify: FastifyInstance): P
                 proxyPort: z.number().optional(),
                 maxInstances: z.number(),
                 status: z.string(),
+                // 档位更新后的回显；机器类型自报为准、不随更新变化，但更新接口的详情口径要一致
+                backendType: z.enum(['local', 'remote']),
+                schedulingTier: z.enum(['primary', 'overflow', 'fallback']),
+                remoteProviders: z
+                  .array(
+                    z.object({
+                      name: z.string(),
+                      kind: z.string(),
+                      maxConcurrent: z.number(),
+                    })
+                  )
+                  .nullable(),
               }),
             })
           ),

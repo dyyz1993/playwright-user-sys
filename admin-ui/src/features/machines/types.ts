@@ -22,7 +22,10 @@ import type { MachineFormValues, MachineListParams } from './schemas';
 
 export type MachineAction = 'restart' | 'offline' | 'delete';
 
-export type MachineEditable = Pick<MachineItem, 'id' | 'hostname' | 'ip' | 'maxInstances'> & {
+export type MachineEditable = Pick<
+  MachineItem,
+  'id' | 'hostname' | 'ip' | 'maxInstances' | 'backendType' | 'schedulingTier'
+> & {
   grpcPort?: number | null;
   proxyPort?: number | null;
 };

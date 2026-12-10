@@ -7,6 +7,7 @@ import { DialogFooter } from '@/components/ui/dialog';
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
 import type { UserEditFormValues } from '../schemas';
 
 export type UserEditFormProps = {
@@ -130,6 +131,31 @@ export function UserEditForm({
             )}
           />
         </div>
+
+        <FormField
+          control={form.control}
+          name="allowCloud"
+          render={({ field }) => (
+            <FormItem>
+              <div className="flex items-center justify-between gap-3 rounded-md border px-3 py-2.5">
+                <div className="space-y-0.5">
+                  <FormLabel>允许使用云端浏览器</FormLabel>
+                  <FormDescription className="text-xs">
+                    开启后该账号的会话在本地机器没有空位时可落到云端网关；云端会话不支持文件上传和共享登录态
+                  </FormDescription>
+                </div>
+                <FormControl>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                    disabled={submitting}
+                    data-testid="user-form-allow-cloud"
+                  />
+                </FormControl>
+              </div>
+            </FormItem>
+          )}
+        />
 
         <FormField
           control={form.control}

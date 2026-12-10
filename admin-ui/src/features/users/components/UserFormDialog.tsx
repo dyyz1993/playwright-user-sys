@@ -31,6 +31,7 @@ function toInitialValues(detail: UserDetail): UserEditFormValues {
     status,
     webhook_url: detail.webhook_url ?? '',
     password: '',
+    allowCloud: detail.allow_cloud,
   };
 }
 
@@ -40,6 +41,7 @@ const EMPTY_VALUES: UserEditFormValues = {
   status: 'active',
   webhook_url: '',
   password: '',
+  allowCloud: false,
 };
 
 export function UserFormDialog({ open, onOpenChange, user }: UserFormDialogProps) {

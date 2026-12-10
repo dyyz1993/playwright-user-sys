@@ -69,6 +69,18 @@ export const machineItemSchema = z.object({
   instanceCount: z.number(),
   maxInstances: z.number(),
   status: z.enum(['online', 'offline', 'busy']),
+  // 机器类型与 provider 列表由机器端注册自报；档位管理员可在机器表单里改
+  backendType: z.enum(['local', 'remote']),
+  schedulingTier: z.enum(['primary', 'overflow', 'fallback']),
+  remoteProviders: z
+    .array(
+      z.object({
+        name: z.string(),
+        kind: z.string(),
+        maxConcurrent: z.number(),
+      })
+    )
+    .nullable(),
   lastSeen: z.string().nullable(),
   activeSessions: z.number(),
   healthStatus: z.enum(['healthy', 'warning', 'offline', 'unknown']).nullable(),

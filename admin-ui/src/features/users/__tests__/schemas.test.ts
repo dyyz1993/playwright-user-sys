@@ -73,6 +73,7 @@ describe('userEditFormSchema', () => {
     status: 'active' as const,
     webhook_url: 'https://hook.example.com/cb',
     password: '',
+    allowCloud: false,
   };
 
   it('合法编辑输入通过（含空密码与 suspended 状态）', () => {
@@ -234,6 +235,7 @@ describe('batchCreateUsersFormSchema', () => {
       ...validRandom,
       passwordMode: 'shared',
       password: '',
+      allowCloud: false,
     });
     expect(emptyPwd.success).toBe(false);
     if (!emptyPwd.success) {

@@ -5,7 +5,14 @@ import { logger } from '@shared/utils/logger.js';
 import { connectionManager } from './machine-grpc/index.js';
 
 export async function addMachine(
-  body: { hostname: string; ip: string; grpcPort?: number; proxyPort?: number; maxInstances?: number },
+  body: {
+    hostname: string;
+    ip: string;
+    grpcPort?: number;
+    proxyPort?: number;
+    maxInstances?: number;
+    schedulingTier?: 'primary' | 'overflow' | 'fallback';
+  },
   adminId: number
 ) {
   const existingMachines = await MachineModel.getAll();
@@ -26,6 +33,8 @@ export async function addMachine(
     instanceCount: 0,
     // 管理员手动添加的机器还没有机器端连上来：初始 offline（机器端自注册仍走 register 的 online 默认值）
     status: 'offline' as const,
+    // 管理员设置的初始档位；之后机器端重新注册不会覆盖它
+    schedulingTier: body.schedulingTier,
   };
 
   const machine = await MachineModel.register(machineData);
@@ -101,7 +110,14 @@ export async function getMachineDetail(machineId: string) {
 
 export async function updateMachineConfig(
   machineId: string,
-  body: { hostname?: string; ip?: string; grpcPort?: number; proxyPort?: number; maxInstances?: number },
+  body: {
+    hostname?: string;
+    ip?: string;
+    grpcPort?: number;
+    proxyPort?: number;
+    maxInstances?: number;
+    schedulingTier?: 'primary' | 'overflow' | 'fallback';
+  },
   adminId: number
 ) {
   const existingMachine = await MachineModel.findById(machineId);
@@ -122,6 +138,13 @@ export async function updateMachineConfig(
         hostname: body.hostname,
         ip: body.ip,
         maxInstances: body.maxInstances,
+        // 档位改动要能从审计日志里看出改前改后（机器类型不在更新范围：机器自报为准）
+        schedulingTier: {
+          before: existingMachine.schedulingTier,
+          after: updatedMachine.schedulingTier,
+          changed:
+            body.schedulingTier !== undefined && existingMachine.schedulingTier !== updatedMachine.schedulingTier,
+        },
       },
     });
   } catch (err: unknown) {

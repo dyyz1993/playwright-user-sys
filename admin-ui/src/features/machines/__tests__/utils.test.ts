@@ -30,6 +30,9 @@ function makeMachine(overrides: Partial<MachineItem> = {}): MachineItem {
     lastSeen: '2026-12-07T10:00:00.000Z',
     activeSessions: 2,
     healthStatus: 'healthy',
+    backendType: 'local' as const,
+    schedulingTier: 'primary' as const,
+    remoteProviders: null,
     ...overrides,
   };
 }
@@ -80,6 +83,7 @@ describe('toMachineFormValues & toMachineBody (AC-machines-46)', () => {
       grpcPort: undefined,
       proxyPort: undefined,
       maxInstances: 25,
+      schedulingTier: 'primary',
     });
 
     const machineWithPorts = makeMachine({ grpcPort: 50051, proxyPort: 3000, maxInstances: 25 });
@@ -89,6 +93,7 @@ describe('toMachineFormValues & toMachineBody (AC-machines-46)', () => {
       grpcPort: 50051,
       proxyPort: 3000,
       maxInstances: 25,
+      schedulingTier: 'primary',
     });
   });
 
@@ -99,6 +104,7 @@ describe('toMachineFormValues & toMachineBody (AC-machines-46)', () => {
       grpcPort: 50051,
       proxyPort: 3000,
       maxInstances: 25,
+      schedulingTier: 'primary',
     });
     expect(bodyWithPorts).toEqual({
       hostname: 'node-1',
@@ -106,6 +112,7 @@ describe('toMachineFormValues & toMachineBody (AC-machines-46)', () => {
       grpcPort: 50051,
       proxyPort: 3000,
       maxInstances: 25,
+      schedulingTier: 'primary',
     });
 
     const bodyWithoutPorts = toMachineBody({
@@ -114,11 +121,13 @@ describe('toMachineFormValues & toMachineBody (AC-machines-46)', () => {
       grpcPort: undefined,
       proxyPort: undefined,
       maxInstances: 15,
+      schedulingTier: 'primary',
     });
     expect(bodyWithoutPorts).toEqual({
       hostname: 'node-2',
       ip: '192.0.2.11',
       maxInstances: 15,
+      schedulingTier: 'primary',
     });
     expect('grpcPort' in bodyWithoutPorts).toBe(false);
     expect('proxyPort' in bodyWithoutPorts).toBe(false);

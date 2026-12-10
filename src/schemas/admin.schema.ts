@@ -98,6 +98,8 @@ export const adminGetUserResponseSchema = z.object({
     status: z.string(),
     credits: z.number(),
     webhook_url: z.string().nullable(),
+    // 是否允许使用云端浏览器（云端浏览器池化调度；默认 false）
+    allow_cloud: z.boolean(),
     created_at: z.string().or(z.date()),
   }),
 });
@@ -124,6 +126,8 @@ export const adminUpdateUserInputSchema = z.object({
   role: z.enum([UserRole.ADMIN, UserRole.USER]).optional(),
   status: z.enum([UserStatus.ACTIVE, UserStatus.INACTIVE]).optional(),
   webhook_url: adminWebhookUrlInputSchema.nullable().optional(),
+  // 是否允许使用云端浏览器：布尔，不传不修改
+  allowCloud: z.boolean().optional(),
   password: z
     .string()
     .min(8)
@@ -138,6 +142,7 @@ export const adminUpdateUserRequestSchema = z.object({
   role: z.enum([UserRole.ADMIN, UserRole.USER]).optional(),
   status: z.enum([UserStatus.ACTIVE, UserStatus.INACTIVE]).optional(),
   webhook_url: adminWebhookUrlSchema.nullable().optional(),
+  allowCloud: z.boolean().optional(),
   password: z
     .string()
     .min(8)
@@ -158,6 +163,7 @@ export const adminUpdateUserResponseSchema = z.object({
     status: z.string(),
     credits: z.number(),
     webhook_url: z.string().nullable(),
+    allow_cloud: z.boolean(),
   }),
 });
 
@@ -272,6 +278,8 @@ const adminUserListItemSchema = z.object({
   credits: z.number(),
   created_at: z.string(),
   has_api_key: z.boolean(),
+  // 是否允许使用云端浏览器（云端浏览器池化调度）
+  allow_cloud: z.boolean(),
 });
 export const adminGetUsersResponseSchema = paginatedResponseSchema(adminUserListItemSchema);
 

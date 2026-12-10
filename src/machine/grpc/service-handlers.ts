@@ -85,12 +85,20 @@ export const serviceImplementation = {
         const result = await browserService.launchBrowser(sessionId, launchOptions);
         logger.info(`浏览器启动成功 (sessionId: ${sessionId}, port: ${result.port})`);
 
+        // 远程浏览器会话把远端信息带给管理端（写会话行、费用按墙钟计时用）；本地会话不带这三个字段
         callback(null, {
           session_id: sessionId,
           success: true,
           browser_ws_endpoint: result.browserWSEndpoint,
           port: result.port,
           error: '',
+          ...(result.remote
+            ? {
+                remote_provider: result.remote.provider,
+                remote_session_id: result.remote.providerSessionId ?? '',
+                remote_started_at_ms: result.remote.createRequestedAt,
+              }
+            : {}),
         });
       } catch (error: unknown) {
         const errMsg = error instanceof Error ? error.message : '启动浏览器失败';

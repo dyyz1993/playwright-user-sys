@@ -68,6 +68,8 @@ jobs:
             file: tests/integration/admin-models.test.ts
           - name: session-affinity
             file: tests/integration/session-affinity.test.ts
+          - name: cloud-pool
+            file: tests/integration/cloud-pool-scheduling.test.ts
 
     steps:
       - name: Checkout repository

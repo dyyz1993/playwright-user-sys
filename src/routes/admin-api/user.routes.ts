@@ -135,6 +135,7 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
           credits: user.credits,
           created_at: toIsoString(user.created_at),
           has_api_key: Boolean(user.api_key),
+          allow_cloud: Number(user.allow_cloud ?? 0) === 1,
         }));
 
         return sendSuccess(reply, {
@@ -184,6 +185,7 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
         credits: user.credits,
         webhook_url: user.webhook_url,
         api_key: user.api_key,
+        allow_cloud: Number(user.allow_cloud ?? 0) === 1,
         created_at: toIsoString(user.created_at),
       });
     })
@@ -218,6 +220,7 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
           role: body.role,
           status: body.status,
           webhook_url: body.webhook_url,
+          allowCloud: body.allowCloud,
           password: body.password,
         },
         adminId
@@ -237,6 +240,7 @@ export async function adminApiUserRoutes(fastify: FastifyInstance): Promise<void
           status: updatedUser.status,
           credits: updatedUser.credits,
           webhook_url: updatedUser.webhook_url,
+          allow_cloud: Number(updatedUser.allow_cloud ?? 0) === 1,
         },
         '用户更新成功'
       );

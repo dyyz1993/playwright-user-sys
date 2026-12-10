@@ -25,6 +25,8 @@ export const machineFormSchema = z.object({
   grpcPort: optionalPort,
   proxyPort: optionalPort,
   maxInstances: z.number({ invalid_type_error: MAX_MSG }).int(MAX_MSG).min(1, MAX_MSG).max(1000, MAX_MSG),
+  // 调度档位：主力 / 扩容 / 兜底（云端网关默认兜底；机器类型由机器端自报，表单不改）
+  schedulingTier: z.enum(['primary', 'overflow', 'fallback']),
 });
 
 export type MachineFormInput = z.input<typeof machineFormSchema>;

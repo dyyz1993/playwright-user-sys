@@ -20,6 +20,17 @@ export const machineStatusView = defineView({
   offline: { label: '离线', tone: 'neutral' },
   busy: { label: '繁忙', tone: 'warning' },
 });
+// 机器类型（机器端注册自报）：local 本地 / remote 云端网关
+export const machineBackendView = defineView({
+  local: { label: '本地', tone: 'neutral' },
+  remote: { label: '云端', tone: 'info' },
+});
+// 调度档位：主力 = 有容量就一直用；扩容 = 主力都没有空位时介入；兜底 = 最后才动（云端网关默认兜底）
+export const machineTierView = defineView({
+  primary: { label: '主力', tone: 'success' },
+  overflow: { label: '扩容', tone: 'info' },
+  fallback: { label: '兜底', tone: 'warning' },
+});
 export const machineHealthView = defineView({
   healthy: { label: '健康', tone: 'success' },
   warning: { label: '警告', tone: 'warning' },

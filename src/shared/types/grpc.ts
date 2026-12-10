@@ -5,6 +5,17 @@ export interface SystemInfo {
   disk: number;
 }
 
+/** 远程浏览器后端里的一个 provider（云端网关注册时自报） */
+export interface RemoteProviderInfo {
+  name: string;
+  kind: string;
+  max_concurrent: number;
+}
+
+export interface RemoteBackendInfo {
+  providers: RemoteProviderInfo[];
+}
+
 export interface RegisterRequest {
   machine_id: string;
   name: string;
@@ -13,6 +24,12 @@ export interface RegisterRequest {
   proxy_port: number;
   max_sessions: number;
   system_info?: SystemInfo;
+  /**
+   * 远程浏览器后端自报（proto optional 消息字段）。
+   * proto-loader 实测（src/tests/unit/machine/grpc/remote-backend-proto.test.ts）：
+   * 没带 → 键不出现（undefined）；带了但 providers 为空 → { providers: [] }。判断「有没有带」以实测为准。
+   */
+  remote_backend?: RemoteBackendInfo | null;
 }
 
 export interface RegisterResponse {
@@ -96,6 +113,16 @@ export interface SessionResponse {
   browser_ws_endpoint: string;
   port: number;
   error: string;
+  /** 远程浏览器会话才带：provider 名 / 厂商会话 id；本地会话没有（undefined / 空串） */
+  remote_provider?: string;
+  remote_session_id?: string;
+  /**
+   * 厂商会话的创建时刻（Unix 毫秒）。两种形态：机器端构造响应时给 number（proto int64 序列化）；
+   * 管理端解出来是十进制**字符串**（不是 number、不是 Long 对象）——本仓库两侧 loadSync 都用
+   * longs: String（src/machine/grpc/index.ts / src/services/machine-grpc/index.ts），
+   * 实测见 remote-backend-proto.test.ts RPT-08。PR-2b 拿它当墙钟起点前要先转 number；PR-2a 不落库
+   */
+  remote_started_at_ms?: number | string;
 }
 
 export interface CloseBrowserRequest {

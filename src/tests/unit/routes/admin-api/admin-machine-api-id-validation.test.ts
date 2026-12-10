@@ -51,9 +51,12 @@ function detailFixture(id: string) {
     instanceCount: 0,
     maxInstances: 10,
     status: 'online',
+    backendType: 'local' as const,
+    schedulingTier: 'primary' as const,
+    remoteProviders: null,
     lastSeen: null,
     activeSessions: 0,
-    healthStatus: 'healthy',
+    healthStatus: 'healthy' as const,
   };
 }
 

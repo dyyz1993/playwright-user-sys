@@ -37,6 +37,7 @@ import { redactLoginState } from '../utils/login-state-redaction.js';
 import { logger } from '@shared/utils/logger.js';
 
 import * as sessionService from '../services/session.service.js';
+import { CloudNotAllowedError } from '../services/cloud-placement.js';
 import { connectionManager } from '../services/machine-grpc/index.js';
 
 interface User {
@@ -102,8 +103,9 @@ export async function createSession(request: FastifyRequest, reply: FastifyReply
       request.log.error({ err: serviceError }, '创建会话服务错误');
       const errMsg = serviceError instanceof Error ? serviceError.message : String(serviceError);
 
-      // cloud: true 但账号没开「允许云端」：调用方的配置问题，回 403 说明原因
-      if (errMsg.includes('该账号未开通云端浏览器')) {
+      // cloud: true 但账号没开「允许云端」：调用方的配置问题，回 403 说明原因。
+      // 先按错误类型判（错误类改成文案时会悄悄失效），字符串匹配只作兜底
+      if (serviceError instanceof CloudNotAllowedError || errMsg.includes('该账号未开通云端浏览器')) {
         return sendError(reply, errMsg, 403);
       }
 

@@ -4,6 +4,7 @@ import { logger } from '@shared/utils/logger.js';
 import type { Session } from './types.js';
 import { crudMethods } from './session-crud.model.js';
 import { calculateCreditsUsed } from '../../shared/utils/credits-calculator.js';
+import { settleCloudUsage } from '../../services/cloud-usage-ledger.service.js';
 
 /** 会话终态：进入后不再重复结算 / 扣费 / 递减机器实例计数 */
 const TERMINAL_SESSION_STATUSES: SessionStatus[] = [
@@ -12,6 +13,17 @@ const TERMINAL_SESSION_STATUSES: SessionStatus[] = [
   SessionStatus.EXPIRED,
   SessionStatus.COMPLETED,
 ];
+
+/**
+ * markExpired 的过期原因 → 流水的结束原因（PR-2b）。
+ * 空闲 / 活动超时和兜底清理能区分就区分；其余（resource_pressure / connect_timeout 等）统一 expired。
+ */
+function endReasonForExpired(reason?: string): string {
+  if (reason === 'idle_timeout' || reason === 'activity_timeout' || reason === 'swept') {
+    return reason;
+  }
+  return 'expired';
+}
 
 export const statusMethods = {
   async markMachineSessionsAsDisconnected(machineId: string): Promise<number> {
@@ -149,6 +161,12 @@ export const statusMethods = {
               updated_at: new Date(),
             });
           logger.info(`已递减机器实例计数 (${session.machine_id}), 会话: ${id}`);
+        }
+
+        // 云端用量流水（PR-2b）：机器离线统一结算（status: ERROR）记 machine_offline，普通断开记 disconnected；
+        // 同一事务里关记录，幂等（WHERE ended_at IS NULL），只对有流水的会话生效
+        if (session.backend_type === 'remote') {
+          await settleCloudUsage(id, isError ? 'machine_offline' : 'disconnected', { trx, now: new Date() });
         }
 
         const creditsToDeduct = Math.max(0, creditsUsed - initialCreditsUsed);
@@ -308,6 +326,12 @@ export const statusMethods = {
               updated_at: new Date(),
             });
           logger.info(`已递减机器实例计数 (${current.machine_id}), 会话: ${id}`);
+        }
+
+        // 云端用量流水（PR-2b）：空闲 / 活动超时记 idle_timeout / activity_timeout，兜底清理记 swept，
+        // 其它过期原因统一 expired；同一事务里关记录，幂等
+        if (current.backend_type === 'remote') {
+          await settleCloudUsage(id, endReasonForExpired(reason), { trx, now: new Date() });
         }
 
         const creditsToDeduct = Math.max(0, creditsUsed - (current.credits_used || 0));

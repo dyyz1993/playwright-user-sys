@@ -14,6 +14,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { machineBreaker } from './machine-circuit-breaker.service.js';
 import { findLoginStateHomeMachineId, needsLoginStateAffinity } from './session-affinity.service.js';
 import { resolveCloudPlacement, appendCloudHintIfUseful } from './cloud-placement.js';
+import { recordCloudUsageStart, settleCloudUsage } from './cloud-usage-ledger.service.js';
 // Dynamic import to avoid import-time side effects (gRPC/proto loading)
 // machine-grpc/index.ts creates connectionManager and loads proto at import time
 
@@ -74,7 +75,7 @@ async function pickMachineForNewSession(
   options: SessionCreateOptions,
   placement: CloudPlacement,
   allowCloud: boolean
-): Promise<{ id: string; ip: string; proxyPort?: number; backendType: MachineInfo['backendType'] }> {
+): Promise<Pick<MachineInfo, 'id' | 'ip' | 'proxyPort' | 'backendType' | 'schedulingTier' | 'remoteProviders'>> {
   let preferMachineId: string | undefined;
   if (env.SESSION_AFFINITY !== 'false' && needsLoginStateAffinity(options)) {
     try {
@@ -282,6 +283,12 @@ export async function releaseSession(options: ReleaseSessionOptions): Promise<Re
         });
     }
 
+    // 云端用量流水（PR-2b）：主动释放算一段墙钟，结束原因 released；在同一个事务里关记录，
+    // 幂等（WHERE ended_at IS NULL），只对有流水的会话生效
+    if (session.backend_type === 'remote') {
+      await settleCloudUsage(sessionId, 'released', { trx, now });
+    }
+
     return { sessionId, duration, creditsUsed, alreadyDisconnected: false };
   });
 }
@@ -465,6 +472,22 @@ export async function createBrowserSession(
       remote_provider: result.remote_provider || null,
       remote_session_id: result.remote_session_id || null,
     });
+
+    // 云端用量流水（PR-2b）：启动成功且落点是云端网关时开一条流水（价目快照一并定格）。
+    // 内部吞错：记账失败只打 error，绝不能影响建会话
+    if (machine.backendType === 'remote') {
+      await recordCloudUsageStart({
+        sessionId,
+        userId,
+        machineId,
+        schedulingTier: machine.schedulingTier,
+        remoteProviders: machine.remoteProviders,
+        providerName: result.remote_provider,
+        providerSessionId: result.remote_session_id,
+        remoteStartedAtMs: result.remote_started_at_ms,
+        cloudRequested: options.cloud === true,
+      });
+    }
 
     logger.info(`会话已更新并设置开始时间 (${sessionId}): ${now.toISOString()}`);
 

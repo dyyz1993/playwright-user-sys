@@ -13,9 +13,28 @@ import { logger } from '@shared/utils/logger.js';
 
 const lastHeartbeatAt = new Map<string, number>();
 
+/** 每台机器最近一次心跳带的活跃会话列表（云端用量流水的兜底清理 sweeper 用来判断会话是否还在机器上） */
+const lastActiveSessionIds = new Map<string, string[]>();
+
 /** 记录一次心跳；now 默认取当前时间（毫秒时间戳） */
 export function noteHeartbeat(machineId: string, now: number = Date.now()): void {
   lastHeartbeatAt.set(machineId, now);
+}
+
+/**
+ * 记录心跳里的活跃会话列表（active_session_ids）。旧机器端不带列表（undefined）：保留上一次的值不动，
+ * 避免一条旧机器端的心跳把列表抹掉、让 sweeper 误判「机器上没有这个会话」。
+ */
+export function noteHeartbeatSessionList(machineId: string, ids: string[] | undefined): void {
+  if (!ids) {
+    return;
+  }
+  lastActiveSessionIds.set(machineId, ids);
+}
+
+/** 最近一次心跳带的活跃会话列表；没有记录（机器没发过带列表的心跳）返回 undefined */
+export function getLastActiveSessionIds(machineId: string): string[] | undefined {
+  return lastActiveSessionIds.get(machineId);
 }
 
 /** 最近一次心跳的接收时刻；没有记录返回 undefined */
@@ -28,9 +47,11 @@ export function forgetMachine(machineId: string): void {
   if (lastHeartbeatAt.delete(machineId)) {
     logger.debug(`已清除机器心跳记录 (${machineId})`);
   }
+  lastActiveSessionIds.delete(machineId);
 }
 
 /** 仅供测试重置 */
 export function resetHeartbeatTracker(): void {
   lastHeartbeatAt.clear();
+  lastActiveSessionIds.clear();
 }

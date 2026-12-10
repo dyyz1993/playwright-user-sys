@@ -1,7 +1,9 @@
 /**
  * 远程启动路径 PR-1b（提速 / UA 对齐 / 关闭日志 / 断线原因）单元测试。
  * puppeteer.connect 全程 mock，不起真浏览器、不碰网：
- * - 并行化：页面级设置与浏览器级预注入并行发起（串行实现会在 R2-P1 上死锁）；各步骤调用次数与入参不变
+ * - 并行化：第二波一次并行发起（页面设置 / 预注入 / 指纹 / 焦点 / 鼠标 / 合并脚本，串行实现会在
+ *   R2-P1 上红）；会话注册提前到第二波之前，启动截图与第二波并行（旧实现截图在第二波后才发起，
+ *   R2-P4 会死锁红）；各步骤调用次数与入参不变
  * - UA 版本对齐：只作用于「指纹生成器生成的 UA」——browser.version() 的 Chrome 主版本（如 152）写回
  *   UA / appVersion / userAgentData 品牌与请求头，GREASE 品牌（Not(A:Brand）不动；调用方显式传的
  *   userAgent 原样生效、不改写（与本地路径 --user-agent= 一致）；拿不到版本时保持指纹原值
@@ -253,6 +255,8 @@ beforeEach(() => {
   runtime = makeRuntime(staticProvider);
   mockGetRuntime.fn.mockReturnValue(runtime);
   mockAttachPageInitHandlers.mockImplementation(async () => {});
+  vi.mocked(applyFingerprintToPage).mockImplementation(async () => {});
+  vi.mocked(injectFocusinScript).mockImplementation(async () => {});
 });
 
 afterEach(() => {
@@ -267,16 +271,31 @@ function getDisconnectedHandler(browser: Record<string, ReturnType<typeof vi.fn>
   return call[1] as () => void;
 }
 
-describe('并行化（依赖关系不变，串行实现会让 R2-P1 死锁）', () => {
-  it('R2-P1: 页面级设置与浏览器级预注入并行发起；预注入带 remoteSession 标记', async () => {
+describe('并行化（分波与注册时序）', () => {
+  it('R2-P1: 第二波一次并行发起（页面设置/预注入/指纹/焦点同波）；预注入带 remoteSession 标记', async () => {
     const page = makePage();
+    fingerprintHolder.value = makeChrome142Fingerprint();
     const uaInvoked = createDeferred<void>();
+    let uaEnd = 0;
+    let fpStart = 0;
+    let focusStart = 0;
+    let attachStart = 0;
     page.setUserAgent = vi.fn(async () => {
       uaInvoked.resolve();
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      uaEnd = Date.now();
     });
-    // 预注入等 setUserAgent 被调用过才完成：串行（先 await 预注入再做页面设置）会在这里死锁
+    // 指纹注入与焦点/鼠标/合并脚本必须和页面设置同一波并行发起：
+    // 旧实现里指纹/焦点排在第二波之后（setUserAgent 完成后才开始），这些断言会红
+    vi.mocked(applyFingerprintToPage).mockImplementation(async () => {
+      fpStart = Date.now();
+    });
+    vi.mocked(injectFocusinScript).mockImplementation(async () => {
+      focusStart = Date.now();
+    });
+    // 预注入等 setUserAgent 被调用过才完成：串行实现会死锁
     mockAttachPageInitHandlers.mockImplementation(async () => {
+      attachStart = Date.now();
       await uaInvoked.promise;
     });
     const browser = makeRemoteBrowser(page, 'Chrome/152.0.6792.0');
@@ -288,6 +307,13 @@ describe('并行化（依赖关系不变，串行实现会让 R2-P1 死锁）', 
       viewport: { width: 800, height: 600 },
     });
 
+    // 三件事都要在 setUserAgent 完成之前「开始」＝与它同波并行
+    expect(fpStart).toBeGreaterThan(0);
+    expect(focusStart).toBeGreaterThan(0);
+    expect(attachStart).toBeGreaterThan(0);
+    expect(fpStart).toBeLessThan(uaEnd);
+    expect(focusStart).toBeLessThan(uaEnd);
+    expect(attachStart).toBeLessThan(uaEnd);
     expect(page.setUserAgent).toHaveBeenCalledTimes(1);
     expect(page.setUserAgent).toHaveBeenCalledWith('TestUA/1.0');
     expect(page.setViewport).toHaveBeenCalledTimes(1);
@@ -297,6 +323,8 @@ describe('并行化（依赖关系不变，串行实现会让 R2-P1 死锁）', 
       timezone: undefined,
       remoteSession: true,
     });
+    expect(applyFingerprintToPage).toHaveBeenCalledTimes(1);
+    expect(applyFingerprintToPage.mock.calls[0][1]).toBeDefined();
     expect(typeof instance.remote?.createRequestedAt).toBe('number');
   });
 
@@ -338,27 +366,36 @@ describe('并行化（依赖关系不变，串行实现会让 R2-P1 死锁）', 
     expect(observeRemoteFileChooser).not.toHaveBeenCalled();
   });
 
-  it('R2-P4: 启动截图与主页面注入并行发起（串行实现会在 R2-P4 死锁）', async () => {
+  it('R2-P4: 会话注册提前到第二波之前，启动截图与第二波并行发起（旧实现截图在第二波后才发起，会死锁红）', async () => {
     const page = makePage();
     const screenshotInvoked = createDeferred<void>();
+    let screenshotInvokedAt = 0;
+    let viewportStart = 0;
     state.takeScreenshot = vi.fn(async () => {
+      screenshotInvokedAt = Date.now();
       screenshotInvoked.resolve();
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await new Promise((resolve) => setTimeout(resolve, 10));
       return '/screenshots/gated.jpeg';
     });
-    // 当前文档补丁（第三波注入里最后一步）等截图被发起过才完成：
-    // 若截图仍在注入之后串行 await，这里就死锁；并行实现下截图早已发起
-    page.evaluate = vi.fn(async () => {
+    // 视口（第二波）等截图被发起过才完成：旧实现里注册（截图发起）排在第二波完成之后，这里会死锁
+    page.setViewport = vi.fn(async () => {
+      viewportStart = Date.now();
       await screenshotInvoked.promise;
-      return undefined;
     });
     mockConnect.mockResolvedValue(makeRemoteBrowser(page));
 
-    const instance = await launchBrowser(state, SESSION_ID, { userId: 7 });
+    const instance = await launchBrowser(state, SESSION_ID, {
+      userId: 7,
+      viewport: { width: 800, height: 600 },
+    });
 
     expect(instance.screenshotUrl).toBe('/screenshots/gated.jpeg');
     expect(state.takeScreenshot).toHaveBeenCalledTimes(1);
-    expect(page.evaluate).toHaveBeenCalledTimes(1);
+    expect(page.setViewport).toHaveBeenCalledTimes(1);
+    expect(screenshotInvokedAt).toBeGreaterThan(0);
+    expect(viewportStart).toBeGreaterThan(0);
+    // 截图在注册后立刻发起，早于第二波任务（视口）开始——才能藏进指纹注入的时间窗
+    expect(screenshotInvokedAt).toBeLessThanOrEqual(viewportStart);
     expect(state.sessions.get(SESSION_ID)?.remote).toBeDefined();
   });
 });

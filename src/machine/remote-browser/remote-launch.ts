@@ -228,10 +228,13 @@ function buildPrimaryPageCurrentDocScript(): string {
  * 每步 debug 打点看耗时。依赖关系（为什么这样分批）：
  * - browser.pages() 与 browser.version() 是浏览器级 CDP，与指纹生成（纯 CPU）互不依赖 → 第一波；
  * - UA 对齐要赶在任何 UA 生效（setUserAgent / 预注入 / 指纹注入）之前 → 第一波之后；
- * - 页面级设置（UA / 视口 / 时区）与浏览器级预注入（attachPageInitHandlers）互不依赖 → 第二波；
- * - storageState 里的 goto 是导航，保持串行、不与脚本注入抢页面；
- * - 主页面脚本注入与启动截图互不依赖（截图的是 about:blank，注入不改它的画面）→ 第三波；
- * - 会话注册在第三波之前：截图按 sessionId 找会话，注册后截图才走得通。
+ * - 第二波一次并行发起全部注入类步骤：页面级设置（UA / 视口 / 时区）∥ 浏览器级预注入 ∥
+ *   主页面辅助脚本（焦点 / 鼠标 / 剪贴板+文件拦截+反检测）∥ 指纹注入——互相没有顺序依赖
+ *   （页面级 CDP 各写各的值、脚本注册互不读对方结果）；指纹最慢（实测 2.4~4.5s，库内部
+ *   7 次串行往返），其余步骤都藏在它的窗口里；
+ * - 会话注册提前到第二波之前：截图按 sessionId 找会话，注册后立刻发起、与第二波并行，
+ *   藏进指纹注入的时间窗（再省 0.65~1.2s；代价与边界见注册处注释）；
+ * - storageState 里的 goto 是导航，等第二波（页面级设置 + 指纹注入）全部落地后串行执行。
  */
 export async function launchRemoteBrowser(
   state: LifecycleState,
@@ -329,10 +332,11 @@ export async function launchRemoteBrowser(
       .catch((error: unknown) => logger.error(`关闭断开连接的浏览器时出错 (sessionId: ${sessionId}):`, error));
   });
 
-  // ---- 注册前后（第一波 → 第三波 + 截图）整体兜底：任何一步失败都不能把远端会话留在云上 ----
+  // ---- 连接之后（第一波 → 第二波 + storageState + 截图）整体兜底：任何一步失败都不能把
+  // 远端会话留在云上 ----
   // 带 keepAlive 的适配器（如 hyperbrowser）在我们断开连接后不会跟着停，没人 closeSession 就会
-  // 一直计费到时长上限。catch 里按 sessionRegistered 分流：注册前失败走 closeSession 兜底
-  // （与 connect 失败同一条路径），注册后失败走正常关闭（带 sessionClosed 事件）。
+  // 一直计费到时长上限。catch 里按 sessionRegistered 分流：注册（在第二波开始前）失败走
+  // closeSession 兜底（与 connect 失败同一条路径），注册后失败走正常关闭（带 sessionClosed 事件）。
   try {
     // ---- 第一波并行：取初始页面 + 取远端浏览器版本（都是浏览器级 CDP，互不依赖）。
     // 指纹生成是纯 CPU，趁两个 CDP 往返在飞的时候算，不占串行时间。 ----
@@ -384,17 +388,74 @@ export async function launchRemoteBrowser(
 
     const primaryPage = (await pagesPromise)[0];
 
-    // ---- 第二波并行：页面级设置（UA / 视口 / 时区，页面级 CDP，互不依赖）
-    // 与浏览器级预注入（attachPageInitHandlers，浏览器级 CDP）。两组互不依赖。 ----
+    // ---- 会话注册提前到第二波之前：启动截图（注册后立刻发起）能藏进第二波最慢一步
+    //（指纹注入 2.4~4.5s）的时间窗里，端到端再省 0.65~1.2s。代价与边界：
+    // - 「已注册未就绪」窗口从 ~0 变宽到第二波时长（约 3~4.5s）：管理端主动关单个会话可能
+    //   落在启动中途，结果与以前相同（客户端拿到已关会话后重试）；资源压力回收只挑有客户端
+    //   连接的会话（listIdleSessions 走 state.connections），启动中、从未接入的会话不会被选中；
+    // - 从未有客户端接入的会话其 sessionClosed 时长会多算第二波的时间（计费按 createRequestedAt
+    //   起算，不受影响）；
+    // - 启动截图对带 storageState 的会话变成 about:blank / 加载中，而不是最后一个 origin 页面
+    //   （登录态页不再进管理端截图）。
+    const now = Date.now();
+    const primaryPageTarget = primaryPage?.target() as unknown as { _targetId?: string } | undefined;
+    const remote: SessionRemoteInfo = {
+      provider: provider.name,
+      providerSessionId: created.providerSessionId,
+      upstreamWs: created.wsEndpoint,
+      connectedAt: now,
+      createRequestedAt,
+    };
+    state.sessions.set(sessionId, {
+      // 远程会话没有本机 CDP 端口 / 路径：port、path 不设（CDP 代理按 remote 分支透传）
+      browser: browser as unknown as import('puppeteer-core').Browser,
+      lastActivity: now,
+      startTime: now,
+      wsEndpoint: created.wsEndpoint,
+      config: initialConfig,
+      fingerprint: fingerprint ?? undefined,
+      userId,
+      sessionId,
+      sharedUserData,
+      activePageId: primaryPageTarget?._targetId,
+      remote,
+    });
+    // 注册成功：之后的失败走「正常关闭」兜底，不再是 closeSession 直关
+    sessionRegistered = true;
+
+    // 会话已注册：等待客户端接入的超时与本地路径一致
+    scheduleConnectTimeout(state, sessionId, state.closeBrowser);
+
+    // 保活：兜住云侧空闲回收；ping 失败 = 我们的 CDP 连接已经不在了，
+    // 按断线结束会话并上报 remote_disconnected（与 disconnected 事件同因同因由）
+    startRemoteKeepalive(sessionId, browser as unknown as { target(): { createCDPSession(): Promise<unknown> } }, {
+      intervalMs: CONFIG.remoteKeepalivePingMs,
+      onDown: (downSessionId) => {
+        void state.closeBrowser(downSessionId, 'remote_disconnected').catch((error: unknown) => {
+          logger.error(`远程会话保活失败后的关闭出错 (sessionId: ${downSessionId}):`, error);
+        });
+      },
+    });
+
+    // 启动截图：注册后立刻发起，与第二波并行（截图的是 about:blank，注入不改它的画面）
+    const screenshotPromise = timer.mark('takeScreenshot', state.takeScreenshot(sessionId));
+
+    // ---- 第二波：互相之间没有顺序依赖（页面级 CDP 各写各的值、脚本注册互不读对方结果），
+    // 一次全部并行发起：页面设置（UA / 视口 / 时区）∥ 浏览器级预注入 ∥ 主页面辅助脚本
+    //（焦点 / 鼠标 / 剪贴板+文件拦截+反检测）∥ 指纹注入。指纹最慢（实测 2.4~4.5s，库内部
+    // 7 次串行往返），提前到这里让其余步骤都藏在它的窗口里；每步各自兜错，一步失败不挡其余。 ----
     // 闭包里用局部量：options 的属性在闭包里拿不到 TS 的收窄
     const initialUserAgent = options.userAgent;
     const initialViewport = options.viewport;
     const initialTimezone = options.timezone;
-    const pageSetupTasks: Promise<void>[] = [];
+    const wave2Tasks: Promise<void>[] = [];
     if (primaryPage) {
+      primaryPage.on('dialog', (dialog) => observeRemoteDialog(sessionId, dialog));
+      // 远程会话不做文件选择器观察：filePaths 是机器本机路径，handleFileChooserSelect 对远程会话
+      // 直接回结构化错误（remote-file-guard），这个 observer 在远端是纯开销
       if (initialUserAgent) {
         // 本地路径用 --user-agent 启动参数，远程只能页面级设置
-        pageSetupTasks.push(
+        wave2Tasks.push(
           timer.mark(
             'page.setUserAgent',
             (async () => {
@@ -408,7 +469,7 @@ export async function launchRemoteBrowser(
         );
       }
       if (initialViewport) {
-        pageSetupTasks.push(
+        wave2Tasks.push(
           timer.mark(
             'page.setViewport',
             (async () => {
@@ -423,7 +484,7 @@ export async function launchRemoteBrowser(
         );
       }
       if (initialTimezone) {
-        pageSetupTasks.push(
+        wave2Tasks.push(
           timer.mark(
             'page.emulateTimezone',
             (async () => {
@@ -437,8 +498,69 @@ export async function launchRemoteBrowser(
           )
         );
       }
+      // 焦点桥（监听脚本 + binding）
+      wave2Tasks.push(
+        timer.mark(
+          'page.focusin',
+          injectFocusinScript(sessionId, primaryPage as unknown as import('puppeteer-core').Page).catch(
+            (focusErr: unknown) => {
+              logger.warn(`Failed to inject focusin on primaryPage for session ${sessionId}:`, focusErr);
+            }
+          )
+        )
+      );
+      wave2Tasks.push(
+        timer.mark(
+          'page.mouseTracking',
+          injectMouseTrackingScript(
+            primaryPage as unknown as import('puppeteer-core').Page,
+            initialConfig.remoteCursorPreview === true
+          ).catch((mouseErr: unknown) => {
+            logger.warn(`Failed to inject mouse tracking on primaryPage for session ${sessionId}:`, mouseErr);
+          })
+        )
+      );
+      wave2Tasks.push(
+        timer.mark(
+          'page.initScripts',
+          (async () => {
+            try {
+              await primaryPage.evaluateOnNewDocument(buildPrimaryPageInitScript());
+            } catch (initErr: unknown) {
+              logger.warn(
+                `Failed to inject clipboard/file-input/anti-detection init scripts on primary page (session: ${sessionId}):`,
+                initErr
+              );
+            }
+            try {
+              await primaryPage.evaluate(buildPrimaryPageCurrentDocScript());
+              logger.info(`Anti-detection injects applied on primaryPage for session ${sessionId}`);
+            } catch (curDocErr: unknown) {
+              logger.warn(
+                `Failed to apply clipboard/anti-detection on primaryPage current document (session: ${sessionId}):`,
+                curDocErr
+              );
+            }
+          })()
+        )
+      );
+      if (fingerprint) {
+        wave2Tasks.push(
+          timer.mark(
+            'page.fingerprint',
+            (async () => {
+              try {
+                await applyFingerprintToPage(primaryPage as unknown as import('puppeteer').Page, fingerprint);
+                logger.info(`Fingerprint injected on primaryPage for session ${sessionId}`);
+              } catch (fpErr: unknown) {
+                logger.warn(`Failed to inject fingerprint on primaryPage (session: ${sessionId}):`, fpErr);
+              }
+            })()
+          )
+        );
+      }
     }
-    pageSetupTasks.push(
+    wave2Tasks.push(
       timer.mark(
         'browser.preInject',
         (async () => {
@@ -466,9 +588,10 @@ export async function launchRemoteBrowser(
         })()
       )
     );
-    await Promise.all(pageSetupTasks);
+    await Promise.all(wave2Tasks);
 
-    // ---- storageState：里面逐个 origin 的 goto 是导航，保持串行、不与脚本注入抢页面 ----
+    // ---- storageState：里面逐个 origin 的 goto 是导航，等第二波（页面级设置 + 指纹注入）
+    // 全部落地后再串行执行，不与脚本注入抢页面 ----
     if ((options.storageStatePath || options.storageState) && primaryPage) {
       await timer.mark(
         'storageState',
@@ -514,118 +637,6 @@ export async function launchRemoteBrowser(
       );
     }
 
-    // ---- 会话注册提前到页面脚本注入之前：启动截图（按 sessionId 找会话）与注入互不依赖，可以并行。
-    // 等待客户端接入的超时 / 保活的起点随之提前，对从未有客户端接入的会话只是早几秒回收。 ----
-    const now = Date.now();
-    const primaryPageTarget = primaryPage?.target() as unknown as { _targetId?: string } | undefined;
-    const remote: SessionRemoteInfo = {
-      provider: provider.name,
-      providerSessionId: created.providerSessionId,
-      upstreamWs: created.wsEndpoint,
-      connectedAt: now,
-      createRequestedAt,
-    };
-    state.sessions.set(sessionId, {
-      // 远程会话没有本机 CDP 端口 / 路径：port、path 不设（CDP 代理按 remote 分支透传）
-      browser: browser as unknown as import('puppeteer-core').Browser,
-      lastActivity: now,
-      startTime: now,
-      wsEndpoint: created.wsEndpoint,
-      config: initialConfig,
-      fingerprint: fingerprint ?? undefined,
-      userId,
-      sessionId,
-      sharedUserData,
-      activePageId: primaryPageTarget?._targetId,
-      remote,
-    });
-    // 注册成功：之后的失败走「正常关闭」兜底，不再是 closeSession 直关
-    sessionRegistered = true;
-
-    // 会话已注册：等待客户端接入的超时与本地路径一致
-    scheduleConnectTimeout(state, sessionId, state.closeBrowser);
-
-    // 保活：兜住云侧空闲回收；ping 失败 = 我们的 CDP 连接已经不在了，
-    // 按断线结束会话并上报 remote_disconnected（与 disconnected 事件同因同因由）
-    startRemoteKeepalive(sessionId, browser as unknown as { target(): { createCDPSession(): Promise<unknown> } }, {
-      intervalMs: CONFIG.remoteKeepalivePingMs,
-      onDown: (downSessionId) => {
-        void state.closeBrowser(downSessionId, 'remote_disconnected').catch((error: unknown) => {
-          logger.error(`远程会话保活失败后的关闭出错 (sessionId: ${downSessionId}):`, error);
-        });
-      },
-    });
-
-    // ---- 第三波并行：主页面辅助脚本注入（dialog / 焦点 / 鼠标 / 剪贴板+文件拦截+反检测 / 指纹）
-    // 与启动截图。截图的是 about:blank，注入不改变它的画面；每步各自兜错，一步失败不挡其余。 ----
-    const screenshotPromise = timer.mark('takeScreenshot', state.takeScreenshot(sessionId));
-    const injectionTasks: Promise<void>[] = [];
-    if (primaryPage) {
-      primaryPage.on('dialog', (dialog) => observeRemoteDialog(sessionId, dialog));
-      // 远程会话不做文件选择器观察：filePaths 是机器本机路径，handleFileChooserSelect 对远程会话
-      // 直接回结构化错误（remote-file-guard），这个 observer 在远端是纯开销
-      injectionTasks.push(
-        timer.mark(
-          'page.focusin',
-          injectFocusinScript(sessionId, primaryPage as unknown as import('puppeteer-core').Page).catch(
-            (focusErr: unknown) => {
-              logger.warn(`Failed to inject focusin on primaryPage for session ${sessionId}:`, focusErr);
-            }
-          )
-        )
-      );
-      injectionTasks.push(
-        timer.mark(
-          'page.mouseTracking',
-          injectMouseTrackingScript(
-            primaryPage as unknown as import('puppeteer-core').Page,
-            initialConfig.remoteCursorPreview === true
-          ).catch((mouseErr: unknown) => {
-            logger.warn(`Failed to inject mouse tracking on primaryPage for session ${sessionId}:`, mouseErr);
-          })
-        )
-      );
-      injectionTasks.push(
-        timer.mark(
-          'page.initScripts',
-          (async () => {
-            try {
-              await primaryPage.evaluateOnNewDocument(buildPrimaryPageInitScript());
-            } catch (initErr: unknown) {
-              logger.warn(
-                `Failed to inject clipboard/file-input/anti-detection init scripts on primary page (session: ${sessionId}):`,
-                initErr
-              );
-            }
-            try {
-              await primaryPage.evaluate(buildPrimaryPageCurrentDocScript());
-              logger.info(`Anti-detection injects applied on primaryPage for session ${sessionId}`);
-            } catch (curDocErr: unknown) {
-              logger.warn(
-                `Failed to apply clipboard/anti-detection on primaryPage current document (session: ${sessionId}):`,
-                curDocErr
-              );
-            }
-          })()
-        )
-      );
-      if (fingerprint) {
-        injectionTasks.push(
-          timer.mark(
-            'page.fingerprint',
-            (async () => {
-              try {
-                await applyFingerprintToPage(primaryPage as unknown as import('puppeteer').Page, fingerprint);
-                logger.info(`Fingerprint injected on primaryPage for session ${sessionId}`);
-              } catch (fpErr: unknown) {
-                logger.warn(`Failed to inject fingerprint on primaryPage (session: ${sessionId}):`, fpErr);
-              }
-            })()
-          )
-        );
-      }
-    }
-    await Promise.all(injectionTasks);
     logger.info(
       `远程浏览器已就绪 (sessionId: ${sessionId}, provider: ${provider.name}, providerSessionId: ${created.providerSessionId ?? '-'})`
     );

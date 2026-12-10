@@ -36,6 +36,11 @@ export interface UpdateSessionInput {
   screenshot_url?: string;
   last_activity?: Date;
   error_message?: string;
+  /** 会话落在哪类机器（启动成功时的快照，机器被删也不丢） */
+  backend_type?: string;
+  /** 远程会话的 provider 名 / 厂商会话 id；本地会话写 null */
+  remote_provider?: string | null;
+  remote_session_id?: string | null;
 }
 
 export interface SessionFilterOptions {
@@ -60,6 +65,17 @@ export interface SessionRelationColumns {
 export type SessionListItemWithMachine = Session & SessionRelationColumns;
 
 /**
+ * backend_type / remote_provider 列的展示值：列是 NOT NULL DEFAULT 'local'，理论上不会是 NULL，
+ * 但 ensureColumns 补列之前的语义按「本地」兜底，remoteProvider 的 NULL 如实透传
+ */
+function cloudSnapshotFields(raw: SessionDbRow): { backendType: string; remoteProvider: string | null } {
+  return {
+    backendType: typeof raw.backend_type === 'string' && raw.backend_type !== '' ? raw.backend_type : 'local',
+    remoteProvider: raw.remote_provider === undefined || raw.remote_provider === null ? null : String(raw.remote_provider),
+  };
+}
+
+/**
  * 在 parseSessionOptions 的结果上把 join 出来的关联列补回去。
  * parseSessionOptions 本身只管会话自己的字段（别的调用方不要这四列），列表 / 详情在这里拼装。
  */
@@ -67,6 +83,7 @@ export function attachRelationColumns(raw: SessionDbRow): SessionListItemWithMac
   const proxyPort = raw.machine_proxy_port;
   return {
     ...parseSessionOptions(raw),
+    ...cloudSnapshotFields(raw),
     username: raw.username === undefined || raw.username === null ? null : String(raw.username),
     machine_name: raw.machine_name === undefined || raw.machine_name === null ? null : String(raw.machine_name),
     machine_ip: raw.machine_ip === undefined || raw.machine_ip === null ? null : String(raw.machine_ip),
@@ -131,6 +148,9 @@ export function parseSessionOptions(raw: SessionDbRow): Session {
     port: raw.port,
     status: raw.status,
     options: parseOptionsField(raw),
+    backend_type: raw.backend_type,
+    remote_provider: raw.remote_provider,
+    remote_session_id: raw.remote_session_id,
     start_time: toDate(raw.start_time),
     end_time: toDate(raw.end_time),
     disconnected_at: toDate(raw.disconnected_at),
@@ -152,6 +172,9 @@ export function parseSessionRowWithDates(raw: SessionDbRow): Session {
     port: raw.port,
     status: raw.status,
     options: parseOptionsField(raw),
+    backend_type: raw.backend_type,
+    remote_provider: raw.remote_provider,
+    remote_session_id: raw.remote_session_id,
     start_time: toDate(raw.start_time),
     end_time: toDate(raw.end_time),
     disconnected_at: toDate(raw.disconnected_at),

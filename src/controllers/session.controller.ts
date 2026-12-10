@@ -93,12 +93,19 @@ export async function createSession(request: FastifyRequest, reply: FastifyReply
           sessionResult.status,
           sessionResult.directUrl,
           viewerUrl,
-          sessionResult.created_at
+          sessionResult.created_at,
+          sessionResult.isCloud,
+          sessionResult.cloudProvider
         )
       );
     } catch (serviceError: unknown) {
       request.log.error({ err: serviceError }, '创建会话服务错误');
       const errMsg = serviceError instanceof Error ? serviceError.message : String(serviceError);
+
+      // cloud: true 但账号没开「允许云端」：调用方的配置问题，回 403 说明原因
+      if (errMsg.includes('该账号未开通云端浏览器')) {
+        return sendError(reply, errMsg, 403);
+      }
 
       if (errMsg.includes('点数不足')) {
         return sendError(reply, errMsg, 402);

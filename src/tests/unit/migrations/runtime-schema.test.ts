@@ -21,7 +21,19 @@ import { env } from '../../../config/env.js';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 
-const TABLES = ['users', 'machines', 'sessions', 'operation_logs', 'request_logs', 'webhook_events', 'credit_history'];
+const TABLES = [
+  'users',
+  'machines',
+  'sessions',
+  'operation_logs',
+  'request_logs',
+  'webhook_events',
+  'credit_history',
+  // 云端浏览器的费用与审计（PR-2b）
+  'remote_browser_usage',
+  'remote_provider_pricing',
+  'remote_usage_reconciliation',
+];
 
 /** 运行时结构里各表的关键列：必须是模型代码读写的那些，缺一个线上就是 Unknown column */
 const KEY_COLUMNS: Record<string, string[]> = {
@@ -118,6 +130,68 @@ const KEY_COLUMNS: Record<string, string[]> = {
     'created_at',
     'updated_at',
   ],
+  // 云端用量流水（PR-2b）：模型代码读写的列（价目快照 + 免费额度记账分开两列）
+  remote_browser_usage: [
+    'id',
+    'session_id',
+    'user_id',
+    'machine_id',
+    'provider',
+    'provider_kind',
+    'provider_session_id',
+    'scheduling_tier',
+    'placement',
+    'started_at',
+    'segment_started_at',
+    'ended_at',
+    'duration_seconds',
+    'end_reason',
+    'pricing_id',
+    'unit_price_per_hour',
+    'currency',
+    'billing_increment_seconds',
+    'free_daily_seconds',
+    'free_monthly_seconds',
+    'quota_reset_hour_utc',
+    'billable_seconds',
+    'estimated_cost',
+    'free_daily_used_seconds',
+    'free_monthly_used_seconds',
+    'free_quota_seconds',
+    'charged_cost',
+    'created_at',
+    'updated_at',
+  ],
+  remote_provider_pricing: [
+    'id',
+    'provider_kind',
+    'display_name',
+    'currency',
+    'price_per_hour',
+    'billing_increment_seconds',
+    'free_daily_seconds',
+    'free_monthly_seconds',
+    'quota_reset_hour_utc',
+    'daily_budget_seconds',
+    'source_url',
+    'notes',
+    'updated_by',
+    'created_at',
+    'updated_at',
+  ],
+  remote_usage_reconciliation: [
+    'id',
+    'period',
+    'provider_kind',
+    'our_seconds',
+    'our_cost',
+    'reported_seconds',
+    'reported_cost',
+    'entered_by',
+    'note',
+    'created_at',
+    'updated_at',
+  ],
 };
 
 const RUNTIME_INDEXES = [
@@ -129,6 +203,9 @@ const RUNTIME_INDEXES = [
   ['credit_history', 'idx_credit_history_action'],
   ['operation_logs', 'idx_operation_logs_admin_id'],
   ['users', 'idx_users_status'],
+  // 云端用量流水的查询索引（PR-2b）：预算护栏按 kind + 当日；总览 / 流水按用户 + 时间
+  ['remote_browser_usage', 'idx_remote_usage_kind_started'],
+  ['remote_browser_usage', 'idx_remote_usage_user_started'],
 ];
 
 async function columnsOf(conn: knex.Knex, table: string): Promise<string[]> {
@@ -157,13 +234,54 @@ describe('运行时建表结构（src/models/migrations.ts）', () => {
     }
   });
 
-  it('空库上 applySchema 跑通，建出全部 7 张表', async () => {
+  it('空库上 applySchema 跑通，建出全部表（含 PR-2b 的三张云端用量表）', async () => {
     await applySchema(conn);
 
     const tables = (
       await conn.raw(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)
     ).map((row: { name: string }) => row.name);
     expect(tables.sort()).toEqual([...TABLES].sort());
+  });
+
+  it('PR-2b 的价目种子：新库补齐全部默认 kind，重复执行幂等、已改的行不动', async () => {
+    await applySchema(conn);
+    const kinds = (await conn('remote_provider_pricing').select('provider_kind')).map(
+      (row: { provider_kind: string }) => row.provider_kind
+    );
+    expect(kinds.sort()).toEqual(
+      ['browser-use', 'browserbase', 'browserless', 'cloudflare', 'hyperbrowser', 'kernel', 'static-ws', 'steel'].sort()
+    );
+
+    // 管理员改过的行不被种子覆盖；删掉的行只补回默认值
+    await conn('remote_provider_pricing')
+      .where({ provider_kind: 'cloudflare' })
+      .update({ price_per_hour: 0.5, daily_budget_seconds: 999 });
+    await conn('remote_provider_pricing').where({ provider_kind: 'kernel' }).del();
+
+    await applySchema(conn);
+    await applySchema(conn);
+
+    const cloudflare = await conn('remote_provider_pricing').where({ provider_kind: 'cloudflare' }).first();
+    expect(Number(cloudflare.price_per_hour)).toBe(0.5);
+    expect(Number(cloudflare.daily_budget_seconds)).toBe(999);
+    const kernel = await conn('remote_provider_pricing').where({ provider_kind: 'kernel' }).first();
+    expect(kernel).toBeTruthy();
+    expect(kernel.free_monthly_seconds).toBe(300000);
+  });
+
+  it('PR-2b 的三张表在旧库上补得上：删表后 applySchema 重建，数据互不干扰', async () => {
+    await conn.schema.dropTable('remote_browser_usage');
+    await conn.schema.dropTable('remote_usage_reconciliation');
+    await conn('remote_provider_pricing').del();
+
+    await applySchema(conn);
+
+    for (const table of ['remote_browser_usage', 'remote_provider_pricing', 'remote_usage_reconciliation']) {
+      expect(await conn.schema.hasTable(table), table).toBe(true);
+    }
+    // 删空的价目表重新补上种子
+    const count = await conn('remote_provider_pricing').count('id as count').first();
+    expect(Number(count?.count ?? 0)).toBeGreaterThanOrEqual(8);
   });
 
   it('knex 迁移那套没有、但模型代码要读写的列都在', async () => {

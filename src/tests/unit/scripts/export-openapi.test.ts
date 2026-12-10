@@ -97,7 +97,7 @@ describe('真实应用的 OpenAPI 导出', () => {
     ]);
   });
 
-  it('GET /api/admin/users 的 items 收紧为 8 个具名字段（05 第 3.3 节 + B-02 has_api_key）', () => {
+  it('GET /api/admin/users 的 items 收紧为具名字段（05 第 3.3 节 + B-02 has_api_key + allow_cloud）', () => {
     const exported = removeTestEndpoints(spec);
     const usersGet = ((exported.paths ?? {})['/api/admin/users'] as { get?: { responses?: Record<string, unknown> } })
       .get;
@@ -111,6 +111,7 @@ describe('真实应用的 OpenAPI 导出', () => {
 
     const itemProperties = responseSchema.properties?.data?.properties?.items?.items?.properties ?? {};
     expect(Object.keys(itemProperties).sort()).toEqual([
+      'allow_cloud',
       'created_at',
       'credits',
       'email',

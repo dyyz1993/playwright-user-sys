@@ -5,8 +5,21 @@ import { noteHeartbeat, noteHeartbeatSessionList } from '../machine-heartbeat-tr
 import { settleCloudUsage, reopenCloudUsage } from '../cloud-usage-ledger.service.js';
 import { calculateCreditsUsed } from '@shared/utils/credits-calculator.js';
 import type { ConnectionCommands } from './connection-commands.js';
-import type { MachineMessage, Heartbeat, SessionScreenshot, SessionStatusUpdate } from '../../shared/types/grpc.js';
-import { heartbeatSchema, sessionScreenshotSchema, sessionStatusUpdateSchema, describeZodError } from './schemas.js';
+import type {
+  MachineMessage,
+  Heartbeat,
+  SessionScreenshot,
+  SessionScreenshotFailed,
+  SessionStatusUpdate,
+} from '../../shared/types/grpc.js';
+import {
+  heartbeatSchema,
+  sessionScreenshotSchema,
+  sessionScreenshotFailedSchema,
+  sessionStatusUpdateSchema,
+  describeZodError,
+} from './schemas.js';
+import { screenshotWaiters } from '../screenshot-waiter.service.js';
 
 /**
  * 机器端「主动回收 / 空闲超时」关闭会话时上报的原因，取值见 src/shared/types/grpc.ts 的 SessionCloseReason。
@@ -45,6 +58,13 @@ export class ConnectionMessageHandler {
           return;
         }
         await this.handleSessionScreenshot(machineId, parsed.data);
+      } else if (message.session_screenshot_failed) {
+        const parsed = sessionScreenshotFailedSchema.safeParse(message.session_screenshot_failed);
+        if (!parsed.success) {
+          logger.warn(`忽略不合法的会话截图失败消息 (${machineId}): ${describeZodError(parsed.error)}`);
+          return;
+        }
+        await this.handleSessionScreenshotFailed(machineId, parsed.data);
       } else {
         logger.warn(`收到未知类型的消息 (${machineId}): ${JSON.stringify(message)}`);
       }
@@ -204,10 +224,21 @@ export class ConnectionMessageHandler {
       }
 
       await SessionModel.update(session_id, { screenshot_url });
+      // 库更新成功之后唤醒等这个会话新截图的请求（管理端截图接口），让它们马上读到新地址
+      screenshotWaiters.wake(session_id);
       logger.info(`会话截图已更新 (${session_id}): ${screenshot_url}`);
     } catch (error: unknown) {
       logger.error(`处理会话截图更新时出错 (${machineId}, ${session_id}):`, error);
     }
+  }
+
+  /**
+   * 机器端截图失败回报：没有新图也唤醒等待者，截图接口随后照旧返回会话上现有的图，
+   * 不用白等到上限（FIX-D）。只唤醒 + warn，不落库。
+   */
+  private async handleSessionScreenshotFailed(machineId: string, failed: SessionScreenshotFailed): Promise<void> {
+    logger.warn(`机器回报会话截图失败 (${machineId}, ${failed.session_id})`);
+    screenshotWaiters.wake(failed.session_id);
   }
 
   private async handleSessionStatus(machineId: string, status: SessionStatusUpdate): Promise<void> {

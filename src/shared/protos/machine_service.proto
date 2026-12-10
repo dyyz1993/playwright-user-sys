@@ -88,7 +88,17 @@ message MachineMessage {
     Heartbeat heartbeat = 2;
     SessionStatusUpdate session_status = 3;
     SessionScreenshot session_screenshot = 4;
+    // 会话截图失败回报：机器端截图没成（takeScreenshot 出错）时发，成功时不发。
+    // 管理端收到后立刻放行等这个会话新截图的请求（否则只能等它超时才放行）。
+    // 兼容性：旧机器端不发这条，新管理端在截图失败时会等新图等到上限才返回（可接受）；
+    // 新机器端发这条，旧管理端不认识、打一条"未知消息"的 warn（部署顺序是管理端先于机器，可接受）
+    SessionScreenshotFailed session_screenshot_failed = 5;
   }
+}
+
+// 会话截图失败回报（不带原因：细节在机器端日志里，管理端只需要知道「这次没有新图」）
+message SessionScreenshotFailed {
+  string session_id = 1;
 }
 
 // 管理端发送给机器的消息

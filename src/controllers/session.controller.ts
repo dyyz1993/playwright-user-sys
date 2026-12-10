@@ -39,7 +39,7 @@ import { logger } from '@shared/utils/logger.js';
 import * as sessionService from '../services/session.service.js';
 import { CloudNotAllowedError } from '../services/cloud-placement.js';
 import { connectionManager } from '../services/machine-grpc/index.js';
-import { screenshotWaiters } from '../services/screenshot-waiter.service.js';
+import { screenshotWaiters, resolveScreenshotWaitTimeoutMs } from '../services/screenshot-waiter.service.js';
 
 interface User {
   id: number;
@@ -361,10 +361,11 @@ export async function getSessionScreenshot(request: FastifyRequest<IdParamRoute>
     const previousScreenshotUrl = session.screenshot_url ?? null;
     if (session.machine_id) {
       // 发截图请求之前先登记等待：机器回报这个会话的新截图（session_screenshot 落库成功后）会唤醒，
-      // 截图失败（session_screenshot_failed）也会唤醒；「被唤醒」和「到上限（SCREENSHOT_WAIT_TIMEOUT_MS，
-      // 实测云端会话出新图要 3.6~6.6 秒 + 余量）」先到为准。原先这里是固定 sleep 3 秒，
-      // 云端会话的新图要 3.6~6.6 秒才出来，接口一直返回启动时的空白页
-      const wait = screenshotWaiters.waitFor(sessionId);
+      // 截图失败（session_screenshot_failed）也会唤醒；「被唤醒」和「到上限」先到为准。
+      // 上限分两档（resolveScreenshotWaitTimeoutMs）：remote_provider 非空 = 云端会话，链路慢、
+      // 实测 12~23 秒才存下新图，用云端上限（默认 20 秒）；本地会话仍是 8 秒
+      const isRemoteSession = Boolean(session.remote_provider);
+      const wait = screenshotWaiters.waitFor(sessionId, resolveScreenshotWaitTimeoutMs(isRemoteSession));
       // 客户端中途断开也立刻摘掉等待者（cancel 幂等；正常返回 / 超时后 raw 'close' 再触发一次是无害空操作）
       request.raw.once('close', () => wait.cancel());
       try {

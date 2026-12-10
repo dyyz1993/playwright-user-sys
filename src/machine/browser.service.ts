@@ -168,6 +168,14 @@ export class BrowserService extends EventEmitter {
 
   // ===== Screenshot =====
 
+  /**
+   * 会话是不是云端会话：会话记录上的 remote（SessionRemoteInfo）有值 = 经 CDP 连第三方云浏览器。
+   * 截图（WebP）、实时画面（起点码率）按它走云端链路的低带宽适配
+   */
+  isRemoteSession(sessionId: string): boolean {
+    return this.sessions.get(sessionId)?.remote !== undefined;
+  }
+
   async takeScreenshot(sessionId: string): Promise<string | undefined> {
     return takeScreenshotFn(this, sessionId, (screenshotUrl) => {
       const session = this.sessions.get(sessionId);

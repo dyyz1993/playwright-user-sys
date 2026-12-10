@@ -104,6 +104,11 @@ export const machineEnvSchema = z.object({
    * 经机器端自己的 CDP 连接发 Browser.getVersion，兜住云侧的空闲回收
    */
   REMOTE_KEEPALIVE_PING_MS: unsetIfBlank(positiveIntSchema.default(45_000)),
+  /**
+   * 远程（云端）会话截图的 WebP 质量（1~100 整数），默认 50。
+   * 云端到网关的下行链路慢，截图用 WebP（尺寸不变，字节约为 jpeg80 的一半）；本地会话仍是 jpeg 80
+   */
+  REMOTE_SCREENSHOT_QUALITY: unsetIfBlank(z.coerce.number().int().min(1).max(100).default(50)),
 
   // ---- 存储 / 清理（B-09）----
   /**

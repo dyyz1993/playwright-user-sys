@@ -120,7 +120,7 @@ export const heartbeatSchema = z.object({
   host_cpu_usage: metricSchema.optional(),
 });
 
-/** http(s) 绝对地址或以 / 开头的相对路径（machine 现在上报的是 /screenshots/xxx.jpeg） */
+/** http(s) 绝对地址或以 / 开头的相对路径（machine 现在上报的是 /screenshots/xxx：本地会话 .jpeg，云端会话 .webp） */
 const screenshotUrlSchema = z
   .string()
   .max(1024, 'screenshot_url 最长 1024 个字符')

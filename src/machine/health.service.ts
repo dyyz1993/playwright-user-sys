@@ -30,6 +30,17 @@ function buildHealthResponse() {
   };
 }
 
+/**
+ * 截图文件按后缀给 Content-Type：云端会话是 .webp（PR-4），本地会话仍是 .jpeg / .jpg；
+ * 其它后缀按二进制流给，不再一律写死 image/jpeg
+ */
+function screenshotContentType(filename: string): string {
+  const extension = path.extname(filename).toLowerCase();
+  if (extension === '.webp') return 'image/webp';
+  if (extension === '.jpeg' || extension === '.jpg') return 'image/jpeg';
+  return 'application/octet-stream';
+}
+
 export function startHealthServer(port?: number): void {
   const healthPort = port || machineEnv.MACHINE_HEALTH_PORT;
   const healthHost = machineEnv.MACHINE_HEALTH_HOST;
@@ -55,7 +66,7 @@ export function startHealthServer(port?: number): void {
           return;
         }
         const data = await fs.readFile(filePath);
-        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': data.length });
+        res.writeHead(200, { 'Content-Type': screenshotContentType(filename), 'Content-Length': data.length });
         res.end(data);
       } catch {
         res.writeHead(404);

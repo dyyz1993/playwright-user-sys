@@ -38,6 +38,8 @@ describe('machine env schema: 缺省值', () => {
       SESSION_IDLE_RECLAIM_MIN_MS: 300000,
       // 远程浏览器会话（PR-1）的保活 ping 间隔，默认 45 秒
       REMOTE_KEEPALIVE_PING_MS: 45000,
+      // 云端会话截图的 WebP 质量（PR-4），默认 50
+      REMOTE_SCREENSHOT_QUALITY: 50,
       DATA_DIR: expect.stringMatching(/data$/),
       USER_DATA_DIR: undefined,
       MACHINE_ID: undefined,
@@ -90,6 +92,20 @@ describe('machine env schema: 缺省值', () => {
       expect(parseMachineEnv({ REMOTE_KEEPALIVE_PING_MS: '30000' }).REMOTE_KEEPALIVE_PING_MS).toBe(30000);
       for (const value of ['-1', '0', 'abc']) {
         expect(machineEnvSchema.safeParse({ REMOTE_KEEPALIVE_PING_MS: value }).success, value).toBe(false);
+      }
+    });
+  });
+
+  describe('REMOTE_SCREENSHOT_QUALITY（PR-4 云端会话截图的 WebP 质量）', () => {
+    it('不设默认 50，空字符串按未设置，设了按设置值', () => {
+      expect(parseMachineEnv({}).REMOTE_SCREENSHOT_QUALITY).toBe(50);
+      expect(parseMachineEnv({ REMOTE_SCREENSHOT_QUALITY: '' }).REMOTE_SCREENSHOT_QUALITY).toBe(50);
+      expect(parseMachineEnv({ REMOTE_SCREENSHOT_QUALITY: '65' }).REMOTE_SCREENSHOT_QUALITY).toBe(65);
+    });
+
+    it('拒绝 0 / 101 / 小数 / 非数字', () => {
+      for (const value of ['0', '101', '50.5', 'abc']) {
+        expect(machineEnvSchema.safeParse({ REMOTE_SCREENSHOT_QUALITY: value }).success, value).toBe(false);
       }
     });
   });

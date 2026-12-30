@@ -188,6 +188,15 @@ export const envObjectSchema = z.object({
   SESSION_AFFINITY: unsetIfBlank(booleanEnvSchema.default('true')),
   /** 提前回收要求的空闲时长(毫秒)：客户端连续这么久没有任何数据消息的会话才算候选，默认 300000 (5min)。机器端另有下限，实际取两者较大值 */
   SESSION_IDLE_RECLAIM_MIN_MS: unsetIfBlank(positiveIntSchema.default(300000)),
+  /**
+   * 定时闲置回收（忘记 release 的会话兜底）：'false' 完全关闭。默认 'true'。
+   * 与按需触发（并发槽满 / 过载心跳）互补：闲置浏览器不耗 CPU，纯堆积够不着那些触发条件
+   */
+  IDLE_RECLAIM_SWEEP_ENABLED: unsetIfBlank(booleanEnvSchema.default('true')),
+  /** 定时闲置回收的扫描间隔(毫秒)，默认 60000 (1min) */
+  IDLE_RECLAIM_SWEEP_INTERVAL_MS: unsetIfBlank(positiveIntSchema.default(60000)),
+  /** 定时闲置回收的空闲阈值(毫秒)：连接着但连续这么久没有任何客户端消息的会话会被回收，默认 1200000 (20min)。机器端另有下限，实际取两者较大值 */
+  IDLE_RECLAIM_SWEEP_MIN_MS: unsetIfBlank(positiveIntSchema.default(1200000)),
   /** 同一台机器连续启动浏览器失败多少次后熔断(暂停分配), 0 表示不熔断, 默认 1 */
   MACHINE_BREAKER_FAILURE_THRESHOLD: unsetIfBlank(nonNegativeIntSchema.default(1)),
   /** 首次熔断的冷却时长(毫秒), 冷却期内再失败则翻倍, 0 表示不熔断, 默认 60000 */

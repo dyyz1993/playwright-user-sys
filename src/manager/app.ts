@@ -101,6 +101,10 @@ export async function startManager() {
     const { startSessionTimeoutMonitor } = await import('../services/session-timeout.service.js');
     const sessionTimeoutTimer = startSessionTimeoutMonitor(30000);
 
+    // 启动定时闲置回收（忘记 release 的会话兜底：连接着但长时间没有客户端消息的会话定期回收，见 IDLE_RECLAIM_SWEEP_*）
+    const { startPeriodicIdleReclaim } = await import('../services/session-reclaim.service.js');
+    startPeriodicIdleReclaim();
+
     // 启动云端会话兜底清理（每 10 分钟，PR-2b：心跳对账没兜住的云端会话按超时结算，原因 swept）
     const { startCloudUsageSweeper } = await import('../services/cloud-usage-sweeper.service.js');
     const cloudUsageSweeperTimer = startCloudUsageSweeper();
@@ -145,6 +149,9 @@ export async function startManager() {
       stopWebhookDelivery(webhookDeliveryTimer);
 
       clearInterval(sessionTimeoutTimer);
+
+      const { stopPeriodicIdleReclaim } = await import('../services/session-reclaim.service.js');
+      stopPeriodicIdleReclaim();
 
       const { stopCloudUsageSweeper } = await import('../services/cloud-usage-sweeper.service.js');
       stopCloudUsageSweeper(cloudUsageSweeperTimer);
